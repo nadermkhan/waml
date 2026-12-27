@@ -1,0 +1,88 @@
+# Waml v3.0 — Complete Technical Reference
+
+Author: Nader Mahbub Khan
+Repository: https://github.com/nadermkhan/waml
+Documentation: https://nadermkhan.github.io/waml/
+
+## Summary
+Waml is a programming language that compiles HTML + JavaScript/TypeScript-like `.waml` source files directly into standalone native Windows x86-64 PE64 executables. The compiler (`waml.exe`, 125,952 bytes) is written in FASM x86-64 assembly with zero external linker or runtime DLLs. Compiled binaries range from 28,160 to 38,912 bytes across the 15 included example apps and tests.
+
+## Quick Start
+```html
+<window title="Hello waml" width=380 height=150>
+  <label id="info" x=20 y=22 w=340 h=24>Welcome to waml — HTML & JS compiled to native Win32!</label>
+  <button x=20 y=64 w=150 h=34 onclick="sayHi()">Say Hello</button>
+  <button x=190 y=64 w=150 h=34 onclick="close()">Quit</button>
+</window>
+<script>
+  function sayHi() {
+    alert("Hello from native x86-64 Win32!", "waml");
+    info.text = "Clicked! Common Controls v6 + DPI v2 active.";
+  }
+</script>
+```
+Build compiler & tests: `powershell -ExecutionPolicy Bypass -File build.ps1`
+Compile app: `.\waml.exe examples\hello.waml -o build\hello.exe`
+
+## CLI Options
+- `-o <file>`: Output PE64 executable path
+- `--cli`: Emit Console subsystem executable (default: GUI)
+- `--icon <file.ico>`: Embed custom Windows `.ico` icon
+- `--app <name>`: Set PE ProductName, InternalName, Manifest identity
+- `--ver <a.b.c.d>`: Set PE FileVersion, ProductVersion, VS_FIXEDFILEINFO
+- `--author <name>`: Set PE CompanyName and LegalCopyright
+- `--desc <text>`: Set PE FileDescription and Manifest description
+- `--uac <level>`: `asInvoker` (default), `highest`, or `admin`
+- `--daemon`: Headless background daemon (GUI subsystem, zero console)
+- `--check`, `-c`: Compile-time check without emitting binary
+- `--debug`, `-d`: Dump control tree, symbol table, function table, PE64 section map
+- `--Werror`: Promote warnings to errors
+- `--no-warn`: Suppress warnings
+- `--color` / `--no-color`: Force ANSI color on or off
+- `--about`, `--version`, `-v`: Print compiler version and author credits
+
+## HTML Controls (24 Native Win32 & Common Controls v6 Widgets)
+Coordinates (`x`, `y`, `w`/`width`, `h`/`height`) are optional. Layout containers: `<div>`, `<section>`, `<form>`, `<main>`, `<header>`, `<footer>`, `<row>`/`<hstack>`, `<col>`/`<vstack>`, `<br />`.
+Windows are non-resizable by default; opt in with `resizable="true"`.
+Roots: `<window>`, `<daemon>`, `<service>`, `<menu>`, `<item>`, `<timer>`.
+Standard controls: `<label>`, `<button>` (supports `shield` UAC flag), `<input>`, `<password>`, `<textarea>`, `<checkbox>`, `<radio>`, `<group>`, `<hr>`, `<select>`, `<listbox>`, `<scrollbar>`.
+Common Controls v6: `<progress>`, `<slider>`, `<statusbar>`, `<tabs>`, `<spinner>`, `<datepicker>`, `<calendar>`, `<tree>`, `<table>`, `<a>`, `<ip>`, `<hotkey>`.
+
+## Language Features
+- Static types (optional annotations + inference): `int`, `string`, `bool`, `array`, `map`, `ptr`
+- Null safety: `T?` nullable annotations, `??` null-coalescing, `E0315` (null assigned to non-null), `E0316` (unsafe nullable dereference)
+- Modules: `import "mod.waml";` and namespaced `import "mod.waml" as ns;`
+- Dynamic arrays & string-keyed maps backed by `ProcessHeap`
+- Tracked memory module: `mem.alloc`, `mem.write8`, `mem.read8`, `mem.write64`, `mem.read64`, `mem.copy`, `mem.free`, `mem.allocs`
+- Dialog suite: `alert`, `info`, `warn`, `error`, `confirm`, `confirmCancel`, `retryCancel`, `msgBox`, `prompt`, `openFile`, `saveFile`, `pickFolder`, `pickColor`, `pickFont`, `printDialog`, `aboutDialog`
+- Native C FFI: declarative `extern "dll.dll" function Name(...): Ret [as "CExport"];` (up to 8 args) and dynamic `ffi.open`, `ffi.sym`, `ffi.call`, `ffi.cstr`, `ffi.close`
+- Daemons & SCM Services: `daemon.singleInstance`, `daemon.tray`, `daemon.notify`, `daemon.removeTray`, `daemon.log`, `daemon.sleep`, `daemon.stop`, `daemon.running`, `daemon.isService`, `daemon.install`, `daemon.uninstall`
+- Least-privilege UAC: `uac.isElevated`, `uac.elevate`, `uac.runAs`, `<button shield>`, `W0110` warning on static `uac="admin"`
+
+## Compile-Time Diagnostics
+27 error codes:
+- E0101–E0103: Lexer (unexpected character, unterminated string, unterminated block comment)
+- E0201–E0206: HTML (unknown tag, unknown attribute, invalid number, duplicate id, unclosed tag, invalid input type)
+- E0301–E0316: JS/DOM/Types/Null (undefined var/control, const reassign, undefined function, arity mismatch, unknown DOM prop/method, non-container add, return outside function, syntax error, literal div/mod by 0, string arithmetic, duplicate function, type mismatch, arg type mismatch, return type mismatch, null into non-nullable, unsafe nullable dereference)
+- E0401–E0402: Modules/Resources (missing module file, invalid/missing `.ico`)
+
+9 warning codes:
+- W0101–W0104, W0106–W0110: Out-of-bounds control, zero/negative size, unused variable, unused function, button without onclick, unreachable code after return, control id shadowing, duplicate window, static `uac="admin"` least-privilege warning.
+
+## Research References
+1. Barik et al. (2018) ESEC/FSE 2018 — Toulmin diagnostics
+2. Barik et al. (2017) ICSE 2017 — Visual hierarchy and cognitive load
+3. Becker et al. (2019) ITiCSE-WGR 2019 — Plain-language error phrasing
+4. Traver (2010) Advances in HCI (10.1155/2010/602570) — Symptom-vs-cause citations
+5. Marceau, Fisler & Krishnamurthi (2011) SIGCSE 2011 — Exact caret spans
+6. Levenshtein (1966) Soviet Physics Doklady 10(8) — Edit-distance typo recovery
+7. Saltzer & Schroeder (1975) Proc. IEEE 63(9) — Principle of Least Privilege
+8. Motiee, Hawkey & Beznosov (2010) SOUPS 2010 — UAC shield signaling
+9. Candea et al. (2004) OSDI 2004 & Stevens/Rago APUE — Daemonization and crash isolation
+
+## FAQ
+- What is Waml? A compiled HTML + JS/TS-like language targeting native Windows x86-64 Win32 PE64 binaries, built by Nader Mahbub Khan.
+- Does Waml use Electron or WebView2? No. It emits native machine code calling Win32 and Common Controls v6 directly.
+- How large are compiled apps? 28–39 KB for typical GUI/CLI programs; the compiler itself is 125,952 bytes.
+- Does it support Unicode and High-DPI? Yes: UTF-16LE (`*W`) APIs, UTF-8 console (`65001`), Per-Monitor DPI v2 manifest, and `WM_DPICHANGED`.
+- How do I build a Windows daemon or service? Use `<daemon>` or `<service>` root tags with `daemon.*` APIs and `--daemon`.

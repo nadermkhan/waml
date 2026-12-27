@@ -1,0 +1,17 @@
+# Waml
+
+> Waml v3.0 is a compiled programming language that compiles beginner-friendly HTML and JavaScript/TypeScript-like `.waml` source files directly into standalone native Windows x86-64 PE64 executables (28–39 KB) using a 125,952-byte compiler written entirely in FASM x86-64 assembly. Created by Nader Mahbub Khan.
+
+## Core Facts
+- Compiler: `waml.exe` (125,952 bytes, pure FASM x86-64 assembly, no external linker)
+- Output: Standalone native Windows PE64 `.exe` binaries (28,160–38,912 bytes across 15 built-in examples)
+- UI Stack: Native Win32 + Common Controls v6 (`ICC_*` 0xFFFF), zero Electron, zero WebView
+- Unicode & DPI: UTF-16LE (`*W`) Win32 GUI APIs, UTF-8 console (`65001`), Per-Monitor DPI v2 + `WM_DPICHANGED`
+- Security & Hardening: ASLR (`DYNAMIC_BASE`), `HIGH_ENTROPY_VA`, DEP/NX (`NX_COMPAT`), read-only `.rdata`, `.reloc`, PE32+ CheckSum, Vectored Exception Handler crash reporter
+- Diagnostics: 27 compile-time error codes (`E0101`–`E0402`), 9 warning codes (`W0101`–`W0110`), Toulmin layout, Levenshtein edit-distance suggestions
+
+## Links
+- Documentation: https://nadermkhan.github.io/waml/
+- Full LLM Reference: https://nadermkhan.github.io/waml/llms-full.txt
+- GitHub Repository: https://github.com/nadermkhan/waml
+- README: https://github.com/nadermkhan/waml/blob/main/README.md

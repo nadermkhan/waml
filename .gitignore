@@ -5,3 +5,5 @@ build/
 *.old.*
 _waml_tmp_test.txt
 _neg_*.waml
+docs/node_modules/
+docs/dist/

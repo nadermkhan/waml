@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Waml v3.0 — Native Win32 Compiler for HTML &amp; JS | Documentation</title>
+    <meta
+      name="description"
+      content="Waml v3.0 compiles HTML and JavaScript/TypeScript-like .waml files directly into standalone 28–39 KB native Windows x86-64 PE64 executables. Zero Electron, zero WebView, pure FASM x86-64 compiler by Nader Mahbub Khan."
+    />
+    <meta
+      name="keywords"
+      content="Waml, Win32, HTML to EXE, JS to EXE, FASM x86-64, PE64 compiler, native Windows GUI, Common Controls v6, DPI v2, UTF-16LE Unicode, Windows daemon, SCM service, UAC elevation, Nader Mahbub Khan"
+    />
+    <meta name="author" content="Nader Mahbub Khan" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+    <meta name="theme-color" content="#0f4c81" />
+    <link rel="canonical" href="https://nadermkhan.github.io/waml/" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="alternate" type="text/plain" title="LLMs.txt" href="./llms.txt" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Waml Documentation" />
+    <meta property="og:title" content="Waml v3.0 — Native Win32 Compiler for HTML &amp; JS" />
+    <meta
+      property="og:description"
+      content="Compile .waml HTML+JS source directly into hardened 28–39 KB native Windows x86-64 PE64 apps, daemons, and SCM services. Written in pure FASM x86-64 assembly."
+    />
+    <meta property="og:url" content="https://nadermkhan.github.io/waml/" />
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Waml v3.0 — Native Win32 Compiler for HTML &amp; JS" />
+    <meta
+      name="twitter:description"
+      content="125 KB FASM x86-64 compiler emitting 28–39 KB standalone native Windows PE64 executables with zero Electron or WebView."
+    />
+
+    <!-- Typography -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- JSON-LD Structured Data for SEO & AEO -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "SoftwareApplication",
+            "name": "Waml",
+            "softwareVersion": "3.0",
+            "applicationCategory": "DeveloperApplication",
+            "operatingSystem": "Windows x86-64",
+            "description": "Waml v3.0 is a FASM x86-64 compiler that compiles HTML and JavaScript/TypeScript-like .waml source files directly into standalone 28–39 KB native Windows PE64 executables with Common Controls v6, Per-Monitor DPI v2, UTF-16LE Unicode, static types, null safety, C FFI, daemons, SCM services, and least-privilege UAC.",
+            "url": "https://nadermkhan.github.io/waml/",
+            "downloadUrl": "https://github.com/nadermkhan/waml",
+            "codeRepository": "https://github.com/nadermkhan/waml",
+            "author": {
+              "@type": "Person",
+              "name": "Nader Mahbub Khan"
+            },
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            }
+          },
+          {
+            "@type": "TechArticle",
+            "headline": "Waml v3.0 Language & Compiler Documentation",
+            "description": "Complete technical manual covering Waml HTML auto-layout, 24 Win32 controls, JavaScript APIs, C FFI, daemons, SCM services, UAC elevation, 27 error codes, 9 warning codes, and peer-reviewed diagnostic research.",
+            "author": {
+              "@type": "Person",
+              "name": "Nader Mahbub Khan"
+            },
+            "mainEntityOfPage": "https://nadermkhan.github.io/waml/"
+          },
+          {
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+              {
+                "@type": "ListItem",
+                "position": 1,
+                "name": "Waml Documentation",
+                "item": "https://nadermkhan.github.io/waml/"
+              }
+            ]
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "What is Waml?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Waml is a compiled programming language created by Nader Mahbub Khan that compiles HTML and JavaScript/TypeScript-like .waml files directly into standalone native Windows x86-64 Win32 PE64 executables using a 125,952-byte compiler written in FASM x86-64 assembly."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Does Waml use Electron, WebView2, or a browser engine?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "No. Waml compiles directly to x86-64 machine code and calls native Windows Win32 and Common Controls v6 APIs with zero runtime DLLs, zero Electron, and zero WebView."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How large are Waml compiled executables?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Across the 15 included example apps and CLI test suites, compiled Waml PE64 executables range from 28,160 bytes to 38,912 bytes (roughly 27.5 KB to 38 KB)."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How does Waml handle High-DPI displays and Unicode?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Every binary embeds a Per-Monitor DPI Awareness v2 manifest with runtime WM_DPICHANGED rescaling and calls UTF-16LE (*W) Win32 GUI APIs alongside UTF-8 console output (code page 65001) and HeapAlloc-backed dynamic strings."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How does Waml handle UAC elevation and Windows services?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Waml defaults to the least-privilege asInvoker manifest, emits warning W0110 for static requireAdministrator manifests, supports native shield buttons (BCM_SETSHIELD) with on-demand uac.elevate() and uac.runAs(), and compiles headless <daemon> and Windows SCM <service> binaries."
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root">
+      <!-- Static fallback for non-JavaScript crawlers & answer engines -->
+      <main>
+        <h1>Waml v3.0 — Native Win32 Compiler for HTML &amp; JS</h1>
+        <p>
+          Waml compiles HTML and JavaScript/TypeScript-like .waml source files directly into
+          standalone 28–39 KB native Windows x86-64 PE64 executables. The 125,952-byte compiler
+          is written in pure FASM x86-64 assembly by Nader Mahbub Khan.
+        </p>
+        <p>
+          Key features: 24 Win32 and Common Controls v6 widgets, coordinate-free HTML auto-layout,
+          UTF-16LE Unicode (*W) APIs, Per-Monitor DPI v2, static types and compile-time null safety
+          (T?, ??), namespaced modules, declarative and dynamic C FFI, headless daemons, Windows
+          SCM services, least-privilege UAC elevation, PE64 hardening (ASLR, DEP/NX, CheckSum),
+          27 error codes (E0101–E0402), and 9 warning codes (W0101–W0110).
+        </p>
+        <p>Source code: https://github.com/nadermkhan/waml</p>
+      </main>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
