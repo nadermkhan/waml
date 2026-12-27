@@ -11,7 +11,7 @@
     return a + b + c + d + e;
   }
 
-  console.log("=== wuml HTML+JS Native PE64 Test Suite ===");
+  console.log("=== waml HTML+JS Native PE64 Test Suite ===");
 
   // Arithmetic, precedence & compound assignment
   let a = 2 + 3 * 4 - 10 / 2;
@@ -49,9 +49,9 @@
   console.log("while_acc: " + acc);
 
   // Strings, .length, += concat, Number(), ===, !==
-  let greeting = "wu";
+  let greeting = "wa";
   greeting += "ml";
-  let eq1 = (greeting === "wuml");
+  let eq1 = (greeting === "waml");
   let ne1 = (greeting !== "Other");
   console.log("str: " + greeting + " len=" + greeting.length + " eq=" + eq1 + " ne=" + ne1);
 
@@ -59,8 +59,8 @@
   console.log("Number(): " + parsed);
 
   // File write & read roundtrip
-  writeFile("_wuml_tmp_test.txt", "NativeHTMLJS-OK-" + f10);
-  let loaded = readFile("_wuml_tmp_test.txt");
+  writeFile("_waml_tmp_test.txt", "NativeHTMLJS-OK-" + f10);
+  let loaded = readFile("_waml_tmp_test.txt");
   console.log("file_io: " + loaded);
 
   // Math.random & Date.now

@@ -1,5 +1,5 @@
 ; ============================================================================
-; wuml Compiler - x86-64 Machine Code & Section Emitter
+; waml Compiler - x86-64 Machine Code & Section Emitter
 ; ============================================================================
 
 ; Register numbers

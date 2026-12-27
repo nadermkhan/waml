@@ -1,0 +1,13 @@
+<!-- Minimal waml App (HTML + JS -> Native Win32 x86-64 PE64) -->
+<window title="Hello waml" width=380 height=150>
+  <label id="info" x=20 y=22 w=340 h=24>Welcome to waml — HTML & JS compiled to native Win32!</label>
+  <button x=20 y=64 w=150 h=34 onclick="sayHi()">Say Hello</button>
+  <button x=190 y=64 w=150 h=34 onclick="close()">Quit</button>
+</window>
+
+<script>
+  function sayHi() {
+    alert("Hello from native x86-64 Win32!", "waml");
+    info.text = "Clicked! Common Controls v6 + DPI v2 active.";
+  }
+</script>

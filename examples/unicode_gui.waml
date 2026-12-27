@@ -1,11 +1,11 @@
 <!-- Pure Coordinate-Free Unicode (*W) Win32 GUI Demo -->
-<window title="wuml v3.0 — বাংলা & 日本語"
-        icon="wuml.ico"
-        app="wuml Unicode Demo"
+<window title="waml v3.0 — বাংলা & 日本語"
+        icon="waml.ico"
+        app="waml Unicode Demo"
         version="3.0.0.0"
         author="Nader Mahbub Khan">
   <div>
-    <label id="lblTitle">হ্যালো wuml — Native UTF-16LE Win32 GUI (日本語 / Café)</label>
+    <label id="lblTitle">হ্যালো waml — Native UTF-16LE Win32 GUI (日本語 / Café)</label>
     <hr />
     <input id="uniInput" value="বাংলা টেক্সট" />
     <row>
@@ -18,7 +18,7 @@
 </window>
 
 <script>
-import "math_mod.wuml" as math;
+import "math_mod.waml" as math;
 
 function onEcho() {
     let txt: string = uniInput.value;

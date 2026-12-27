@@ -1,5 +1,5 @@
 <!-- Counter, Greeter & Progress Bar Demo -->
-<window title="wuml Counter & Greeter" width=430 height=270>
+<window title="waml Counter & Greeter" width=430 height=270>
   <label x=20 y=20 w=100 h=22>Your name:</label>
   <input id="nameInput" value="World" x=20 y=44 w=250 h=28 />
   <button x=282 y=44 w=128 h=28 onclick="greet()" tip="Greet the user">Greet</button>
@@ -48,6 +48,6 @@
   }
 
   function about() {
-    alert("Compiled by wuml.exe (FASM x86-64)\nCommon Controls v6 + Per-Monitor DPI v2", "About wuml");
+    alert("Compiled by waml.exe (FASM x86-64)\nCommon Controls v6 + Per-Monitor DPI v2", "About waml");
   }
 </script>

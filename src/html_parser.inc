@@ -1,5 +1,5 @@
 ; ============================================================================
-; wuml Compiler - HTML UI Parser
+; waml Compiler - HTML UI Parser
 ; Parses beginner-friendly HTML tags (<window>, <button>, <input>, <select>,
 ; <option>, <menu>, <item>, <hr>, <timer>, <script>, etc.) and attributes.
 ; ============================================================================
@@ -901,7 +901,7 @@ load_module_file:
 
 ; ----------------------------------------------------------------------------
 ; scan_script_imports(r14 = slice_start, r15 = slice_end, edx = base_src_off)
-; Pre-scans a <script> slice for `import "file.wuml";` directives so imported
+; Pre-scans a <script> slice for `import "file.waml";` directives so imported
 ; modules are pushed onto script_table BEFORE the importing script!
 ; ----------------------------------------------------------------------------
 scan_script_imports:
@@ -1268,7 +1268,7 @@ parse_html_document:
     test eax, eax
     jnz .tag_script
 
-    ; Check <import src="file.wuml" />
+    ; Check <import src="file.waml" />
     push rsi
     mov rsi, r8
     mov rcx, r9
@@ -1477,7 +1477,7 @@ parse_html_document:
     inc rsi
     jmp .doc_loop
 
-; --- <import src="module.wuml" [as="ns"] /> ---
+; --- <import src="module.waml" [as="ns"] /> ---
 .tag_import:
     mov qword [hp_val_ptr], 0
     mov qword [hp_val_len], 0

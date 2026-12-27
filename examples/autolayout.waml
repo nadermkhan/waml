@@ -1,5 +1,5 @@
-<!-- wuml v2.0 Auto-Layout GUI Demo (No x/y coordinates required!) -->
-<window title="wuml v2.0 Auto-Layout" width=460 height=300>
+<!-- waml v2.0 Auto-Layout GUI Demo (No x/y coordinates required!) -->
+<window title="waml v2.0 Auto-Layout" width=460 height=300>
     <label id="heading">Zero-Coordinate Auto-Layout Demo</label>
     <hr />
 
@@ -13,11 +13,11 @@
 
     <label id="statusLbl">Ready - click Greet to test typed module + null safety.</label>
     <progress id="bar" value=40 />
-    <statusbar id="sb">wuml v2.0 | Auto-Layout + DPI v2 + ComCtl v6</statusbar>
+    <statusbar id="sb">waml v2.0 | Auto-Layout + DPI v2 + ComCtl v6</statusbar>
 </window>
 
 <script>
-import "math_mod.wuml";
+import "math_mod.waml";
 
 let clicks: int = 0;
 

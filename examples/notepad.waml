@@ -1,5 +1,5 @@
-<!-- wuml Mini Notepad with Menu Bar, File Dialogs & Multiline Textarea -->
-<window title="wuml Notepad" width=560 height=420 resizable="true">
+<!-- waml Mini Notepad with Menu Bar, File Dialogs & Multiline Textarea -->
+<window title="waml Notepad" width=560 height=420 resizable="true">
   <menu title="&File">
     <item title="&Open..." onclick="browseOpen()" />
     <item title="&Save As..." onclick="browseSave()" />
@@ -24,7 +24,7 @@ Click Save or use File -> Open / Save As.</textarea>
     let p = filePath.value;
     let data = readFile(p);
     editor.value = data;
-    window.title = "wuml Notepad - " + p;
+    window.title = "waml Notepad - " + p;
     status.text = "Loaded " + data.length + " bytes from " + p;
   }
 
@@ -32,7 +32,7 @@ Click Save or use File -> Open / Save As.</textarea>
     let p = filePath.value;
     let content = editor.value;
     writeFile(p, content);
-    window.title = "wuml Notepad - " + p;
+    window.title = "waml Notepad - " + p;
     status.text = "Saved " + content.length + " bytes to " + p;
   }
 

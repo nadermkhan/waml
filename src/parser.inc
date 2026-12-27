@@ -1,5 +1,5 @@
 ; ============================================================================
-; wuml Compiler - JavaScript Parser, DOM Control Codegen & Win32 Glue
+; waml Compiler - JavaScript Parser, DOM Control Codegen & Win32 Glue
 ; Compiles <script> blocks, inline HTML event handlers, and declarative HTML
 ; init operations directly into native x86-64 machine code.
 ; ============================================================================
@@ -4399,7 +4399,7 @@ parse_stmt:
     call parse_extern_fn
     jmp .done
 
-; import "module.wuml" [as ns]; (already loaded in Phase 1 before this script!)
+; import "module.waml" [as ns]; (already loaded in Phase 1 before this script!)
 .stmt_import:
     call advance_tok
     mov ecx, TOK_STR

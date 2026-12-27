@@ -1,4 +1,4 @@
-// Reusable wuml v2.0 Module (imported via `import "math_mod.wuml";`)
+// Reusable waml v2.0 Module (imported via `import "math_mod.waml";`)
 
 function square(n: int): int {
     return n * n;

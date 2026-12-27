@@ -1,5 +1,5 @@
 ; ============================================================================
-; wuml Compiler - Target Win32 Native Runtime Emitter
+; waml Compiler - Target Win32 Native Runtime Emitter
 ; Full Win32 + Common Controls v6 (all 24 widgets, menus, tooltips, dialogs)
 ; + Per-Monitor DPI Awareness v2
 ; ============================================================================
@@ -7152,7 +7152,7 @@ emit_runtime_code:
     ret
 
 ; Runtime constant strings
-rt_s_wndclass    db 'WumlWndClass', 0
+rt_s_wndclass    db 'WamlWndClass', 0
 rt_s_segoe       db 'Segoe UI', 0
 rt_s_user32      db 'user32.dll', 0
 rt_s_setdpictx   db 'SetProcessDpiAwarenessContext', 0
@@ -7160,7 +7160,7 @@ rt_s_getdpiwin   db 'GetDpiForWindow', 0
 rt_s_adjrect     db 'AdjustWindowRectExForDpi', 0
 rt_s_open        db 'open', 0
 rt_s_empty       db 0
-rt_s_app         db 'wuml', 0
+rt_s_app         db 'waml', 0
 rt_s_crlf        db 13, 10, 0
 rt_s_items       db 'Items', 0
 rt_s_filter      db 'All Files (*.*)', 0, '*.*', 0, 'Text Files (*.txt)', 0, '*.txt', 0, 0
@@ -7185,13 +7185,13 @@ rt_s_cls_link    db 'SysLink', 0
 rt_s_cls_ip      db 'SysIPAddress32', 0
 rt_s_cls_hotkey  db 'msctls_hotkey32', 0
 rt_s_cls_tooltip db 'tooltips_class32', 0
-rt_s_prompt_cls  db 'WumlPromptClass', 0
+rt_s_prompt_cls  db 'WamlPromptClass', 0
 rt_s_ok          db 'OK', 0
 rt_s_cancel      db 'Cancel', 0
 rt_s_input_title db 'Input', 0
 rt_s_folder_title db 'Select Folder', 0
 rt_s_runas       db 'runas', 0
-rt_s_daemon_cls  db 'WumlDaemonClass', 0
-rt_s_svc_default db 'WumlService', 0
-rt_s_crash_pre   db 'wuml runtime fault intercepted - Windows exception code: ', 0
-rt_s_crash_title db 'wuml Runtime Crash Report', 0
+rt_s_daemon_cls  db 'WamlDaemonClass', 0
+rt_s_svc_default db 'WamlService', 0
+rt_s_crash_pre   db 'waml runtime fault intercepted - Windows exception code: ', 0
+rt_s_crash_title db 'waml Runtime Crash Report', 0

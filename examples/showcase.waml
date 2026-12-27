@@ -1,5 +1,5 @@
-<!-- Complete Win32 & Common Controls v6 Showcase in HTML + JS wuml Syntax -->
-<window title="wuml Win32 GUI Showcase" width=860 height=640>
+<!-- Complete Win32 & Common Controls v6 Showcase in HTML + JS waml Syntax -->
+<window title="waml Win32 GUI Showcase" width=860 height=640>
   <menu title="&File">
     <item title="&Open File..." onclick="doOpen()" />
     <item title="&Save As..." onclick="doSave()" />
@@ -8,7 +8,7 @@
   </menu>
   <menu title="&Tools">
     <item title="&Pick Color..." onclick="doColor()" />
-    <item title="&About wuml" onclick="doAbout()" />
+    <item title="&About waml" onclick="doAbout()" />
   </menu>
 
   <!-- Column 1: Standard Text, Password, Spinner, Dropdown, Checkbox, Radio, Link -->
@@ -125,6 +125,6 @@
   }
 
   function doAbout() {
-    alert("All 24 Win32 & Common Controls v6 widgets written in HTML + JS and compiled to native x86-64 PE64!", "wuml");
+    alert("All 24 Win32 & Common Controls v6 widgets written in HTML + JS and compiled to native x86-64 PE64!", "waml");
   }
 </script>

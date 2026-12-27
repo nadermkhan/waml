@@ -1,17 +1,17 @@
 <!-- Headless Windows Background Daemon with Single-Instance Mutex, Tray Icon & Atomic Logging -->
-<daemon name="WumlHeartbeat"
+<daemon name="WamlHeartbeat"
         interval=100
         ontick="onTick()"
-        tray="wuml Heartbeat Daemon"
-        icon="wuml.ico"
-        app="wuml Heartbeat Daemon"
+        tray="waml Heartbeat Daemon"
+        icon="waml.ico"
+        app="waml Heartbeat Daemon"
         version="2.5.0.0"
         author="Nader Mahbub Khan"
         description="Headless Background Daemon" />
 
 <script>
 let ticks: int = 0;
-let isUnique: bool = daemon.singleInstance("Local\\WumlHeartbeatMutex");
+let isUnique: bool = daemon.singleInstance("Local\\WamlHeartbeatMutex");
 
 if (!isUnique) {
     daemon.stop();
@@ -20,7 +20,7 @@ if (!isUnique) {
 function onTick() {
     ticks++;
     let elev: bool = uac.isElevated();
-    daemon.log("_wuml_daemon.log", "daemon_tick=" + ticks + " elevated=" + elev);
+    daemon.log("_waml_daemon.log", "daemon_tick=" + ticks + " elevated=" + elev);
     if (ticks >= 3) {
         daemon.stop();
     }

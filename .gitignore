@@ -1,7 +1,7 @@
 # Build artifacts & temporary test files
-wuml.exe
+waml.exe
 build/
 *.old
 *.old.*
-_wuml_tmp_test.txt
-_neg_*.wuml
+_waml_tmp_test.txt
+_neg_*.waml

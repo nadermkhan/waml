@@ -1,5 +1,5 @@
 ; ============================================================================
-; wuml Compiler - JavaScript Lexer
+; waml Compiler - JavaScript Lexer
 ; Tokenizes any JS slice (rsi=ptr, rcx=len) into tok_buf[0..tok_count]
 ; Supports // and /* */ comments, "..." and '...' strings, ===/!==, ++/--, +=/-=/*=
 ; ============================================================================

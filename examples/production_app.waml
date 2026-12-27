@@ -1,7 +1,7 @@
 <!-- Pure Coordinate-Free HTML + Production PE64 Metadata, Icon, All Dialogs & C FFI -->
-<window title="wuml Production App"
-        icon="wuml.ico"
-        app="wuml Studio"
+<window title="waml Production App"
+        icon="waml.ico"
+        app="waml Studio"
         version="2.5.0.0"
         author="Nader Mahbub Khan"
         description="Production Native Win32 Desktop App">
@@ -15,7 +15,7 @@
     <item title="E&xit" onclick="close()" />
   </menu>
   <menu title="&Dialogs">
-    <item title="Info Alert" onclick="info('Information alert from wuml!', 'Info')" />
+    <item title="Info Alert" onclick="info('Information alert from waml!', 'Info')" />
     <item title="Warning Alert" onclick="warn('This is a warning dialog.', 'Warning')" />
     <item title="Error Alert" onclick="error('Example error notification.', 'Error')" />
     <item title="Confirm (Yes/No/Cancel)" onclick="doConfirmCancel()" />
@@ -23,11 +23,11 @@
     <hr />
     <item title="Pick Font..." onclick="doFont()" />
     <item title="Pick Color..." onclick="doColor()" />
-    <item title="About Windows Dialog..." onclick="aboutDialog('wuml Studio', 'Created by Nader Mahbub Khan')" />
+    <item title="About Windows Dialog..." onclick="aboutDialog('waml Studio', 'Created by Nader Mahbub Khan')" />
   </menu>
 
   <div>
-    <label id="heading">wuml Studio v2.5 - Zero-Coordinate HTML + Production PE64</label>
+    <label id="heading">waml Studio v2.5 - Zero-Coordinate HTML + Production PE64</label>
     <hr />
     <label>Prompt / Dialog / C FFI Result:</label>
     <input id="outBox" value="Ready" />
@@ -41,9 +41,9 @@
     </row>
 
     <row>
-      <button id="btnWarn" onclick="warn('Careful!', 'wuml Warning')">Warn</button>
+      <button id="btnWarn" onclick="warn('Careful!', 'waml Warning')">Warn</button>
       <button id="btnConfirm" onclick="doConfirmCancel()">Yes/No/Cancel</button>
-      <button id="btnAbout" onclick="aboutDialog('wuml Studio', 'Native PE64 by Nader Mahbub Khan')">About</button>
+      <button id="btnAbout" onclick="aboutDialog('waml Studio', 'Native PE64 by Nader Mahbub Khan')">About</button>
       <button id="btnQuit" onclick="close()">Quit</button>
     </row>
   </div>
@@ -56,7 +56,7 @@ extern "kernel32.dll" function GetCurrentProcessId(): int;
 extern "msvcrt.dll" function c_strlen(s: string): int as "strlen";
 
 function doPrompt() {
-    let ans: string = prompt("Enter your name:", "Nader", "wuml Input");
+    let ans: string = prompt("Enter your name:", "Nader", "waml Input");
     if (ans.length > 0) {
         outBox.value = "Prompted: " + ans;
         sb.text = "Prompt returned " + c_strlen(ans) + " chars";

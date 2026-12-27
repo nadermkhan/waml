@@ -1,6 +1,6 @@
 <console />
 <script>
-import "math_mod.wuml" as math;
+import "math_mod.waml" as math;
 
 let passed: int = 0;
 let failed: int = 0;
@@ -15,7 +15,7 @@ function check(ok: bool, name: string) {
     }
 }
 
-// 1. Namespaced module calls (import "math_mod.wuml" as math)
+// 1. Namespaced module calls (import "math_mod.waml" as math)
 check(math.square(12) == 144, "namespaced math.square(12) == 144");
 let g: string = math.greet("বাংলা");
 check(g == "Hello, বাংলা!", "namespaced math.greet(UTF-8 Bangla)");
@@ -23,8 +23,8 @@ let q: int? = math.safeDiv(100, 4);
 check((q ?? 0) == 25, "namespaced math.safeDiv(100, 4) ?? 0 == 25");
 
 // 2. Full UTF-8 Unicode file paths & content (CreateFileW via RT_UTF8_TO_WIDE)
-let uniPath: string = "_wuml_বাংলা_test.txt";
-let uniText: string = "হ্যালো wuml — 日本語 — Café";
+let uniPath: string = "_waml_বাংলা_test.txt";
+let uniText: string = "হ্যালো waml — 日本語 — Café";
 writeFile(uniPath, uniText);
 let uniRead: string = readFile(uniPath);
 check(uniRead == uniText, "UTF-16 CreateFileW Unicode path & UTF-8 content round-trip");
@@ -37,12 +37,12 @@ for (let i: int = 0; i < 6000; i++) {
 }
 mem.write8(bigBuf, 6000, 0);
 let bigStr: string = ffi.cstr(bigBuf);
-writeFile("_wuml_big_test.txt", bigStr);
-let bigLoaded: string = readFile("_wuml_big_test.txt");
+writeFile("_waml_big_test.txt", bigStr);
+let bigLoaded: string = readFile("_waml_big_test.txt");
 check(bigLoaded.length == 6000, "dynamic HeapAlloc readFile > 4KB (len=" + bigLoaded.length + ")");
 mem.free(bigBuf);
 
-console.log("=== wuml v3.0 Unicode & Namespace Test Summary: " + passed + " passed, " + failed + " failed ===");
+console.log("=== waml v3.0 Unicode & Namespace Test Summary: " + passed + " passed, " + failed + " failed ===");
 if (failed > 0) {
     exit(1);
 }

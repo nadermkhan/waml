@@ -1,5 +1,5 @@
-<!-- wuml To-Do Manager with ListBox, Checkbox & Live Clock Timer -->
-<window title="wuml Tasks" width=460 height=360>
+<!-- waml To-Do Manager with ListBox, Checkbox & Live Clock Timer -->
+<window title="waml Tasks" width=460 height=360>
   <label x=20 y=16 w=100 h=20>New task:</label>
   <input id="taskInput" value="" x=20 y=38 w=300 h=28 />
   <button x=330 y=38 w=110 h=28 onclick="addTask()">Add</button>

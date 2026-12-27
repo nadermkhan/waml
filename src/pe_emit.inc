@@ -1,5 +1,5 @@
 ; ============================================================================
-; wuml Compiler - Production-Grade Native Windows PE64 Binary Emitter
+; waml Compiler - Production-Grade Native Windows PE64 Binary Emitter
 ; Created by Nader Mahbub Khan
 ; Emits standalone x86-64 PE32+ executable with:
 ;   - .text  (native x86-64 RIP-relative PIC code)
@@ -228,7 +228,7 @@ load_icon_file:
     cmp r13, 240
     jae .done
 
-    ; Resolve relative to input .wuml file directory first
+    ; Resolve relative to input .waml file directory first
     lea rdi, [mod_path_tmp]
     mov rsi, [in_path_ptr]
     test rsi, rsi
@@ -1376,7 +1376,7 @@ build_pe64:
 
     ; --- Optional Header (PE32+) at 0x98 ---
     mov word  [rdi + 0x98], 0x020B      ; Magic = PE32+
-    mov byte  [rdi + 0x9A], 3           ; MajorLinkerVersion (wuml 3.0)
+    mov byte  [rdi + 0x9A], 3           ; MajorLinkerVersion (waml 3.0)
     mov byte  [rdi + 0x9B], 0           ; MinorLinkerVersion
     mov eax, dword [pe_rsz_text]
     mov dword [rdi + 0x9C], eax         ; SizeOfCode

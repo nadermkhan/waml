@@ -1,5 +1,5 @@
 ; ============================================================================
-; wuml Compiler - Constants, Limits, and Structure Offsets (HTML + JS Syntax)
+; waml Compiler - Constants, Limits, and Structure Offsets (HTML + JS Syntax)
 ; Target: Native Windows x86-64 PE64 (Common Controls v6 + Per-Monitor DPI v2)
 ; ============================================================================
 
@@ -143,7 +143,7 @@ UAC_AS_INVOKER  = 0             ; asInvoker (default, least privilege)
 UAC_HIGHEST     = 1             ; highestAvailable
 UAC_ADMIN       = 2             ; requireAdministrator
 
-; Script slice (40 bytes — supports module namespaces `import "m.wuml" as ns;`)
+; Script slice (40 bytes — supports module namespaces `import "m.waml" as ns;`)
 SLICE_SIZE      = 40
 SLICE.ptr       = 0             ; dq
 SLICE.len       = 8             ; dq

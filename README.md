@@ -1,10 +1,10 @@
-# wuml
+# waml
 
-**wuml v3.0** — created by **Nader Mahbub Khan** — is a beginner-friendly **pure HTML + JavaScript/TypeScript-like** programming language for building **production Unicode native Windows Win32 desktop applications, daemons, and SCM services**, powered by a compiler written entirely in **FASM x86-64 assembly**.
+**waml v3.0** — created by **Nader Mahbub Khan** — is a beginner-friendly **pure HTML + JavaScript/TypeScript-like** programming language for building **production Unicode native Windows Win32 desktop applications, daemons, and SCM services**, powered by a compiler written entirely in **FASM x86-64 assembly**.
 
-`wuml.exe` (~125 KB) compiles `.wuml` files **directly into standalone production Windows x86-64 PE64 `.exe` binaries (~27–39 KB)** with zero external tools (no webview, no Electron, no linker, no runtime DLLs).
+`waml.exe` (~125 KB) compiles `.waml` files **directly into standalone production Windows x86-64 PE64 `.exe` binaries (~27–39 KB)** with zero external tools (no webview, no Electron, no linker, no runtime DLLs).
 
-Every compiled wuml binary ships by default with:
+Every compiled waml binary ships by default with:
 - **Full UTF-16LE Unicode (`*W`) Win32 GUI & UTF-8 CLI**: Native `CreateWindowExW`, `RegisterClassExW`, `SetWindowTextW`, `GetWindowTextW`, `MessageBoxW`, `SendMessageW`, `AppendMenuW`, `ShellExecuteW`, `ShellAboutW`, `CreateFileW`, and `SetConsoleOutputCP(65001)` — renders Bangla (`বাংলা`), CJK (`日本語`), Arabic, accented scripts, em-dashes (`—`), and Unicode paths natively
 - **Dynamic Heap-Backed Strings & Arbitrary-Size File I/O**: Unlimited string length (`HeapAlloc`-backed variables & concatenation) and `GetFileSizeEx`-backed `readFile()` with no 4 KB cap
 - **Win64 Vectored Runtime Crash Reporter**: Registers `AddVectoredExceptionHandler` in every binary to intercept fatal hardware faults (`0xC0000005`, etc.) and report them cleanly via console or native `MessageBoxW`
@@ -15,23 +15,23 @@ Every compiled wuml binary ships by default with:
 - **Full Native Win32 Dialog Suite**: `alert`, `info`, `warn`, `error`, `confirm`, `confirmCancel`, `retryCancel`, `msgBox`, native modal `prompt`, `openFile`, `saveFile`, `pickFolder`, `pickColor`, `pickFont`, `printDialog`, `aboutDialog`
 - **Native C FFI**: Declarative type-checked `extern "dll.dll" function ... [as "CExport"];` trampolines + dynamic `ffi.open`/`sym`/`call`/`cstr`/`close`
 - **Windows Daemons, SCM Services & UAC Elevation (Research-Backed Least Privilege)**: Headless `<daemon>` processes (named-mutex single-instance guard, System Tray icon + native notifications, atomic kernel-append logs), native Windows SCM `<service>` binaries (`StartServiceCtrlDispatcherA` with automatic standalone dev fallback + `daemon.install`/`uninstall`), manifest `<trustInfo>` UAC levels (`asInvoker`/`highest`/`admin` + `W0110` least-privilege warning), `<button shield>` (`BCM_SETSHIELD`), and on-demand `uac.isElevated()`/`uac.elevate()`/`uac.runAs()`
-- **Static Type Safety, Compile-Time Null Safety & Namespaced Modules**: `int`, `string`, `bool`, `array`, `map`, `ptr`, nullable `T?`, `??`, `import "mod.wuml" as ns;`, dynamic arrays, maps, and tracked `mem.*` module
+- **Static Type Safety, Compile-Time Null Safety & Namespaced Modules**: `int`, `string`, `bool`, `array`, `map`, `ptr`, nullable `T?`, `??`, `import "mod.waml" as ns;`, dynamic arrays, maps, and tracked `mem.*` module
 
 ---
 
 ## Quick Start
 
-### Hello World (`examples/hello.wuml`)
+### Hello World (`examples/hello.waml`)
 ```html
-<window title="Hello wuml" width=380 height=150>
-  <label id="info" x=20 y=22 w=340 h=24>Welcome to wuml — HTML & JS compiled to native Win32!</label>
+<window title="Hello waml" width=380 height=150>
+  <label id="info" x=20 y=22 w=340 h=24>Welcome to waml — HTML & JS compiled to native Win32!</label>
   <button x=20 y=64 w=150 h=34 onclick="sayHi()">Say Hello</button>
   <button x=190 y=64 w=150 h=34 onclick="close()">Quit</button>
 </window>
 
 <script>
   function sayHi() {
-    alert("Hello from native x86-64 Win32!", "wuml");
+    alert("Hello from native x86-64 Win32!", "waml");
     info.text = "Clicked! Common Controls v6 + DPI v2 active.";
   }
 </script>
@@ -39,21 +39,21 @@ Every compiled wuml binary ships by default with:
 
 ### Build & Run
 ```powershell
-# Assemble wuml.exe (FASM x86-64), compile all examples, and run tests
+# Assemble waml.exe (FASM x86-64), compile all examples, and run tests
 powershell -ExecutionPolicy Bypass -File build.ps1
 
-# Compile any .wuml file directly into a native Win64 .exe
-.\wuml.exe examples\showcase.wuml -o build\showcase.exe
+# Compile any .waml file directly into a native Win64 .exe
+.\waml.exe examples\showcase.waml -o build\showcase.exe
 .\build\showcase.exe
 ```
 
 ### CLI Options & Debugging Flags
 ```text
-wuml.exe [options] <source.wuml> [-o <output.exe>]
+waml.exe [options] <source.waml> [-o <output.exe>]
 ```
 | Flag | Description |
 |---|---|
-| `-o <file>` | Output PE64 executable path (default: replaces `.wuml` with `.exe`) |
+| `-o <file>` | Output PE64 executable path (default: replaces `.waml` with `.exe`) |
 | `--cli` | Emit Console subsystem executable (default: GUI) |
 | `--icon <file.ico>` | Embed custom Windows `.ico` icon (`RT_ICON` + `RT_GROUP_ICON` + `WNDCLASSEX.hIcon`/`hIconSm`) |
 | `--app <name>` | Set PE `ProductName`, `InternalName`, and Manifest identity name |
@@ -74,7 +74,7 @@ wuml.exe [options] <source.wuml> [-o <output.exe>]
 ## HTML Components Reference (All 24 Win32 & ComCtl v6 Widgets + Pure HTML Auto-Layout)
 
 All coordinates (`x`, `y`, `w`/`width`, `h`/`height`) — including `<window>` `width` and `height` — are **completely optional**:
-- **Pure Coordinate-Free HTML**: Omit `x`, `y`, `w`, `h`, and even `<window height=...>` — wuml automatically stacks controls vertically, auto-fits window height, and supports standard HTML layout containers (`<div>`, `<section>`, `<form>`, `<main>`, `<header>`, `<footer>`, `<row>`/`<hstack>`, `<col>`/`<vstack>`, and `<br />`). See [examples/production_app.wuml](file:///c:/Users/NiO/Desktop/wuml/examples/production_app.wuml).
+- **Pure Coordinate-Free HTML**: Omit `x`, `y`, `w`, `h`, and even `<window height=...>` — waml automatically stacks controls vertically, auto-fits window height, and supports standard HTML layout containers (`<div>`, `<section>`, `<form>`, `<main>`, `<header>`, `<footer>`, `<row>`/`<hstack>`, `<col>`/`<vstack>`, and `<br />`). See [examples/production_app.waml](file:///c:/Users/NiO/Desktop/waml/examples/production_app.waml).
 - **Explicit or Partial Coordinates**: Supply any combination of `x`, `y`, `w`/`width`, `h`/`height` whenever pixel-accurate placement is desired (all values are logical 96-DPI pixels and scale automatically per monitor).
 
 Both self-closing (`<button text="OK" />`) and open/close (`<button>OK</button>`) syntax work, and quoted or unquoted numbers (`x=20` or `x="20"`) are both accepted.
@@ -196,8 +196,8 @@ Every HTML control with `id="myId"` is directly accessible by name in `<script>`
   - Directly dereferencing a nullable value (`.length`, `[i]`, `-`, `*`, `/`, `%`, or passing to a non-nullable parameter) is rejected at compile time (`E0316`).
   - Unwrap safely with the null-coalescing operator `??` (`let name: string = nick ?? "Guest";`) or guard with `== null` / `!= null`.
 - **Modules & Namespaces**:
-  - Bare import: `import "math_mod.wuml";` or `<import src="math_mod.wuml" />`
-  - Namespaced import: `import "math_mod.wuml" as math;` or `<import src="math_mod.wuml" as="math" />` → call via `math.square(12)` with full compile-time type & arity checks (automatic relative path resolution, cycle/duplicate deduplication, and `E0401` on missing files).
+  - Bare import: `import "math_mod.waml";` or `<import src="math_mod.waml" />`
+  - Namespaced import: `import "math_mod.waml" as math;` or `<import src="math_mod.waml" as="math" />` → call via `math.square(12)` with full compile-time type & arity checks (automatic relative path resolution, cycle/duplicate deduplication, and `E0401` on missing files).
 - **Dynamic Arrays** (Win32 `ProcessHeap`-backed with automatic 2x growth):
   - `let nums: array = [10, 20, 30];`
   - `nums[i]`, `nums[i] = val`, `nums.push(val)`, `nums.pop()`, `nums.length`, `nums.clear()`
@@ -215,14 +215,14 @@ Every HTML control with `id="myId"` is directly accessible by name in `<script>`
 
 ## Compile-Time Diagnostics, Static Safety & Debugging
 
-wuml ships a dedicated compile-time diagnostic and static analysis engine ([src/diag.inc](file:///c:/Users/NiO/Desktop/wuml/src/diag.inc)) written in FASM x86-64 assembly. Every diagnostic follows a **Toulmin-structured explanation layout** (Claim + Location & Multi-Line Context + Exact Caret Span + Note/Warrant + Actionable Resolution/Help) with **ANSI color highlighting** and an in-compiler **Levenshtein edit-distance engine** for `"did you mean '...'?"` typo recovery.
+waml ships a dedicated compile-time diagnostic and static analysis engine ([src/diag.inc](file:///c:/Users/NiO/Desktop/waml/src/diag.inc)) written in FASM x86-64 assembly. Every diagnostic follows a **Toulmin-structured explanation layout** (Claim + Location & Multi-Line Context + Exact Caret Span + Note/Warrant + Actionable Resolution/Help) with **ANSI color highlighting** and an in-compiler **Levenshtein edit-distance engine** for `"did you mean '...'?"` typo recovery.
 
 Compilation collects multiple diagnostics in one pass and **never writes a broken executable** if any error occurs (or if any warning occurs under `--Werror`).
 
 ### Example Diagnostic Output
 ```text
 error[E0301]: undefined variable or control 'statuz'
-   --> app.wuml:9:3
+   --> app.waml:9:3
     |
   8 |   LIMIT = 200;
   9 |   statuz.text = "Oops";
@@ -281,26 +281,26 @@ error[E0301]: undefined variable or control 'statuz'
 
 ## Research Foundation & References
 
-wuml's diagnostic formatting, cognitive-load reduction, plain-language phrasing, exact highlight spans, and typo-recovery engine are grounded in peer-reviewed compiler usability and programming-language research:
+waml's diagnostic formatting, cognitive-load reduction, plain-language phrasing, exact highlight spans, and typo-recovery engine are grounded in peer-reviewed compiler usability and programming-language research:
 
-1. **Titus Barik, Denae Ford, Emerson Murphy-Hill, and Chris Parnin (2018).** *"How Should Compilers Explain Problems to Developers?"* Proceedings of the 26th ACM Joint Meeting on European Software Engineering Conference and Symposium on the Foundations of Software Engineering (**ESEC/FSE 2018**). — Basis for wuml's Toulmin-structured diagnostics (Claim, Data/Evidence, Warrant `= note:`, and Resolution `= help:`).
-2. **Titus Barik, Justin Smith, Kevin Lubick, Elisabeth Holmes, Jing Feng, Emerson Murphy-Hill, and Chris Parnin (2017).** *"Do Developers Read Compiler Error Messages?"* Proceedings of the 39th International Conference on Software Engineering (**ICSE 2017**). — Motivated wuml's low-cognitive-load visual layout, color hierarchy, and concise context windows.
+1. **Titus Barik, Denae Ford, Emerson Murphy-Hill, and Chris Parnin (2018).** *"How Should Compilers Explain Problems to Developers?"* Proceedings of the 26th ACM Joint Meeting on European Software Engineering Conference and Symposium on the Foundations of Software Engineering (**ESEC/FSE 2018**). — Basis for waml's Toulmin-structured diagnostics (Claim, Data/Evidence, Warrant `= note:`, and Resolution `= help:`).
+2. **Titus Barik, Justin Smith, Kevin Lubick, Elisabeth Holmes, Jing Feng, Emerson Murphy-Hill, and Chris Parnin (2017).** *"Do Developers Read Compiler Error Messages?"* Proceedings of the 39th International Conference on Software Engineering (**ICSE 2017**). — Motivated waml's low-cognitive-load visual layout, color hierarchy, and concise context windows.
 3. **Brett A. Becker, Paul Denny, Raymond Pettit, Durell Bouchard, Dennis J. Bouvier, Brian Harrington, Amir Kamil, Amey Karkare, Chris McDonald, Peter-Michael Osera, Janice L. Pearce, and James Prather (2019).** *"Compiler Error Messages Considered Unhelpful: The Landscape of Text-Based Programming Error Message Research."* Proceedings of the Working Group Reports on Innovation and Technology in Computer Science Education (**ITiCSE-WGR 2019**). — Guided beginner-accessible vocabulary and elimination of opaque internal parser jargon.
 4. **V. Javier Traver (2010).** *"On Compiler Error Messages: What They Say and What They Mean."* *Advances in Human-Computer Interaction*, Vol. 2010, Article ID 602570, DOI: `10.1155/2010/602570`. — Guided bridging symptom-vs-cause gaps (citing original `const` / duplicate `id` / function definition lines and unclosed tag origins).
 5. **Guillaume Marceau, Kathi Fisler, and Shriram Krishnamurthi (2011).** *"Measuring the Effectiveness of Error Messages Designed for Novice Programmers."* Proceedings of the 42nd ACM Technical Symposium on Computer Science Education (**SIGCSE 2011**, Best Paper Award). — Guided exact byte-offset highlight spans (`^^^^`) aligned to the user's HTML+JS constructs rather than raw token offsets.
 6. **Vladimir I. Levenshtein (1966).** *"Binary Codes Capable of Correcting Deletions, Insertions, and Reversals."* *Soviet Physics Doklady*, 10(8), 707–710. — Basis for the Wagner–Fischer dynamic-programming edit-distance engine implemented in x86-64 assembly (`src/diag.inc`) powering `"did you mean '...'?"` recovery across tags, attributes, input types, variables, controls, DOM properties/methods, and functions.
-7. **Jerome H. Saltzer and Michael D. Schroeder (1975).** *"The Protection of Information in Computer Systems."* *Proceedings of the IEEE*, 63(9), 1278–1308. — Foundational Principle of Least Privilege and Privilege Separation behind wuml's default `asInvoker` UAC manifest, compile-time `W0110` warning on static `requireAdministrator`, and on-demand `uac.elevate()` / `uac.runAs()` elevation.
+7. **Jerome H. Saltzer and Michael D. Schroeder (1975).** *"The Protection of Information in Computer Systems."* *Proceedings of the IEEE*, 63(9), 1278–1308. — Foundational Principle of Least Privilege and Privilege Separation behind waml's default `asInvoker` UAC manifest, compile-time `W0110` warning on static `requireAdministrator`, and on-demand `uac.elevate()` / `uac.runAs()` elevation.
 8. **Sara Motiee, Kirstie Hawkey, and Konstantin Beznosov (2010).** *"Do Windows Users Follow the Principle of Least Privilege? Investigating User Account Control Practices."* Proceedings of the 6th Symposium on Usable Privacy and Security (**SOUPS 2010**). — Motivated explicit visual elevation signaling (`<button shield>` via `BCM_SETSHIELD`) and avoiding unnecessary UAC prompts that induce user security fatigue.
-9. **George Candea, Shinichi Kawamoto, Yuichi Fujiki, Greg Friedman, and Armando Fox (2004).** *"Microreboot — A Technique for Cheap Recovery."* Proceedings of the 6th USENIX Symposium on Operating Systems Design and Implementation (**OSDI 2004**) & **W. Richard Stevens and Stephen A. Rago**, *Advanced Programming in the UNIX Environment* (Daemonization Protocol). — Informed wuml's stateless, crash-isolated daemon/service architecture: single-instance mutex locks (`daemon.singleInstance`), responsive stop-polling (`<=50ms` SCM `SERVICE_CONTROL_STOP` shutdown), atomic kernel-append logging (`FILE_APPEND_DATA`), and decoupled Win32 SCM lifecycle (`StartServiceCtrlDispatcherA` with automatic standalone dev fallback).
+9. **George Candea, Shinichi Kawamoto, Yuichi Fujiki, Greg Friedman, and Armando Fox (2004).** *"Microreboot — A Technique for Cheap Recovery."* Proceedings of the 6th USENIX Symposium on Operating Systems Design and Implementation (**OSDI 2004**) & **W. Richard Stevens and Stephen A. Rago**, *Advanced Programming in the UNIX Environment* (Daemonization Protocol). — Informed waml's stateless, crash-isolated daemon/service architecture: single-instance mutex locks (`daemon.singleInstance`), responsive stop-polling (`<=50ms` SCM `SERVICE_CONTROL_STOP` shutdown), atomic kernel-append logging (`FILE_APPEND_DATA`), and decoupled Win32 SCM lifecycle (`StartServiceCtrlDispatcherA` with automatic standalone dev fallback).
 
 ---
 
 ## Project Layout
 
 ```text
-wuml/
+waml/
   src/
-    wuml.asm      # FASM x86-64 compiler entry point, CLI flags, file I/O
+    waml.asm      # FASM x86-64 compiler entry point, CLI flags, file I/O
     defs.inc         # Token/span structs, 24 control kinds, target .data & PE64 constants
     diag.inc         # Toulmin diagnostic renderer, ANSI VT100, Levenshtein engine, static analyzer & --debug dumper
     html_parser.inc  # HTML tag/attribute parser with compile-time validation & recovery
@@ -310,35 +310,35 @@ wuml/
     parser.inc       # JS parser, type/const/arity/DOM safety checks & Win32 glue emitter
     pe_emit.inc      # Standalone PE64 builder (.text, .rdata/IAT, .data, .rsrc manifest)
   examples/
-    hello.wuml         # Minimal HTML + JS Win32 app
-    counter.wuml       # Interactive counter, greeter & progress bar
-    todo.wuml          # To-do list manager with listbox, checkbox & live timer
-    notepad.wuml       # Mini notepad with menu bar, file dialogs & textarea
-    showcase.wuml      # All 24 Win32/ComCtl v6 controls + menus + tooltips + dialogs
-    cli_test.wuml      # Native CLI JavaScript test suite
-    math_mod.wuml      # Reusable typed wuml v2.0 module
-    autolayout.wuml    # Zero-coordinate auto-layout GUI demo using <row>, modules & null safety
-    v2_test.wuml       # Native CLI test suite for v2.0 types, null safety, modules, arrays, maps & mem
-    ffi_test.wuml      # Native CLI C FFI test suite (extern + dynamic ffi.*)
-    production_app.wuml # Pure coordinate-free HTML app with icon, version info, all dialogs & C FFI
-    daemon_demo.wuml   # Headless background daemon with named mutex, tray icon & atomic logging
-    service_demo.wuml  # Native Windows SCM service (StartServiceCtrlDispatcherA + dev fallback)
-    uac_manager.wuml   # Least-privilege UAC & SCM service manager with <button shield> & uac.elevate()
-    unicode_gui.wuml   # Coordinate-free UTF-16LE Unicode (*W) Win32 GUI demo (Bangla, CJK, namespaces)
-    unicode_ns_test.wuml # Native CLI test for namespaces, UTF-16 CreateFileW & >4KB dynamic heap strings
-    wuml.ico      # Multi-size (16x16 + 32x32) 32-bit RGBA sample application icon
-  build.ps1          # Assembles wuml.exe, compiles all examples (--Werror) & runs tests
+    hello.waml         # Minimal HTML + JS Win32 app
+    counter.waml       # Interactive counter, greeter & progress bar
+    todo.waml          # To-do list manager with listbox, checkbox & live timer
+    notepad.waml       # Mini notepad with menu bar, file dialogs & textarea
+    showcase.waml      # All 24 Win32/ComCtl v6 controls + menus + tooltips + dialogs
+    cli_test.waml      # Native CLI JavaScript test suite
+    math_mod.waml      # Reusable typed waml v2.0 module
+    autolayout.waml    # Zero-coordinate auto-layout GUI demo using <row>, modules & null safety
+    v2_test.waml       # Native CLI test suite for v2.0 types, null safety, modules, arrays, maps & mem
+    ffi_test.waml      # Native CLI C FFI test suite (extern + dynamic ffi.*)
+    production_app.waml # Pure coordinate-free HTML app with icon, version info, all dialogs & C FFI
+    daemon_demo.waml   # Headless background daemon with named mutex, tray icon & atomic logging
+    service_demo.waml  # Native Windows SCM service (StartServiceCtrlDispatcherA + dev fallback)
+    uac_manager.waml   # Least-privilege UAC & SCM service manager with <button shield> & uac.elevate()
+    unicode_gui.waml   # Coordinate-free UTF-16LE Unicode (*W) Win32 GUI demo (Bangla, CJK, namespaces)
+    unicode_ns_test.waml # Native CLI test for namespaces, UTF-16 CreateFileW & >4KB dynamic heap strings
+    waml.ico      # Multi-size (16x16 + 32x32) 32-bit RGBA sample application icon
+  build.ps1          # Assembles waml.exe, compiles all examples (--Werror) & runs tests
 ```
 
 ---
 
 ## Production Code Signing (Authenticode & SmartScreen)
 
-Every `wuml`-emitted PE64 binary already includes a valid Windows `MapFileAndCheckSum`-verified PE32+ CheckSum, `VS_VERSION_INFO`, `RT_MANIFEST` (`<trustInfo>`), ASLR (`DYNAMIC_BASE` + `HIGH_ENTROPY_VA`), and DEP/NX, making it immediately ready for Windows Authenticode signing. Signing release executables (especially daemons, SCM services, or apps using `uac.elevate()`) prevents Windows Defender SmartScreen warnings and heuristic false positives:
+Every `waml`-emitted PE64 binary already includes a valid Windows `MapFileAndCheckSum`-verified PE32+ CheckSum, `VS_VERSION_INFO`, `RT_MANIFEST` (`<trustInfo>`), ASLR (`DYNAMIC_BASE` + `HIGH_ENTROPY_VA`), and DEP/NX, making it immediately ready for Windows Authenticode signing. Signing release executables (especially daemons, SCM services, or apps using `uac.elevate()`) prevents Windows Defender SmartScreen warnings and heuristic false positives:
 
 ```powershell
 # 1. Build with full production metadata & icon
-.\wuml.exe app.wuml -o release\MyApp.exe --icon app.ico --app "MyApp" --ver 1.0.0.0 --author "Your Name"
+.\waml.exe app.waml -o release\MyApp.exe --icon app.ico --app "MyApp" --ver 1.0.0.0 --author "Your Name"
 
 # 2. Sign with Windows SDK signtool.exe (SHA-256 + RFC 3161 timestamp)
 signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f cert.pfx /p <password> release\MyApp.exe
@@ -352,4 +352,4 @@ signtool verify /pa /v release\MyApp.exe
 ## Author & Credits
 
 - **Created & Designed by:** **Nader Mahbub Khan**
-- Run `.\wuml.exe --about` to view compiler version and author credits directly from the binary.
+- Run `.\waml.exe --about` to view compiler version and author credits directly from the binary.
