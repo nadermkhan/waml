@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 310" width="560" height="310" role="img" aria-label="Win32 standard form controls: input, password, spinner, dropdown select, checkbox, radio buttons, textarea, button, and SysLink">
+  <rect width="560" height="310" fill="#f3f3f3" stroke="#d6d3c9"/>
+  <!-- GroupBox left -->
+  <rect x="16" y="18" width="260" height="276" rx="4" fill="none" stroke="#c5c5c5"/>
+  <rect x="26" y="10" width="110" height="16" fill="#f3f3f3"/>
+  <text x="30" y="22" font-family="Segoe UI, sans-serif" font-size="11.5" font-weight="600" fill="#0f4c81">Standard Controls</text>
+
+  <!-- Input -->
+  <text x="28" y="48" font-family="Segoe UI, sans-serif" font-size="11.5" fill="#222">Text Input:</text>
+  <rect x="108" y="33" width="154" height="24" rx="2" fill="#fff" stroke="#8a8a8a"/>
+  <text x="115" y="49" font-family="Segoe UI, sans-serif" font-size="11.5" fill="#1a1a1a">Hello Win32</text>
+
+  <!-- Password -->
+  <text x="28" y="80" font-family="Segoe UI, sans-serif" font-size="11.5" fill="#222">Password:</text>
+  <rect x="108" y="65" width="154" height="24" rx="2" fill="#fff" stroke="#8a8a8a"/>
+  <text x="115" y="82" font-family="Segoe UI, sans-serif" font-size="14" fill="#1a1a1a">••••••</text>
+
+  <!-- Spinner -->
+  <text x="28" y="112" font-family="Segoe UI, sans-serif" font-size="11.5" fill="#222">Spinner:</text>
+  <rect x="108" y="97" width="136" height="24" rx="2" fill="#fff" stroke="#8a8a8a"/>
+  <text x="115" y="113" font-family="Segoe UI, sans-serif" font-size="11.5" fill="#1a1a1a">42</text>
+  <rect x="244" y="97" width="18" height="12" fill="#e9e9e9" stroke="#8a8a8a"/>
+  <path d="M250 105l3-4 3 4z" fill="#333"/>
+  <rect x="244" y="109" width="18" height="12" fill="#e9e9e9" stroke="#8a8a8a"/>
+  <path d="M250 113l3 4 3-4z" fill="#333"/>
+
+  <!-- Select -->
+  <text x="28" y="144" font-family="Segoe UI, sans-serif" font-size="11.5" fill="#222">Dropdown:</text>
+  <rect x="108" y="129" width="154" height="24" rx="2" fill="#fff" stroke="#8a8a8a"/>
+  <text x="115" y="145" font-family="Segoe UI, sans-serif" font-size="11.5" fill="#1a1a1a">Option Alpha</text>
+  <path d="M248 139l4 4 4-4" fill="none" stroke="#333" stroke-width="1.3"/>
+
+  <!-- Checkbox -->
+  <rect x="28" y="167" width="15" height="15" rx="2" fill="#0f4c81"/>
+  <path d="M31 174.5l3 3 6-6" fill="none" stroke="#fff" stroke-width="1.8"/>
+  <text x="50" y="179" font-family="Segoe UI, sans-serif" font-size="11.5" fill="#1a1a1a">Enable feature</text>
+
+  <!-- Radio -->
+  <circle cx="35" cy="204" r="7" fill="#fff" stroke="#0f4c81" stroke-width="1.5"/>
+  <circle cx="35" cy="204" r="3.5" fill="#0f4c81"/>
+  <text x="48" y="208" font-family="Segoe UI, sans-serif" font-size="11.5" fill="#1a1a1a">Mode A</text>
+  <circle cx="136" cy="204" r="7" fill="#fff" stroke="#8a8a8a" stroke-width="1.3"/>
+  <text x="149" y="208" font-family="Segoe UI, sans-serif" font-size="11.5" fill="#1a1a1a">Mode B</text>
+
+  <line x1="28" y1="224" x2="262" y2="224" stroke="#d0d0d0"/>
+  <rect x="28" y="236" width="112" height="28" rx="4" fill="#fff" stroke="#0f4c81" stroke-width="1.3"/>
+  <text x="84" y="254" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="11.5" font-weight="600" fill="#1a1a1a">Test Controls</text>
+  <text x="154" y="254" font-family="Segoe UI, sans-serif" font-size="11.5" fill="#0f4c81" text-decoration="underline">Visit Win32 Docs</text>
+
+  <!-- Right side: Textarea & Tag Legend -->
+  <rect x="292" y="18" width="252" height="276" rx="4" fill="none" stroke="#c5c5c5"/>
+  <rect x="302" y="10" width="128" height="16" fill="#f3f3f3"/>
+  <text x="306" y="22" font-family="Segoe UI, sans-serif" font-size="11.5" font-weight="600" fill="#0f4c81">Multiline &amp; Aliases</text>
+
+  <text x="306" y="46" font-family="Segoe UI, sans-serif" font-size="11.5" fill="#222">&lt;textarea&gt; / &lt;memo&gt;</text>
+  <rect x="306" y="54" width="224" height="96" rx="2" fill="#fff" stroke="#8a8a8a"/>
+  <rect x="514" y="55" width="15" height="94" fill="#f0f0f0"/>
+  <rect x="516" y="64" width="11" height="34" rx="2" fill="#c2c2c2"/>
+  <text x="314" y="73" font-family="IBM Plex Mono, monospace" font-size="11" fill="#1a1a1a">Write your notes here...</text>
+  <text x="314" y="91" font-family="IBM Plex Mono, monospace" font-size="11" fill="#555">Native multiline EDIT with</text>
+  <text x="314" y="107" font-family="IBM Plex Mono, monospace" font-size="11" fill="#555">UTF-16LE scrolling buffer.</text>
+
+  <g font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#333">
+    <text x="306" y="178" font-weight="600" fill="#0f4c81">Tag -&gt; Win32 Class</text>
+    <text x="306" y="198">&lt;input&gt;      EDIT</text>
+    <text x="306" y="216">&lt;spinner&gt;    msctls_updown32</text>
+    <text x="306" y="234">&lt;select&gt;     COMBOBOX</text>
+    <text x="306" y="252">&lt;checkbox&gt;   BUTTON (BS_AUTOCHECK)</text>
+    <text x="306" y="270">&lt;a&gt;          SysLink</text>
+  </g>
+</svg>

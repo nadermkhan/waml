@@ -1,8 +1,8 @@
 # Waml
 
-**Waml** (v3.0) is a compiled programming language that turns beginner-friendly **HTML + JavaScript/TypeScript-like source files (`.waml`)** directly into standalone **native Windows x86-64 PE64 executables** — with zero Electron, zero WebView, zero external linker, and zero runtime DLLs.
+**Waml** (v3.0) is a compiled native Windows programming language with **HTML-inspired UI markup and JavaScript/TypeScript-style scripting** (`.waml`). Instead of bundling Electron, WebView2, or a CSS engine, its **125,952-byte FASM x86-64 compiler (`waml.exe`)** compiles `.waml` source directly into standalone **28–39 KB native Win32 x86-64 PE64 executables**, daemons, and Windows SCM services.
 
-Created by **Nader Mahbub Khan**. The compiler itself (`waml.exe`, **125,952 bytes**) is written entirely in **FASM x86-64 assembly** and emits hardened, UTF-16LE Unicode-native **28–39 KB** Win32 desktop apps, console tools, headless daemons, and Windows SCM services.
+Created by **Nader Mahbub Khan**.
 
 - **Documentation:** [https://nadermkhan.github.io/waml/](https://nadermkhan.github.io/waml/)
 - **Source & Issues:** [https://github.com/nadermkhan/waml](https://github.com/nadermkhan/waml)

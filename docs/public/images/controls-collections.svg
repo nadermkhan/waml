@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 270" width="560" height="270" role="img" aria-label="Win32 navigation and data controls: menu bar, tabs, listbox, treeview, listview table, and docked statusbar">
+  <rect width="560" height="270" fill="#f3f3f3" stroke="#d6d3c9"/>
+  <!-- Menu Bar -->
+  <rect x="0" y="0" width="560" height="26" fill="#ffffff"/>
+  <line x1="0" y1="26" x2="560" y2="26" stroke="#d9d9d9"/>
+  <text x="14" y="17" font-family="Segoe UI, sans-serif" font-size="11.5" fill="#1b1b1b">File</text>
+  <text x="52" y="17" font-family="Segoe UI, sans-serif" font-size="11.5" fill="#1b1b1b">Tools</text>
+  <text x="450" y="17" font-family="IBM Plex Mono, monospace" font-size="10" fill="#0f4c81">&lt;menu&gt; + &lt;item&gt;</text>
+
+  <!-- Tabs -->
+  <g transform="translate(14, 40)">
+    <rect x="0" y="0" width="56" height="22" fill="#ffffff" stroke="#b9b9b9"/>
+    <text x="28" y="15" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#1a1a1a">General</text>
+    <rect x="57" y="2" width="60" height="20" fill="#e6e6e6" stroke="#c5c5c5"/>
+    <text x="87" y="16" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="11" fill="#444">Advanced</text>
+    <rect x="0" y="21" width="124" height="168" fill="#ffffff" stroke="#b9b9b9"/>
+    <line x1="1" y1="21" x2="55" y2="21" stroke="#ffffff" stroke-width="2"/>
+    <text x="10" y="44" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#0f4c81">&lt;tabs&gt;</text>
+    <text x="10" y="64" font-family="Segoe UI, sans-serif" font-size="11" fill="#444">SysTabControl32</text>
+    <text x="10" y="84" font-family="IBM Plex Mono, monospace" font-size="10" fill="#555">tabs.index == 0</text>
+  </g>
+
+  <!-- ListBox -->
+  <g transform="translate(150, 40)">
+    <text x="0" y="14" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#0f4c81">&lt;listbox&gt;</text>
+    <rect x="0" y="21" width="124" height="168" fill="#ffffff" stroke="#8a8a8a"/>
+    <rect x="1" y="22" width="122" height="24" fill="#0f4c81"/>
+    <text x="8" y="38" font-family="Segoe UI, sans-serif" font-size="11.5" fill="#fff">ListBox Item 1</text>
+    <text x="8" y="62" font-family="Segoe UI, sans-serif" font-size="11.5" fill="#222">ListBox Item 2</text>
+    <text x="8" y="86" font-family="Segoe UI, sans-serif" font-size="11.5" fill="#222">ListBox Item 3</text>
+  </g>
+
+  <!-- TreeView -->
+  <g transform="translate(286, 40)">
+    <text x="0" y="14" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#0f4c81">&lt;tree&gt;</text>
+    <rect x="0" y="21" width="124" height="168" fill="#ffffff" stroke="#8a8a8a"/>
+    <text x="10" y="40" font-family="Segoe UI, sans-serif" font-size="11.5" fill="#222">▾ Root Node A</text>
+    <text x="22" y="62" font-family="Segoe UI, sans-serif" font-size="11.5" fill="#444">▪ Child Leaf</text>
+    <text x="10" y="84" font-family="Segoe UI, sans-serif" font-size="11.5" fill="#222">▸ Root Node B</text>
+    <text x="10" y="106" font-family="Segoe UI, sans-serif" font-size="11.5" fill="#222">▸ Root Node C</text>
+  </g>
+
+  <!-- ListView Table -->
+  <g transform="translate(422, 40)">
+    <text x="0" y="14" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#0f4c81">&lt;table&gt;</text>
+    <rect x="0" y="21" width="124" height="168" fill="#ffffff" stroke="#8a8a8a"/>
+    <rect x="1" y="22" width="122" height="22" fill="#ececec"/>
+    <line x1="1" y1="44" x2="123" y2="44" stroke="#d0d0d0"/>
+    <text x="8" y="37" font-family="Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#222">Item</text>
+    <rect x="1" y="45" width="122" height="22" fill="#e8eff6"/>
+    <text x="8" y="60" font-family="Segoe UI, sans-serif" font-size="11.5" fill="#1a1a1a">Table Row 1</text>
+    <text x="8" y="82" font-family="Segoe UI, sans-serif" font-size="11.5" fill="#222">Table Row 2</text>
+    <text x="8" y="104" font-family="Segoe UI, sans-serif" font-size="11.5" fill="#222">Table Row 3</text>
+  </g>
+
+  <!-- Statusbar -->
+  <rect x="0" y="244" width="560" height="26" fill="#e9e9e9"/>
+  <line x1="0" y1="244" x2="560" y2="244" stroke="#cccccc"/>
+  <text x="14" y="261" font-family="Segoe UI, sans-serif" font-size="11" fill="#333">Ready — 24 native Win32/ComCtl v6 controls active (&lt;statusbar&gt; auto-docks bottom)</text>
+</svg>

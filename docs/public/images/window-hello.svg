@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 250" width="540" height="250" role="img" aria-label="Hello Waml native Win32 window with label, Say Hello button, Quit button, and MessageBoxW alert">
+  <defs>
+    <filter id="sh" x="-8%" y="-8%" width="116%" height="124%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#141619" flood-opacity="0.14"/>
+    </filter>
+  </defs>
+  <rect width="540" height="250" fill="#efede6"/>
+  <!-- Main Window (non-resizable) -->
+  <g filter="url(#sh)">
+    <rect x="20" y="18" width="380" height="162" rx="6" fill="#f3f3f3" stroke="#b9b9b9" stroke-width="1"/>
+    <!-- Titlebar -->
+    <path d="M20 24a6 6 0 0 1 6-6h368a6 6 0 0 1 6 6v26H20z" fill="#ffffff"/>
+    <line x1="20" y1="50" x2="400" y2="50" stroke="#e5e5e5"/>
+    <rect x="30" y="27" width="14" height="14" rx="2" fill="#0f4c81"/>
+    <text x="34" y="38" font-family="Segoe UI, IBM Plex Sans, sans-serif" font-size="9" font-weight="700" fill="#fff">W</text>
+    <text x="52" y="38" font-family="Segoe UI, IBM Plex Sans, sans-serif" font-size="12" fill="#1b1b1b">Hello waml</text>
+    <!-- Min & Close only (non-resizable by default) -->
+    <line x1="336" y1="35" x2="346" y2="35" stroke="#555" stroke-width="1.2"/>
+    <rect x="357" y="30" width="9" height="9" fill="none" stroke="#c8c8c8" stroke-width="1"/>
+    <path d="M379 30l8 8m0-8l-8 8" stroke="#333" stroke-width="1.2"/>
+    <!-- Label -->
+    <text x="40" y="84" font-family="Segoe UI, IBM Plex Sans, sans-serif" font-size="12.5" fill="#1a1a1a">Welcome to waml — native Win32 GUI!</text>
+    <!-- Buttons -->
+    <rect x="40" y="110" width="150" height="34" rx="4" fill="#ffffff" stroke="#0f4c81" stroke-width="1.5"/>
+    <text x="115" y="131" text-anchor="middle" font-family="Segoe UI, IBM Plex Sans, sans-serif" font-size="12.5" font-weight="600" fill="#1b1b1b">Say Hello</text>
+    <rect x="210" y="110" width="150" height="34" rx="4" fill="#ffffff" stroke="#c7c7c7" stroke-width="1"/>
+    <text x="285" y="131" text-anchor="middle" font-family="Segoe UI, IBM Plex Sans, sans-serif" font-size="12.5" fill="#1b1b1b">Quit</text>
+  </g>
+  <!-- MessageBoxW Popup -->
+  <g filter="url(#sh)">
+    <rect x="250" y="108" width="268" height="122" rx="6" fill="#ffffff" stroke="#9a9a9a" stroke-width="1"/>
+    <text x="266" y="129" font-family="Segoe UI, IBM Plex Sans, sans-serif" font-size="11.5" font-weight="600" fill="#1b1b1b">waml</text>
+    <line x1="250" y1="138" x2="518" y2="138" stroke="#ebebeb"/>
+    <circle cx="276" cy="166" r="12" fill="#0f4c81"/>
+    <text x="276" y="171" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="14" font-weight="700" fill="#fff">i</text>
+    <text x="298" y="170" font-family="Segoe UI, IBM Plex Sans, sans-serif" font-size="12" fill="#1a1a1a">Hello from native x86-64 Win32!</text>
+    <rect x="250" y="190" width="268" height="40" rx="0" fill="#f3f3f3"/>
+    <line x1="250" y1="190" x2="518" y2="190" stroke="#e5e5e5"/>
+    <rect x="434" y="198" width="72" height="24" rx="4" fill="#0f4c81"/>
+    <text x="470" y="214" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="11.5" font-weight="600" fill="#fff">OK</text>
+  </g>
+  <!-- Annotation -->
+  <text x="22" y="204" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#4b5058">Non-resizable by default · ComCtl v6 · DPI v2</text>
+  <text x="22" y="220" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#0f4c81">build\hello.exe — 28,160 bytes PE64</text>
+</svg>
