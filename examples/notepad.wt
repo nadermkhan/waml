@@ -1,5 +1,5 @@
 <!-- Wintape Mini Notepad with Menu Bar, File Dialogs & Multiline Textarea -->
-<window title="Wintape Notepad" width=560 height=420>
+<window title="Wintape Notepad" width=560 height=420 resizable="true">
   <menu title="&File">
     <item title="&Open..." onclick="browseOpen()" />
     <item title="&Save As..." onclick="browseSave()" />

@@ -851,7 +851,7 @@ has_win_init        dd 0
 win_init_off        dd 0
 win_w               dd 640
 win_h               dd 420
-win_resizable       dd 1
+win_resizable       dd 0
 win_title_off       dq 0
 cur_scope           dd 0
 next_scope_id       dd 0

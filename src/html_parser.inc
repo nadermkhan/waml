@@ -1053,7 +1053,7 @@ parse_html_document:
     mov dword [has_win], 0
     mov dword [win_w], 640
     mov dword [win_h], 420
-    mov dword [win_resizable], 1
+    mov dword [win_resizable], 0
     mov rax, [off_s_app]
     mov [win_title_off], rax
     mov qword [win_onload_ptr], 0
