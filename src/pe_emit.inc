@@ -11,11 +11,11 @@
 ;   - Valid PE32+ CheckSum & real Unix TimeDateStamp
 ; ============================================================================
 
-; Import table descriptor data for 7 system DLLs (70 total Win32 APIs)
+; Import table descriptor data for 8 system DLLs (85 total Win32 APIs)
 pe_import_spec:
-    ; DLL 0: kernel32.dll (20 APIs: 0..19)
+    ; DLL 0: kernel32.dll (24 APIs: 0..23)
     db 'kernel32.dll', 0
-    dd 20
+    dd 24
     db 'ExitProcess', 0
     db 'GetModuleHandleA', 0
     db 'GetProcAddress', 0
@@ -36,6 +36,10 @@ pe_import_spec:
     db 'HeapFree', 0
     db 'LoadLibraryA', 0
     db 'FreeLibrary', 0
+    db 'GetModuleFileNameA', 0
+    db 'CreateMutexA', 0
+    db 'GetLastError', 0
+    db 'GetCurrentProcess', 0
 
     ; DLL 1: user32.dll (34 APIs: 20..53)
     db 'user32.dll', 0
@@ -89,15 +93,16 @@ pe_import_spec:
     dd 1
     db 'InitCommonControlsEx', 0
 
-    ; DLL 4: shell32.dll (4 APIs: 60..63)
+    ; DLL 4: shell32.dll (5 APIs: 64..68)
     db 'shell32.dll', 0
-    dd 4
+    dd 5
     db 'ShellExecuteA', 0
     db 'SHBrowseForFolderA', 0
     db 'SHGetPathFromIDListA', 0
     db 'ShellAboutA', 0
+    db 'Shell_NotifyIconA', 0
 
-    ; DLL 5: comdlg32.dll (5 APIs: 64..68)
+    ; DLL 5: comdlg32.dll (5 APIs: 69..73)
     db 'comdlg32.dll', 0
     dd 5
     db 'GetOpenFileNameA', 0
@@ -106,10 +111,24 @@ pe_import_spec:
     db 'ChooseFontA', 0
     db 'PrintDlgA', 0
 
-    ; DLL 6: ole32.dll (1 API: 69)
+    ; DLL 6: ole32.dll (1 API: 74)
     db 'ole32.dll', 0
     dd 1
     db 'CoTaskMemFree', 0
+
+    ; DLL 7: advapi32.dll (10 APIs: 75..84) - UAC + Windows Service Control Manager (SCM)
+    db 'advapi32.dll', 0
+    dd 10
+    db 'OpenProcessToken', 0
+    db 'GetTokenInformation', 0
+    db 'StartServiceCtrlDispatcherA', 0
+    db 'RegisterServiceCtrlHandlerA', 0
+    db 'SetServiceStatus', 0
+    db 'OpenSCManagerA', 0
+    db 'CreateServiceA', 0
+    db 'OpenServiceA', 0
+    db 'DeleteService', 0
+    db 'CloseServiceHandle', 0
 
     db 0 ; end of DLL list
 
@@ -125,6 +144,18 @@ mf_p3:
     db '  <description>', 0
 mf_p4:
     db '</description>', 13, 10
+    db '  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">', 13, 10
+    db '    <security>', 13, 10
+    db '      <requestedPrivileges>', 13, 10
+    db '        <requestedExecutionLevel level="', 0
+mf_uac_invoker  db 'asInvoker', 0
+mf_uac_highest  db 'highestAvailable', 0
+mf_uac_admin    db 'requireAdministrator', 0
+mf_p5:
+    db '" uiAccess="false"/>', 13, 10
+    db '      </requestedPrivileges>', 13, 10
+    db '    </security>', 13, 10
+    db '  </trustInfo>', 13, 10
     db '  <dependency>', 13, 10
     db '    <dependentAssembly>', 13, 10
     db '      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="amd64" publicKeyToken="6595b64144ccf1df" language="*"/>', 13, 10
@@ -689,6 +720,19 @@ build_manifest_xml:
     lea rsi, [app_desc_buf]
     call mf_append_xml_safe
     lea rsi, [mf_p4]
+    call mf_append_zstr
+    lea rsi, [mf_uac_invoker]
+    cmp dword [uac_level], UAC_HIGHEST
+    jne .mf_chk_adm
+    lea rsi, [mf_uac_highest]
+    jmp .mf_uac_put
+.mf_chk_adm:
+    cmp dword [uac_level], UAC_ADMIN
+    jne .mf_uac_put
+    lea rsi, [mf_uac_admin]
+.mf_uac_put:
+    call mf_append_zstr
+    lea rsi, [mf_p5]
     call mf_append_zstr
     lea rax, [manifest_buf]
     sub rdi, rax

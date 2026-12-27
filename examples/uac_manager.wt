@@ -1,0 +1,90 @@
+<!-- Least-Privilege UAC & Service Manager Demo (Saltzer & Schroeder 1975 / SOUPS 2010) -->
+<window title="Wintape UAC & Service Manager"
+        icon="wintape.ico"
+        app="Wintape UAC Manager"
+        version="2.5.0.0"
+        author="Nader Mahbub Khan"
+        description="Least-Privilege UAC & Daemon Controller"
+        uac="asInvoker"
+        onload="refreshStatus()">
+  <div>
+    <label id="titleLbl">Principle of Least Privilege: On-Demand UAC Elevation</label>
+    <hr />
+    <label id="elevLbl">Checking token elevation...</label>
+    <br />
+
+    <row>
+      <button id="btnElev" w=170 shield onclick="doElevate()">Restart as Admin</button>
+      <button id="btnCmd" w=170 shield onclick="doRunAdmin()">Run Elevated cmd</button>
+    </row>
+
+    <row>
+      <button id="btnInst" w=170 shield onclick="doInstall()">Install Service</button>
+      <button id="btnUninst" w=170 shield onclick="doUninstall()">Uninstall Service</button>
+    </row>
+
+    <row>
+      <button id="btnNotify" w=170 onclick="doNotify()">Tray Notification</button>
+      <button id="btnQuit" w=170 onclick="close()">Quit</button>
+    </row>
+  </div>
+
+  <statusbar id="sb">UAC: asInvoker (default least privilege)</statusbar>
+</window>
+
+<script>
+function refreshStatus() {
+    if (uac.isElevated()) {
+        elevLbl.text = "Token Status: ELEVATED (Administrator)";
+        sb.text = "Running with Administrator privileges";
+    } else {
+        elevLbl.text = "Token Status: STANDARD USER (asInvoker)";
+        sb.text = "Least privilege active - click a shield button to request UAC";
+    }
+}
+
+function doElevate() {
+    if (uac.isElevated()) {
+        info("Already running with Administrator privileges.", "UAC");
+    } else {
+        let ok: bool = uac.elevate();
+        if (ok) {
+            close();
+        } else {
+            warn("UAC elevation prompt was cancelled by the user.", "UAC Cancelled");
+        }
+    }
+}
+
+function doRunAdmin() {
+    let ok: bool = uac.runAs("cmd.exe", "/k echo Elevated from Wintape!");
+    if (!ok) {
+        sb.text = "Elevated launch cancelled";
+    }
+}
+
+function doInstall() {
+    if (!uac.isElevated()) {
+        warn("Installing a Windows Service requires Administrator privileges. Click 'Restart as Admin' first.", "Elevation Required");
+        return;
+    }
+    let ok: bool = daemon.install("WintapeDemoSvc", "Wintape Demo Service");
+    if (ok) { info("Service installed in Windows SCM.", "Service"); }
+    else { error("Could not install service.", "Service Error"); }
+}
+
+function doUninstall() {
+    if (!uac.isElevated()) {
+        warn("Uninstalling a Windows Service requires Administrator privileges.", "Elevation Required");
+        return;
+    }
+    let ok: bool = daemon.uninstall("WintapeDemoSvc");
+    if (ok) { info("Service removed from Windows SCM.", "Service"); }
+    else { error("Could not remove service (not installed or access denied).", "Service Error"); }
+}
+
+function doNotify() {
+    daemon.notify("Wintape UAC Manager", "Least-privilege notification delivered from native Win32!");
+    sb.text = "Tray notification sent";
+}
+</script>

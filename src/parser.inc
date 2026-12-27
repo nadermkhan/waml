@@ -2752,7 +2752,7 @@ parse_primary:
 ; Native C FFI Module: ffi.open(dll), ffi.sym(lib, name), ffi.call(fn, ...), ffi.close(lib), ffi.cstr(ptr)
 .chk_ffi_mod:
     ident_is r12, r13, js_ffi
-    jz .chk_ctrl_read
+    jz .chk_uac_mod
     call advance_tok            ; consume '.'
     call peek_tok
     cmp edx, TOK_IDENT
@@ -2912,6 +2912,334 @@ parse_primary:
     mov rcx, r12
     call patch_rel32_here
     mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+; UAC Module: uac.isElevated(), uac.elevate([args]), uac.runAs(exe [, args])
+.chk_uac_mod:
+    ident_is r12, r13, js_uac
+    jz .chk_daemon_mod
+    call advance_tok            ; consume '.'
+    call peek_tok
+    cmp edx, TOK_IDENT
+    jne .bad_syntax
+    mov r12, [rax + TOK.ptr]
+    mov r13, [rax + TOK.len]
+    mov r14d, [rax + TOK.src_off]
+    call advance_tok
+
+    ident_is r12, r13, js_isElevated
+    jnz .uac_iselev
+    ident_is r12, r13, js_elevate
+    jnz .uac_elev
+    ident_is r12, r13, js_runAs
+    jnz .uac_runas
+    call emit_err_bad_member
+    jmp .done
+
+.uac_iselev:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov rcx, RT_UAC_IS_ELEVATED
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_BOOL
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.uac_elev:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call peek_type
+    cmp eax, TOK_RPAREN
+    je .ue_noarg
+    call parse_expr
+    call ensure_str
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    jmp .ue_go
+.ue_noarg:
+    mov cl, REG_RCX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+.ue_go:
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov rcx, RT_UAC_ELEVATE
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_BOOL
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.uac_runas:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    call ensure_str
+    call emit_save_rax_temp
+    mov r12d, eax
+    call peek_type
+    cmp eax, TOK_COMMA
+    jne .ura_noarg
+    call advance_tok
+    call parse_expr
+    call ensure_str
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    jmp .ura_go
+.ura_noarg:
+    mov cl, REG_RDX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+.ura_go:
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    mov rcx, RT_UAC_RUNAS
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_BOOL
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+; Daemon & Windows Service Module:
+;   daemon.singleInstance(name), daemon.sleep(ms), daemon.stop(), daemon.running(),
+;   daemon.isService(), daemon.tray(tip), daemon.notify(title, msg),
+;   daemon.removeTray(), daemon.log(path, line), daemon.install(name, disp), daemon.uninstall(name)
+.chk_daemon_mod:
+    ident_is r12, r13, js_daemon
+    jz .chk_ctrl_read
+    call advance_tok            ; consume '.'
+    call peek_tok
+    cmp edx, TOK_IDENT
+    jne .bad_syntax
+    mov r12, [rax + TOK.ptr]
+    mov r13, [rax + TOK.len]
+    mov r14d, [rax + TOK.src_off]
+    call advance_tok
+
+    ident_is r12, r13, js_singleInstance
+    jnz .dm_single
+    ident_is r12, r13, js_sleep
+    jnz .dm_sleep
+    ident_is r12, r13, js_stop
+    jnz .dm_stop
+    ident_is r12, r13, js_running
+    jnz .dm_running
+    ident_is r12, r13, js_isService
+    jnz .dm_issvc
+    ident_is r12, r13, js_tray
+    jnz .dm_tray
+    ident_is r12, r13, js_notify
+    jnz .dm_notify
+    ident_is r12, r13, js_removeTray
+    jnz .dm_remtray
+    ident_is r12, r13, js_log
+    jnz .dm_log
+    ident_is r12, r13, js_install
+    jnz .dm_install
+    ident_is r12, r13, js_uninstall
+    jnz .dm_uninstall
+    call emit_err_bad_member
+    jmp .done
+
+.dm_single:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    call ensure_str
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_DAEMON_SINGLE
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_BOOL
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.dm_sleep:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, IMP_Sleep
+    call emit_call_iat
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.dm_stop:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RAX
+    mov rdx, 1
+    call emit_mov_reg_imm64
+    mov rcx, G_DAEMON_STOP
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.dm_running:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RAX
+    mov rdx, G_DAEMON_STOP
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_setcc_rax
+    mov dword [last_expr_type], VAL_BOOL
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.dm_issvc:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RAX
+    mov rdx, G_DAEMON_IS_SVC
+    call emit_mov_reg_data
+    mov dword [last_expr_type], VAL_BOOL
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.dm_tray:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    call ensure_str
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_DAEMON_TRAY_ADD
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_BOOL
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.dm_notify:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    call ensure_str
+    call emit_save_rax_temp
+    mov r12d, eax
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_str
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    mov rcx, RT_DAEMON_NOTIFY
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_BOOL
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.dm_remtray:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov rcx, RT_DAEMON_TRAY_DEL
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_BOOL
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.dm_log:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    call ensure_str
+    call emit_save_rax_temp
+    mov r12d, eax
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_str
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    mov rcx, RT_DAEMON_LOG
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_BOOL
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.dm_install:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    call ensure_str
+    call emit_save_rax_temp
+    mov r12d, eax
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_str
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    mov rcx, RT_DAEMON_INSTALL
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_BOOL
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.dm_uninstall:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    call ensure_str
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_DAEMON_UNINSTALL
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_BOOL
     mov dword [last_expr_nullable], 0
     jmp .done
 
@@ -4176,10 +4504,14 @@ parse_stmt:
     jmp .done
 
 .ident_dot_stmt:
-    ; mem.* and ffi.* statements
+    ; mem.*, ffi.*, uac.*, and daemon.* statements
     ident_is r12, r13, js_mem
     jnz .fb_do_expr
     ident_is r12, r13, js_ffi
+    jnz .fb_do_expr
+    ident_is r12, r13, js_uac
+    jnz .fb_do_expr
+    ident_is r12, r13, js_daemon
     jnz .fb_do_expr
     ; console.log(...)
     ident_is r12, r13, js_console
@@ -5571,6 +5903,27 @@ compile_js_and_glue:
     mov [win_init_off], eax
 .onload_done:
 
+    ; 3e. <daemon ontick="..."> / <service ontick="..."> handler -> RT_DAEMON_TICK
+    mov dword [daemon_tick_off], 0
+    mov rsi, [daemon_ev_ptr]
+    mov rcx, [daemon_ev_len]
+    test rcx, rcx
+    jz .dtick_done
+    mov edx, [daemon_ev_off]
+    call compile_inline_handler
+    mov [daemon_tick_off], eax
+.dtick_done:
+    mov rcx, RT_DAEMON_TICK
+    call set_rt_entry
+    mov ecx, 0x30
+    call emit_prologue
+    mov ecx, [daemon_tick_off]
+    test ecx, ecx
+    jz .dtick_ret
+    call emit_call_text_off
+.dtick_ret:
+    call emit_epilogue
+
     ; === PHASE 4: Emit Generated Win32 Glue ===
     ; 4.1 RT_CREATE_CONTROLS
     mov rcx, RT_CREATE_CONTROLS
@@ -6007,6 +6360,24 @@ compile_js_and_glue:
     je .wi_opt
     cmp eax, INIT_TIP
     je .wi_tip
+    cmp eax, INIT_SHIELD
+    je .wi_shield
+    jmp .wi_p1_next
+.wi_shield:
+    mov cl, REG_RCX
+    mov edx, [rbx + INITOP.ctrl_idx]
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, 0x160C             ; BCM_SETSHIELD (native Windows UAC Shield icon!)
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    mov rdx, 1
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageA
+    call emit_call_iat
     jmp .wi_p1_next
 .wi_opt:
     mov cl, REG_RAX
@@ -6155,6 +6526,21 @@ js_open          db 'open', 0
 js_sym           db 'sym', 0
 js_call          db 'call', 0
 js_cstr          db 'cstr', 0
+js_uac           db 'uac', 0
+js_isElevated    db 'isElevated', 0
+js_elevate       db 'elevate', 0
+js_runAs         db 'runAs', 0
+js_daemon        db 'daemon', 0
+js_singleInstance db 'singleInstance', 0
+js_sleep         db 'sleep', 0
+js_stop          db 'stop', 0
+js_running       db 'running', 0
+js_isService     db 'isService', 0
+js_tray          db 'tray', 0
+js_notify        db 'notify', 0
+js_removeTray    db 'removeTray', 0
+js_install       db 'install', 0
+js_uninstall     db 'uninstall', 0
 
 ty_int           db 'int', 0
 ty_number        db 'number', 0

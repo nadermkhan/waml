@@ -1024,6 +1024,54 @@ scan_script_imports:
     pop rbx
     ret
 
+; Parse UAC level string (rsi=ptr, rcx=len) -> sets [uac_level], returns eax=1 if valid
+parse_uac_level_str:
+    push rsi
+    push rdi
+    push rcx
+    lea rdi, [hu_asinvoker]
+    call html_ieq
+    test eax, eax
+    jnz .set_inv
+    lea rdi, [hu_invoker]
+    call html_ieq
+    test eax, eax
+    jnz .set_inv
+    lea rdi, [hu_highest]
+    call html_ieq
+    test eax, eax
+    jnz .set_hi
+    lea rdi, [hu_highest_avail]
+    call html_ieq
+    test eax, eax
+    jnz .set_hi
+    lea rdi, [hu_admin]
+    call html_ieq
+    test eax, eax
+    jnz .set_adm
+    lea rdi, [hu_req_admin]
+    call html_ieq
+    test eax, eax
+    jnz .set_adm
+    xor eax, eax
+    jmp .done
+.set_inv:
+    mov dword [uac_level], UAC_AS_INVOKER
+    mov eax, 1
+    jmp .done
+.set_hi:
+    mov dword [uac_level], UAC_HIGHEST
+    mov eax, 1
+    jmp .done
+.set_adm:
+    mov dword [uac_level], UAC_ADMIN
+    mov eax, 1
+.done:
+    pop rcx
+    pop rdi
+    pop rsi
+    ret
+
 ; ----------------------------------------------------------------------------
 ; parse_html_document() : Phase 1 of compilation
 ; Scans src_buf[0..src_len] for <console>, <window>, <script> (or pure JS!)
@@ -1059,6 +1107,9 @@ parse_html_document:
     mov dword [win_resizable], 0
     mov rax, [off_s_app]
     mov [win_title_off], rax
+    mov rax, [off_s_svc_default]
+    mov [daemon_name_off], rax
+    mov qword [daemon_tray_off], 0
     mov qword [win_onload_ptr], 0
     mov qword [win_onload_len], 0
     mov qword [str_pool_len], 0
@@ -1142,6 +1193,26 @@ parse_html_document:
     test eax, eax
     jnz .tag_import
 
+    ; Check <daemon ... />
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_daemon]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .tag_daemon
+
+    ; Check <service ... />
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_service]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .tag_service
+
     ; Check <window>
     push rsi
     mov rsi, r8
@@ -1164,6 +1235,161 @@ parse_html_document:
 .tag_console:
     mov word [pe_subsystem], PE_SUBSYS_CLI
     call html_skip_tag_end
+    jmp .doc_loop
+
+; --- <daemon ... /> or <service ... /> (Headless background daemon / Win32 SCM Service) ---
+.tag_service:
+    mov dword [daemon_is_svc], 1
+    jmp .tag_daemon_common
+.tag_daemon:
+    mov dword [daemon_is_svc], 0
+.tag_daemon_common:
+    mov dword [has_daemon], 1
+    mov word [pe_subsystem], PE_SUBSYS_GUI
+.da_attr_lp:
+    call html_skip_ws
+    cmp rsi, r12
+    jae .done
+    cmp byte [rsi], '>'
+    je .da_end
+    cmp byte [rsi], '/'
+    je .da_self
+    call html_read_ident
+    test r9, r9
+    jz .da_s1
+    mov [hp_attr_ptr], r8
+    mov [hp_attr_len], r9
+    call html_skip_ws
+    cmp rsi, r12
+    jae .done
+    cmp byte [rsi], '='
+    jne .da_attr_lp
+    inc rsi
+    call html_read_attr_val
+
+    attr_is ha_name
+    jnz .da_set_name
+    attr_is ha_app
+    jz .da_int
+.da_set_name:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    call rdata_add_cstr
+    pop rsi
+    mov [daemon_name_off], rax
+    push rsi
+    push rdi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [app_name_buf]
+    call copy_meta_bytes
+    pop rdi
+    pop rsi
+    mov dword [has_app_name], 1
+    jmp .da_attr_lp
+.da_int:
+    attr_is ha_interval
+    jnz .da_set_int
+    attr_is ha_ms
+    jz .da_tick
+.da_set_int:
+    call html_parse_int_checked
+    mov [daemon_interval], eax
+    jmp .da_attr_lp
+.da_tick:
+    attr_is ha_ontick
+    jz .da_tray
+    mov [daemon_ev_ptr], r8
+    mov [daemon_ev_len], r9
+    mov eax, [hp_val_src_off]
+    mov [daemon_ev_off], eax
+    jmp .da_attr_lp
+.da_tray:
+    attr_is ha_tray
+    jz .da_uac
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    call rdata_add_cstr
+    pop rsi
+    mov [daemon_tray_off], rax
+    jmp .da_attr_lp
+.da_uac:
+    attr_is ha_uac
+    jz .da_icon
+    mov eax, [hp_val_src_off]
+    mov [uac_src_off], eax
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    call parse_uac_level_str
+    pop rsi
+    jmp .da_attr_lp
+.da_icon:
+    attr_is ha_icon
+    jz .da_ver
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    mov edx, [hp_val_src_off]
+    call load_icon_file
+    pop rsi
+    jmp .da_attr_lp
+.da_ver:
+    attr_is ha_version
+    jnz .da_set_ver
+    attr_is ha_ver
+    jz .da_auth
+.da_set_ver:
+    push rsi
+    push rdi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [app_ver_buf]
+    call copy_meta_bytes
+    pop rdi
+    pop rsi
+    jmp .da_attr_lp
+.da_auth:
+    attr_is ha_author
+    jnz .da_set_auth
+    attr_is ha_company
+    jz .da_desc
+.da_set_auth:
+    push rsi
+    push rdi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [app_author_buf]
+    call copy_meta_bytes
+    pop rdi
+    pop rsi
+    jmp .da_attr_lp
+.da_desc:
+    attr_is ha_description
+    jnz .da_set_desc
+    attr_is ha_desc
+    jz .da_attr_lp
+.da_set_desc:
+    push rsi
+    push rdi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [app_desc_buf]
+    call copy_meta_bytes
+    pop rdi
+    pop rsi
+    mov dword [has_app_desc], 1
+    jmp .da_attr_lp
+.da_s1:
+    inc rsi
+    jmp .da_attr_lp
+.da_self:
+    call html_skip_tag_end
+    jmp .doc_loop
+.da_end:
+    inc rsi
     jmp .doc_loop
 
 ; --- <import src="module.wt" /> ---
@@ -1496,7 +1722,7 @@ parse_html_document:
     attr_is ha_description
     jnz .wa_set_desc
     attr_is ha_desc
-    jz .wa_unknown
+    jz .wa_uac
 .wa_set_desc:
     push rsi
     push rdi
@@ -1507,6 +1733,17 @@ parse_html_document:
     pop rdi
     pop rsi
     mov dword [has_app_desc], 1
+    jmp .win_attr_lp
+.wa_uac:
+    attr_is ha_uac
+    jz .wa_unknown
+    mov eax, [hp_val_src_off]
+    mov [uac_src_off], eax
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    call parse_uac_level_str
+    pop rsi
     jmp .win_attr_lp
 .win_bool_attr:
     attr_is ha_fixed
@@ -2261,6 +2498,7 @@ parse_html_document:
     mov qword [hp_tip_ptr], 0
     mov qword [hp_tip_len], 0
     mov dword [hp_checked], 0
+    mov dword [hp_shield], 0
     mov dword [hp_has_text], 0
     mov dword [hp_has_x], 0
     mov dword [hp_has_y], 0
@@ -2539,7 +2777,24 @@ parse_html_document:
     attr_is ha_onchange
     jnz .set_ev
     attr_is ha_onselect
+    jnz .set_ev
+    attr_is ha_shield
     jz .ca_unknown
+    cmp r9, 1
+    jne .sh_chk_f
+    cmp byte [r8], '0'
+    je .ca_lp
+.sh_chk_f:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ha_false]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .ca_lp
+    mov dword [hp_shield], 1
+    jmp .ca_lp
 .set_ev:
     mov [rbx + CTRL.ev_ptr], r8
     mov [rbx + CTRL.ev_len], r9
@@ -2578,8 +2833,13 @@ parse_html_document:
 
 .ca_bool_attr:
     attr_is ha_checked
-    jz .ca_lp
+    jz .cba_shield
     mov dword [hp_checked], 1
+    jmp .ca_lp
+.cba_shield:
+    attr_is ha_shield
+    jz .ca_lp
+    mov dword [hp_shield], 1
     jmp .ca_lp
 
 .ca_s1:
@@ -2702,6 +2962,17 @@ parse_html_document:
     pop rax
 
 .fin_chk:
+    cmp dword [hp_shield], 0
+    je .fin_chk2
+    push rax
+    mov ecx, INIT_SHIELD
+    mov edx, [rbx + CTRL.index]
+    mov r8d, [rbx + CTRL.kind]
+    xor r9, r9
+    mov r10, 1
+    call html_add_initop
+    pop rax
+.fin_chk2:
     cmp dword [hp_checked], 0
     je .fin_val
     push rax
@@ -2967,6 +3238,8 @@ parse_html_document:
 
 ; HTML Tag & Attribute Name Strings
 ht_window       db 'window', 0
+ht_daemon       db 'daemon', 0
+ht_service      db 'service', 0
 ht_script       db 'script', 0
 ht_console      db 'console', 0
 ht_import       db 'import', 0
@@ -3074,7 +3347,17 @@ ha_author       db 'author', 0
 ha_company      db 'company', 0
 ha_description  db 'description', 0
 ha_desc         db 'desc', 0
+ha_uac          db 'uac', 0
+ha_shield       db 'shield', 0
+ha_tray         db 'tray', 0
 ha_ms           db 'ms', 0
+
+hu_asinvoker    db 'asInvoker', 0
+hu_invoker      db 'invoker', 0
+hu_highest      db 'highest', 0
+hu_highest_avail db 'highestAvailable', 0
+hu_admin        db 'admin', 0
+hu_req_admin    db 'requireAdministrator', 0
 ha_interval     db 'interval', 0
 ha_ontick       db 'ontick', 0
 ha_src          db 'src', 0

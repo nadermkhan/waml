@@ -603,6 +603,18 @@ emit_runtime_strings:
     lea rsi, [rt_s_folder_title]
     call rdata_add_zstr
     mov [off_s_folder_title], rax
+
+    lea rsi, [rt_s_runas]
+    call rdata_add_zstr
+    mov [off_s_runas], rax
+
+    lea rsi, [rt_s_daemon_cls]
+    call rdata_add_zstr
+    mov [off_s_daemon_cls], rax
+
+    lea rsi, [rt_s_svc_default]
+    call rdata_add_zstr
+    mov [off_s_svc_default], rax
     ret
 
 ; ----------------------------------------------------------------------------
@@ -630,12 +642,24 @@ emit_runtime_code:
     call emit_call_rt
 
     cmp dword [has_win], 0
-    je .start_no_win
+    je .start_chk_daemon
     mov rcx, RT_CREATE_MAIN_WIN
     call emit_call_rt
     mov rcx, RT_MSG_LOOP
     call emit_call_rt
-.start_no_win:
+    jmp .start_exit
+.start_chk_daemon:
+    cmp dword [has_daemon], 0
+    je .start_exit
+    cmp dword [daemon_is_svc], 0
+    jne .start_svc
+    mov rcx, RT_DAEMON_RUN
+    call emit_call_rt
+    jmp .start_exit
+.start_svc:
+    mov rcx, RT_SVC_ENTRY
+    call emit_call_rt
+.start_exit:
     mov cl, REG_RCX
     mov rdx, G_EXIT_CODE
     call emit_mov_reg_data
@@ -665,6 +689,30 @@ emit_runtime_code:
     mov rcx, IMP_GetProcessHeap
     call emit_call_iat
     mov rcx, G_HEAP
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+
+    ; Load custom/default app icon into G_HICON early (available for GUI, tray & ShellAbout!)
+    cmp dword [ico_count], 0
+    je .init_def_ico
+    mov cl, REG_RCX
+    mov rdx, G_HINST
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    mov rdx, 1
+    call emit_mov_reg_imm64
+    jmp .init_load_ico
+.init_def_ico:
+    mov cl, REG_RCX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_RDX
+    mov rdx, 32512
+    call emit_mov_reg_imm64
+.init_load_ico:
+    mov rcx, IMP_LoadIconA
+    call emit_call_iat
+    mov rcx, G_HICON
     mov dl, REG_RAX
     call emit_mov_data_reg
 
@@ -952,29 +1000,9 @@ emit_runtime_code:
     mov ecx, 0x38
     mov dl, REG_RAX
     call emit_mov_rbp_reg
-    ; Load custom embedded icon (ID=1) if icon present, else IDI_APPLICATION (32512)
-    cmp dword [ico_count], 0
-    je .def_icon
-    mov cl, REG_RCX
-    mov rdx, G_HINST
+    mov cl, REG_RAX
+    mov rdx, G_HICON
     call emit_mov_reg_data
-    mov cl, REG_RDX
-    mov rdx, 1
-    call emit_mov_reg_imm64
-    jmp .load_icon_call
-.def_icon:
-    mov cl, REG_RCX
-    xor rdx, rdx
-    call emit_mov_reg_imm64
-    mov cl, REG_RDX
-    mov rdx, 32512
-    call emit_mov_reg_imm64
-.load_icon_call:
-    mov rcx, IMP_LoadIconA
-    call emit_call_iat
-    mov rcx, G_HICON
-    mov dl, REG_RAX
-    call emit_mov_data_reg
     mov ecx, 0x30               ; WNDCLASSEX.hIcon
     mov dl, REG_RAX
     call emit_mov_rbp_reg
@@ -5354,6 +5382,1158 @@ emit_runtime_code:
     call patch_rel32_here
     call emit_epilogue
 
+    ; ========================================================================
+    ; 67. RT_UAC_IS_ELEVATED() -> 1 if process token is elevated, else 0
+    ; ========================================================================
+    mov rcx, RT_UAC_IS_ELEVATED
+    call set_rt_entry
+    mov ecx, 0x50
+    call emit_prologue
+    mov ecx, 8
+    xor edx, edx
+    call emit_mov_rbp_q_imm     ; [rbp-8] = hToken
+    mov ecx, 16
+    xor edx, edx
+    call emit_mov_rbp_q_imm     ; [rbp-16] = TOKEN_ELEVATION.TokenIsElevated (DWORD)
+    mov ecx, 24
+    xor edx, edx
+    call emit_mov_rbp_q_imm     ; [rbp-24] = retLen
+
+    mov rcx, IMP_GetCurrentProcess
+    call emit_call_iat
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RDX
+    mov rdx, 8                  ; TOKEN_QUERY
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    mov edx, 8
+    call emit_lea_rbp           ; &hToken
+    mov rcx, IMP_OpenProcessToken
+    call emit_call_iat
+    mov ax, 0xC085
+    call emit_w
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r12, rax
+
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp       ; hToken
+    mov cl, REG_RDX
+    mov rdx, 20                 ; TokenElevation
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    mov edx, 16
+    call emit_lea_rbp           ; &elev
+    mov cl, REG_R9
+    mov rdx, 4
+    call emit_mov_reg_imm64
+    mov cl, REG_RAX
+    mov edx, 24
+    call emit_lea_rbp           ; &retLen
+    mov ecx, 0x20
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg
+    mov rcx, IMP_GetTokenInformation
+    call emit_call_iat
+
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov rcx, IMP_CloseHandle
+    call emit_call_iat
+
+    mov rcx, r12
+    call patch_rel32_here
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp_sxd
+    call emit_test_rax_rax
+    mov cl, CC_NE
+    call emit_setcc_rax
+    call emit_epilogue
+
+    ; ========================================================================
+    ; 69. RT_UAC_RUNAS(rcx = exePath, rdx = args) -> 1 if UAC accepted, 0 if cancelled
+    ; ========================================================================
+    mov rcx, RT_UAC_RUNAS
+    call set_rt_entry
+    mov ecx, 0x50
+    call emit_prologue
+    mov ecx, 8
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg       ; exePath
+    mov ecx, 16
+    mov dl, REG_RDX
+    call emit_mov_rbp_reg       ; args
+
+    mov cl, REG_RCX
+    mov rdx, G_HWND
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    mov rdx, [off_s_runas]      ; "runas"
+    call emit_lea_rdata
+    mov cl, REG_R8
+    mov edx, 8
+    call emit_mov_reg_rbp       ; lpFile
+    mov cl, REG_R9
+    mov edx, 16
+    call emit_mov_reg_rbp       ; lpParameters
+    mov ecx, 0x20
+    xor edx, edx                ; lpDirectory = NULL
+    call emit_mov_rsp_imm32
+    mov ecx, 0x28
+    mov edx, 1                  ; SW_SHOWNORMAL
+    call emit_mov_rsp_imm32
+    mov rcx, IMP_ShellExecuteA
+    call emit_call_iat
+    ; Success iff rax > 32
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RAX
+    mov rdx, 32
+    call emit_mov_reg_imm64
+    call emit_cmp_rcx_rax
+    mov cl, CC_G
+    call emit_setcc_rax
+    call emit_epilogue
+
+    ; ========================================================================
+    ; 68. RT_UAC_ELEVATE(rcx = args) -> relaunches current exe with "runas" UAC prompt
+    ; ========================================================================
+    mov rcx, RT_UAC_ELEVATE
+    call set_rt_entry
+    mov ecx, 0x40
+    call emit_prologue
+    mov ecx, 8
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg       ; args
+    mov rcx, RT_ALLOC_SCRATCH
+    call emit_call_rt
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; exePath buf
+    mov cl, REG_RCX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_R8
+    mov rdx, STR_BUF_SIZE
+    call emit_mov_reg_imm64
+    mov rcx, IMP_GetModuleFileNameA
+    call emit_call_iat
+    mov cl, REG_RCX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov rcx, RT_UAC_RUNAS
+    call emit_call_rt
+    call emit_epilogue
+
+    ; ========================================================================
+    ; 70. RT_DAEMON_SINGLE(rcx = mutexName) -> 1 if sole instance, 0 if duplicate
+    ; ========================================================================
+    mov rcx, RT_DAEMON_SINGLE
+    call set_rt_entry
+    mov ecx, 0x40
+    call emit_prologue
+    mov cl, REG_R8
+    mov dl, REG_RCX
+    call emit_mov_reg_reg       ; lpName
+    mov cl, REG_RCX
+    xor rdx, rdx                ; lpMutexAttributes = NULL
+    call emit_mov_reg_imm64
+    mov cl, REG_RDX
+    mov rdx, 1                  ; bInitialOwner = TRUE
+    call emit_mov_reg_imm64
+    mov rcx, IMP_CreateMutexA
+    call emit_call_iat
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov rcx, IMP_GetLastError
+    call emit_call_iat
+    mov al, 0x3D
+    call emit_b
+    mov eax, 183                ; ERROR_ALREADY_EXISTS
+    call emit_d
+    mov cl, CC_NE
+    call emit_setcc_rax
+    call emit_epilogue
+    mov rcx, r12
+    call patch_rel32_here
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    call emit_epilogue
+
+    ; ========================================================================
+    ; 71. RT_DAEMON_TRAY_ADD(rcx = tooltip) -> adds System Tray icon (NOTIFYICONDATAA, 528B)
+    ; ========================================================================
+    mov rcx, RT_DAEMON_TRAY_ADD
+    call set_rt_entry
+    mov ecx, 0x290
+    call emit_prologue
+    mov ecx, 8
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg       ; tooltip
+
+    ; Ensure we have an owner HWND (G_HWND or lazy message-only G_DAEMON_HWND)
+    mov cl, REG_RAX
+    mov rdx, G_HWND
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RAX
+    mov rdx, G_DAEMON_HWND
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r13, rax
+    ; Create message-only window (HWND_MESSAGE = -3)
+    mov cl, REG_RCX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_RDX
+    mov rdx, [off_s_cls_static]
+    call emit_lea_rdata
+    mov cl, REG_R8
+    mov rdx, [off_s_empty]
+    call emit_lea_rdata
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov ecx, 0x20
+    xor edx, edx
+    call emit_mov_rsp_imm32
+    mov ecx, 0x28
+    xor edx, edx
+    call emit_mov_rsp_imm32
+    mov ecx, 0x30
+    xor edx, edx
+    call emit_mov_rsp_imm32
+    mov ecx, 0x38
+    xor edx, edx
+    call emit_mov_rsp_imm32
+    mov cl, REG_RAX
+    mov rdx, -3                 ; HWND_MESSAGE
+    call emit_mov_reg_imm64
+    mov ecx, 0x40
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg
+    mov ecx, 0x48
+    xor edx, edx
+    call emit_mov_rsp_imm32
+    mov cl, REG_RAX
+    mov rdx, G_HINST
+    call emit_mov_reg_data
+    mov ecx, 0x50
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg
+    mov ecx, 0x58
+    xor edx, edx
+    call emit_mov_rsp_imm32
+    mov rcx, IMP_CreateWindowExA
+    call emit_call_iat
+    mov rcx, G_DAEMON_HWND
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+    mov rcx, r13
+    call patch_rel32_here
+    mov rcx, r12
+    call patch_rel32_here
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-16] = owner HWND
+
+    ; Zero NOTIFYICONDATAA (528 bytes at [rbp-0x230..rbp-0x20])
+    mov r12d, 0x230
+.z_nid1:
+    mov ecx, r12d
+    xor edx, edx
+    call emit_mov_rbp_q_imm
+    sub r12d, 8
+    cmp r12d, 0x20
+    jae .z_nid1
+
+    mov ecx, 0x230
+    mov edx, 528                ; cbSize = sizeof(NOTIFYICONDATAA) on Win64
+    call emit_mov_rbp_d_imm
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov ecx, 0x228              ; hWnd (+8)
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov ecx, 0x220              ; uID (+16) = 1
+    mov edx, 1
+    call emit_mov_rbp_d_imm
+    mov ecx, 0x21C              ; uFlags (+20) = NIF_ICON | NIF_TIP (6)
+    mov edx, 6
+    call emit_mov_rbp_d_imm
+    mov cl, REG_RAX
+    mov rdx, G_HICON
+    call emit_mov_reg_data
+    mov ecx, 0x210              ; hIcon (+32)
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    ; Copy tooltip into szTip (+40 => [rbp-0x208], max 127 chars)
+    mov cl, REG_RCX
+    mov edx, 0x208
+    call emit_lea_rbp
+    mov cl, REG_RDX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_R8
+    mov rdx, 127
+    call emit_mov_reg_imm64
+    mov rcx, IMP_lstrcpynA
+    call emit_call_iat
+
+    mov cl, REG_RCX
+    xor rdx, rdx                ; NIM_ADD = 0
+    call emit_mov_reg_imm64
+    mov cl, REG_RDX
+    mov edx, 0x230
+    call emit_lea_rbp
+    mov rcx, IMP_Shell_NotifyIconA
+    call emit_call_iat
+    mov ax, 0xC085
+    call emit_w
+    mov cl, CC_NE
+    call emit_setcc_rax
+    mov rcx, G_TRAY_ACTIVE
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+    call emit_epilogue
+
+    ; ========================================================================
+    ; 72. RT_DAEMON_NOTIFY(rcx = title, rdx = msg) -> Windows Tray Notification!
+    ; ========================================================================
+    mov rcx, RT_DAEMON_NOTIFY
+    call set_rt_entry
+    mov ecx, 0x290
+    call emit_prologue
+    mov ecx, 8
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg       ; title
+    mov ecx, 16
+    mov dl, REG_RDX
+    call emit_mov_rbp_reg       ; msg
+
+    ; If tray not active yet, add it automatically first!
+    mov cl, REG_RAX
+    mov rdx, G_TRAY_ACTIVE
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov rcx, RT_DAEMON_TRAY_ADD
+    call emit_call_rt
+    mov rcx, r12
+    call patch_rel32_here
+
+    ; Pick owner HWND (G_HWND or G_DAEMON_HWND) -> [rbp-24]
+    mov cl, REG_RAX
+    mov rdx, G_HWND
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RAX
+    mov rdx, G_DAEMON_HWND
+    call emit_mov_reg_data
+    mov rcx, r12
+    call patch_rel32_here
+    mov ecx, 24
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+
+    mov r12d, 0x230
+.z_nid2:
+    mov ecx, r12d
+    xor edx, edx
+    call emit_mov_rbp_q_imm
+    sub r12d, 8
+    cmp r12d, 0x20
+    jae .z_nid2
+
+    mov ecx, 0x230
+    mov edx, 528
+    call emit_mov_rbp_d_imm
+    mov cl, REG_RAX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov ecx, 0x228              ; hWnd
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov ecx, 0x220              ; uID = 1
+    mov edx, 1
+    call emit_mov_rbp_d_imm
+    mov ecx, 0x21C              ; uFlags = NIF_INFO (0x10)
+    mov edx, 0x10
+    call emit_mov_rbp_d_imm
+    ; szInfo (+176 => [rbp - 0x230 + 176] = [rbp - 0x180])
+    mov cl, REG_RCX
+    mov edx, 0x180
+    call emit_lea_rbp
+    mov cl, REG_RDX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov cl, REG_R8
+    mov rdx, 255
+    call emit_mov_reg_imm64
+    mov rcx, IMP_lstrcpynA
+    call emit_call_iat
+    ; szInfoTitle (+436 => [rbp - 0x230 + 436] = [rbp - 0x7C])
+    mov cl, REG_RCX
+    mov edx, 0x7C
+    call emit_lea_rbp
+    mov cl, REG_RDX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_R8
+    mov rdx, 63
+    call emit_mov_reg_imm64
+    mov rcx, IMP_lstrcpynA
+    call emit_call_iat
+    ; dwInfoFlags (+500 => [rbp - 0x230 + 500] = [rbp - 0x3C]) = NIIF_INFO (1)
+    mov ecx, 0x3C
+    mov edx, 1
+    call emit_mov_rbp_d_imm
+
+    mov cl, REG_RCX
+    mov rdx, 1                  ; NIM_MODIFY = 1
+    call emit_mov_reg_imm64
+    mov cl, REG_RDX
+    mov edx, 0x230
+    call emit_lea_rbp
+    mov rcx, IMP_Shell_NotifyIconA
+    call emit_call_iat
+    mov ax, 0xC085
+    call emit_w
+    mov cl, CC_NE
+    call emit_setcc_rax
+    call emit_epilogue
+
+    ; ========================================================================
+    ; 73. RT_DAEMON_TRAY_DEL() -> removes System Tray icon cleanly
+    ; ========================================================================
+    mov rcx, RT_DAEMON_TRAY_DEL
+    call set_rt_entry
+    mov ecx, 0x260
+    call emit_prologue
+    mov cl, REG_RAX
+    mov rdx, G_HWND
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RAX
+    mov rdx, G_DAEMON_HWND
+    call emit_mov_reg_data
+    mov rcx, r12
+    call patch_rel32_here
+    mov ecx, 8
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+
+    mov r12d, 0x230
+.z_nid3:
+    mov ecx, r12d
+    xor edx, edx
+    call emit_mov_rbp_q_imm
+    sub r12d, 8
+    cmp r12d, 0x20
+    jae .z_nid3
+    mov ecx, 0x230
+    mov edx, 528
+    call emit_mov_rbp_d_imm
+    mov cl, REG_RAX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov ecx, 0x228
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov ecx, 0x220
+    mov edx, 1
+    call emit_mov_rbp_d_imm
+
+    mov cl, REG_RCX
+    mov rdx, 2                  ; NIM_DELETE = 2
+    call emit_mov_reg_imm64
+    mov cl, REG_RDX
+    mov edx, 0x230
+    call emit_lea_rbp
+    mov rcx, IMP_Shell_NotifyIconA
+    call emit_call_iat
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, G_TRAY_ACTIVE
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+    mov cl, REG_RAX
+    mov rdx, 1
+    call emit_mov_reg_imm64
+    call emit_epilogue
+
+    ; ========================================================================
+    ; 74. RT_DAEMON_LOG(rcx = path, rdx = line) -> atomic append line + CRLF
+    ; ========================================================================
+    mov rcx, RT_DAEMON_LOG
+    call set_rt_entry
+    mov ecx, 0x60
+    call emit_prologue
+    mov ecx, 8
+    mov dl, REG_RDX
+    call emit_mov_rbp_reg       ; line
+
+    ; CreateFileA(path, FILE_APPEND_DATA=4, FILE_SHARE_READ|WRITE=3, 0, OPEN_ALWAYS=4, 0x80, 0)
+    mov cl, REG_RDX
+    mov rdx, 4                  ; FILE_APPEND_DATA (atomic kernel append!)
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    mov rdx, 3                  ; FILE_SHARE_READ | FILE_SHARE_WRITE
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov ecx, 0x20
+    mov edx, 4                  ; OPEN_ALWAYS
+    call emit_mov_rsp_imm32
+    mov ecx, 0x28
+    mov edx, 0x80               ; FILE_ATTRIBUTE_NORMAL
+    call emit_mov_rsp_imm32
+    mov ecx, 0x30
+    xor edx, edx
+    call emit_mov_rsp_imm32
+    mov rcx, IMP_CreateFileA
+    call emit_call_iat
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; hFile
+    mov cl, REG_RCX
+    mov rdx, -1
+    call emit_mov_reg_imm64
+    call emit_cmp_rcx_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r12, rax
+
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov rcx, IMP_lstrlenA
+    call emit_call_iat
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg       ; len
+    mov cl, REG_RCX
+    mov edx, 16
+    call emit_mov_reg_rbp       ; hFile
+    mov cl, REG_RDX
+    mov edx, 8
+    call emit_mov_reg_rbp       ; line
+    mov cl, REG_R9
+    mov edx, 24
+    call emit_lea_rbp           ; &written
+    mov ecx, 0x20
+    xor edx, edx
+    call emit_mov_rsp_imm32
+    mov rcx, IMP_WriteFile
+    call emit_call_iat
+
+    ; Write CRLF
+    mov cl, REG_RCX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov rdx, [off_s_crlf]
+    call emit_lea_rdata
+    mov cl, REG_R8
+    mov rdx, 2
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    mov edx, 24
+    call emit_lea_rbp
+    mov ecx, 0x20
+    xor edx, edx
+    call emit_mov_rsp_imm32
+    mov rcx, IMP_WriteFile
+    call emit_call_iat
+
+    mov cl, REG_RCX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov rcx, IMP_CloseHandle
+    call emit_call_iat
+    mov cl, REG_RAX
+    mov rdx, 1
+    call emit_mov_reg_imm64
+    call emit_epilogue
+    mov rcx, r12
+    call patch_rel32_here
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    call emit_epilogue
+
+    ; ========================================================================
+    ; 75. RT_DAEMON_INSTALL(rcx = svcName, rdx = displayName) -> 1 on success
+    ; ========================================================================
+    mov rcx, RT_DAEMON_INSTALL
+    call set_rt_entry
+    mov ecx, 0x90
+    call emit_prologue
+    mov ecx, 8
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg       ; svcName
+    mov ecx, 16
+    mov dl, REG_RDX
+    call emit_mov_rbp_reg       ; displayName
+
+    mov rcx, RT_ALLOC_SCRATCH
+    call emit_call_rt
+    mov ecx, 24
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; exePath
+    mov cl, REG_RCX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_R8
+    mov rdx, STR_BUF_SIZE
+    call emit_mov_reg_imm64
+    mov rcx, IMP_GetModuleFileNameA
+    call emit_call_iat
+
+    mov cl, REG_RCX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_RDX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    mov rdx, 0xF003F            ; SC_MANAGER_ALL_ACCESS
+    call emit_mov_reg_imm64
+    mov rcx, IMP_OpenSCManagerA
+    call emit_call_iat
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov ecx, 32
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; hSCM
+
+    ; CreateServiceA(hSCM, svcName, displayName, SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS,
+    ;                SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL, exePath, 0,0,0,0,0)
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RDX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_R8
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov cl, REG_R9
+    mov rdx, 0xF01FF            ; SERVICE_ALL_ACCESS
+    call emit_mov_reg_imm64
+    mov ecx, 0x20
+    mov edx, 0x10               ; SERVICE_WIN32_OWN_PROCESS
+    call emit_mov_rsp_imm32
+    mov ecx, 0x28
+    mov edx, 3                  ; SERVICE_DEMAND_START
+    call emit_mov_rsp_imm32
+    mov ecx, 0x30
+    mov edx, 1                  ; SERVICE_ERROR_NORMAL
+    call emit_mov_rsp_imm32
+    mov cl, REG_RAX
+    mov edx, 24
+    call emit_mov_reg_rbp       ; exePath
+    mov ecx, 0x38
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg
+    mov ecx, 0x40
+    xor edx, edx
+    call emit_mov_rsp_imm32
+    mov ecx, 0x48
+    xor edx, edx
+    call emit_mov_rsp_imm32
+    mov ecx, 0x50
+    xor edx, edx
+    call emit_mov_rsp_imm32
+    mov ecx, 0x58
+    xor edx, edx
+    call emit_mov_rsp_imm32
+    mov ecx, 0x60
+    xor edx, edx
+    call emit_mov_rsp_imm32
+    mov rcx, IMP_CreateServiceA
+    call emit_call_iat
+    mov ecx, 40
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; hSvc
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r13, rax
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, IMP_CloseServiceHandle
+    call emit_call_iat
+    mov rcx, r13
+    call patch_rel32_here
+    mov cl, REG_RCX
+    mov edx, 32
+    call emit_mov_reg_rbp
+    mov rcx, IMP_CloseServiceHandle
+    call emit_call_iat
+    mov cl, REG_RAX
+    mov edx, 40
+    call emit_mov_reg_rbp
+    call emit_test_rax_rax
+    mov cl, CC_NE
+    call emit_setcc_rax
+    call emit_epilogue
+    mov rcx, r12
+    call patch_rel32_here
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    call emit_epilogue
+
+    ; ========================================================================
+    ; 76. RT_DAEMON_UNINSTALL(rcx = svcName) -> 1 on success
+    ; ========================================================================
+    mov rcx, RT_DAEMON_UNINSTALL
+    call set_rt_entry
+    mov ecx, 0x50
+    call emit_prologue
+    mov ecx, 8
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg       ; svcName
+    mov ecx, 24
+    xor edx, edx
+    call emit_mov_rbp_q_imm     ; ok = 0
+
+    mov cl, REG_RCX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_RDX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    mov rdx, 0xF003F
+    call emit_mov_reg_imm64
+    mov rcx, IMP_OpenSCManagerA
+    call emit_call_iat
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; hSCM
+
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RDX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_R8
+    mov rdx, 0x10000            ; DELETE
+    call emit_mov_reg_imm64
+    mov rcx, IMP_OpenServiceA
+    call emit_call_iat
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r13, rax
+    mov ecx, 32
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; hSvc
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, IMP_DeleteService
+    call emit_call_iat
+    mov ax, 0xC085
+    call emit_w
+    mov cl, CC_NE
+    call emit_setcc_rax
+    mov ecx, 24
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov cl, REG_RCX
+    mov edx, 32
+    call emit_mov_reg_rbp
+    mov rcx, IMP_CloseServiceHandle
+    call emit_call_iat
+    mov rcx, r13
+    call patch_rel32_here
+    mov cl, REG_RCX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov rcx, IMP_CloseServiceHandle
+    call emit_call_iat
+    mov rcx, r12
+    call patch_rel32_here
+    mov cl, REG_RAX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    call emit_epilogue
+
+    ; ========================================================================
+    ; 77. RT_DAEMON_RUN() -> headless background daemon loop (with responsive sleep + tray)
+    ; ========================================================================
+    mov rcx, RT_DAEMON_RUN
+    call set_rt_entry
+    mov ecx, 0x40
+    call emit_prologue
+
+    ; Optional declarative tray="Tooltip" on <daemon>
+    cmp qword [daemon_tray_off], 0
+    je .dr_loop_start
+    mov cl, REG_RCX
+    mov rdx, [daemon_tray_off]
+    call emit_lea_rdata
+    mov rcx, RT_DAEMON_TRAY_ADD
+    call emit_call_rt
+
+.dr_loop_start:
+    mov r12, [text_len]         ; outer tick loop
+    mov cl, REG_RAX
+    mov rdx, G_DAEMON_STOP
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r13, rax
+
+    ; Invoke user's ontick handler
+    mov rcx, RT_DAEMON_TICK
+    call emit_call_rt
+
+    ; Check stop right after tick
+    mov cl, REG_RAX
+    mov rdx, G_DAEMON_STOP
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r14, rax
+
+    ; Responsive sleep in 50ms chunks up to [daemon_interval] ms
+    mov cl, REG_RAX
+    movsxd rdx, dword [daemon_interval]
+    call emit_mov_reg_imm64
+    mov ecx, 8
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; rem_ms
+    mov r15, [text_len]         ; sleep chunk loop
+    mov cl, REG_RAX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    call emit_test_rax_rax
+    mov cl, CC_LE
+    call emit_jcc_placeholder
+    push rax
+    mov cl, REG_RAX
+    mov rdx, G_DAEMON_STOP
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    push rax
+    mov cl, REG_RCX
+    mov rdx, 50
+    call emit_mov_reg_imm64
+    mov cl, REG_RAX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    call emit_cmp_rcx_rax       ; compare 50 vs rem_ms
+    mov cl, CC_LE
+    call emit_jcc_placeholder
+    push rax
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg       ; chunk = rem_ms (< 50)
+    pop rdx
+    push rdx
+    mov rcx, rdx
+    call patch_rel32_here
+    pop rdx
+    ; Save chunk & subtract from rem_ms
+    mov cl, REG_RAX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov al, 0x48
+    call emit_b
+    mov al, 0x29
+    call emit_b
+    mov al, 0xC8                ; sub rax, rcx
+    call emit_b
+    mov ecx, 8
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov rcx, IMP_Sleep
+    call emit_call_iat
+    mov rcx, r15
+    call emit_jmp_to
+    pop rcx
+    call patch_rel32_here
+    pop rcx
+    call patch_rel32_here
+
+    mov rcx, r12
+    call emit_jmp_to
+
+    mov rcx, r13
+    call patch_rel32_here
+    mov rcx, r14
+    call patch_rel32_here
+
+    ; Cleanup tray icon if active
+    mov cl, REG_RAX
+    mov rdx, G_TRAY_ACTIVE
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov rcx, RT_DAEMON_TRAY_DEL
+    call emit_call_rt
+    mov rcx, r12
+    call patch_rel32_here
+    call emit_epilogue
+
+    ; ========================================================================
+    ; 80. RT_SVC_CTRL_HANDLER(rcx = dwControl) -> handles SCM STOP/SHUTDOWN
+    ; ========================================================================
+    mov rcx, RT_SVC_CTRL_HANDLER
+    call set_rt_entry
+    mov ecx, 0x50
+    call emit_prologue
+    ; If dwControl == 1 (STOP) or 5 (SHUTDOWN)
+    mov al, 0x83
+    call emit_b
+    mov al, 0xF9
+    call emit_b
+    mov al, 1                   ; cmp ecx, 1
+    call emit_b
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov al, 0x83
+    call emit_b
+    mov al, 0xF9
+    call emit_b
+    mov al, 5                   ; cmp ecx, 5
+    call emit_b
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r13, rax
+    mov rcx, r12
+    call patch_rel32_here
+    mov cl, REG_RAX
+    mov rdx, 1
+    call emit_mov_reg_imm64
+    mov rcx, G_DAEMON_STOP
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+    ; Report SERVICE_STOP_PENDING (3) via SetServiceStatus
+    mov ecx, 0x20
+    mov edx, 0x10               ; dwServiceType = SERVICE_WIN32_OWN_PROCESS
+    call emit_mov_rbp_d_imm
+    mov ecx, 0x1C
+    mov edx, 3                  ; dwCurrentState = SERVICE_STOP_PENDING
+    call emit_mov_rbp_d_imm
+    mov ecx, 0x18
+    mov edx, 5                  ; dwControlsAccepted
+    call emit_mov_rbp_d_imm
+    mov ecx, 0x14
+    xor edx, edx
+    call emit_mov_rbp_d_imm
+    mov ecx, 0x10
+    xor edx, edx
+    call emit_mov_rbp_d_imm
+    mov ecx, 0x0C
+    xor edx, edx
+    call emit_mov_rbp_d_imm
+    mov ecx, 0x08
+    xor edx, edx
+    call emit_mov_rbp_d_imm
+    mov cl, REG_RCX
+    mov rdx, G_SVC_STATUS_HANDLE
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    mov edx, 0x20
+    call emit_lea_rbp
+    mov rcx, IMP_SetServiceStatus
+    call emit_call_iat
+    mov rcx, r13
+    call patch_rel32_here
+    call emit_epilogue
+
+    ; ========================================================================
+    ; 79. RT_SVC_MAIN(rcx = argc, rdx = argv) -> Win32 SCM ServiceMain callback
+    ; ========================================================================
+    mov rcx, RT_SVC_MAIN
+    call set_rt_entry
+    mov ecx, 0x50
+    call emit_prologue
+
+    mov cl, REG_RAX
+    mov rdx, 1
+    call emit_mov_reg_imm64
+    mov rcx, G_DAEMON_IS_SVC
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+
+    mov cl, REG_RCX
+    mov rdx, [daemon_name_off]
+    call emit_lea_rdata
+    mov cl, REG_RDX
+    mov rdx, RT_SVC_CTRL_HANDLER
+    call emit_lea_rt
+    mov rcx, IMP_RegisterServiceCtrlHandlerA
+    call emit_call_iat
+    mov rcx, G_SVC_STATUS_HANDLE
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+
+    ; Report SERVICE_RUNNING (4)
+    mov ecx, 0x20
+    mov edx, 0x10
+    call emit_mov_rbp_d_imm
+    mov ecx, 0x1C
+    mov edx, 4                  ; SERVICE_RUNNING
+    call emit_mov_rbp_d_imm
+    mov ecx, 0x18
+    mov edx, 5                  ; SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN
+    call emit_mov_rbp_d_imm
+    mov ecx, 0x14
+    xor edx, edx
+    call emit_mov_rbp_d_imm
+    mov ecx, 0x10
+    xor edx, edx
+    call emit_mov_rbp_d_imm
+    mov ecx, 0x0C
+    xor edx, edx
+    call emit_mov_rbp_d_imm
+    mov ecx, 0x08
+    xor edx, edx
+    call emit_mov_rbp_d_imm
+    mov cl, REG_RCX
+    mov rdx, G_SVC_STATUS_HANDLE
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    mov edx, 0x20
+    call emit_lea_rbp
+    mov rcx, IMP_SetServiceStatus
+    call emit_call_iat
+
+    ; Run daemon tick loop until SCM STOP or daemon.stop()
+    mov rcx, RT_DAEMON_RUN
+    call emit_call_rt
+
+    ; Report SERVICE_STOPPED (1)
+    mov ecx, 0x1C
+    mov edx, 1                  ; SERVICE_STOPPED
+    call emit_mov_rbp_d_imm
+    mov ecx, 0x18
+    xor edx, edx
+    call emit_mov_rbp_d_imm
+    mov cl, REG_RCX
+    mov rdx, G_SVC_STATUS_HANDLE
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    mov edx, 0x20
+    call emit_lea_rbp
+    mov rcx, IMP_SetServiceStatus
+    call emit_call_iat
+    call emit_epilogue
+
+    ; ========================================================================
+    ; 78. RT_SVC_ENTRY() -> Connects to Win32 SCM (graceful standalone fallback if 1063!)
+    ; ========================================================================
+    mov rcx, RT_SVC_ENTRY
+    call set_rt_entry
+    mov ecx, 0x50
+    call emit_prologue
+    ; SERVICE_TABLE_ENTRYA[2] at [rbp-0x20] (32 bytes)
+    mov cl, REG_RAX
+    mov rdx, [daemon_name_off]
+    call emit_lea_rdata
+    mov ecx, 0x20
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov cl, REG_RAX
+    mov rdx, RT_SVC_MAIN
+    call emit_lea_rt
+    mov ecx, 0x18
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov ecx, 0x10
+    xor edx, edx
+    call emit_mov_rbp_q_imm
+    mov ecx, 0x08
+    xor edx, edx
+    call emit_mov_rbp_q_imm
+
+    mov cl, REG_RCX
+    mov edx, 0x20
+    call emit_lea_rbp
+    mov rcx, IMP_StartServiceCtrlDispatcherA
+    call emit_call_iat
+    mov ax, 0xC085
+    call emit_w
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    ; If launched interactively outside SCM (ERROR_FAILED_SERVICE_CONTROLLER_CONNECT = 1063),
+    ; gracefully fall back to running as a standalone daemon!
+    mov rcx, IMP_GetLastError
+    call emit_call_iat
+    mov al, 0x3D
+    call emit_b
+    mov eax, 1063
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r13, rax
+    mov rcx, RT_DAEMON_RUN
+    call emit_call_rt
+    mov rcx, r13
+    call patch_rel32_here
+    mov rcx, r12
+    call patch_rel32_here
+    call emit_epilogue
+
     pop r15
     pop r14
     pop r13
@@ -5400,3 +6580,6 @@ rt_s_ok          db 'OK', 0
 rt_s_cancel      db 'Cancel', 0
 rt_s_input_title db 'Input', 0
 rt_s_folder_title db 'Select Folder', 0
+rt_s_runas       db 'runas', 0
+rt_s_daemon_cls  db 'WintapeDaemonClass', 0
+rt_s_svc_default db 'WintapeService', 0

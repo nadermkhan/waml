@@ -301,7 +301,17 @@ main:
     mov qword [cli_ver_ptr], 0
     mov qword [cli_author_ptr], 0
     mov qword [cli_desc_ptr], 0
+    mov qword [cli_uac_ptr], 0
     mov dword [ico_count], 0
+    mov dword [uac_level], UAC_AS_INVOKER
+    mov dword [uac_src_off], 0
+    mov dword [has_daemon], 0
+    mov dword [daemon_is_svc], 0
+    mov dword [daemon_interval], 1000
+    mov qword [daemon_ev_ptr], 0
+    mov qword [daemon_ev_len], 0
+    mov dword [daemon_ev_off], 0
+    mov dword [daemon_tick_off], 0
 
     mov ebx, 1                  ; arg index
 .arg_loop:
@@ -463,12 +473,35 @@ main:
     lea rdi, [flag_s_desc]
     call cstr_eq
     test eax, eax
-    jz .chk_o
+    jz .chk_uac
     inc ebx
     cmp ebx, [argc_val]
     jae .show_usage
     mov rsi, [r12 + rbx*8]
     mov [cli_desc_ptr], rsi
+    inc ebx
+    jmp .arg_loop
+
+.chk_uac:
+    lea rdi, [flag_s_uac]
+    call cstr_eq
+    test eax, eax
+    jz .chk_daemon
+    inc ebx
+    cmp ebx, [argc_val]
+    jae .show_usage
+    mov rsi, [r12 + rbx*8]
+    mov [cli_uac_ptr], rsi
+    inc ebx
+    jmp .arg_loop
+
+.chk_daemon:
+    lea rdi, [flag_s_daemon]
+    call cstr_eq
+    test eax, eax
+    jz .chk_o
+    mov dword [has_daemon], 1
+    mov word [pe_subsystem], PE_SUBSYS_GUI
     inc ebx
     jmp .arg_loop
 
@@ -789,6 +822,18 @@ apply_cli_metadata:
     call copy_meta_zstr
     mov dword [has_app_desc], 1
 .m_ico:
+    mov rsi, [cli_uac_ptr]
+    test rsi, rsi
+    jz .m_ico2
+    xor rcx, rcx
+.ulen:
+    cmp byte [rsi + rcx], 0
+    je .uparse
+    inc rcx
+    jmp .ulen
+.uparse:
+    call parse_uac_level_str
+.m_ico2:
     mov rsi, [cli_icon_ptr]
     test rsi, rsi
     jz .done
@@ -832,6 +877,8 @@ flag_s_app          db '--app', 0
 flag_s_ver          db '--ver', 0
 flag_s_author       db '--author', 0
 flag_s_desc         db '--desc', 0
+flag_s_uac          db '--uac', 0
+flag_s_daemon       db '--daemon', 0
 
 def_app_name        db 'WintapeApp', 0
 def_app_ver         db '1.0.0.0', 0
@@ -856,6 +903,8 @@ msg_usage           db 'Wintape 2.5 - HTML+JS Native Win32 Compiler by Nader Mah
                     db '  --ver <a.b.c.d> Set PE FileVersion & ProductVersion (e.g. 2.5.0.0)', 13, 10
                     db '  --author <name> Set PE CompanyName & LegalCopyright', 13, 10
                     db '  --desc <text>   Set PE FileDescription & Manifest description', 13, 10
+                    db '  --uac <level>   Set UAC manifest level: asInvoker (default), highest, or admin', 13, 10
+                    db '  --daemon        Build headless background daemon (zero console window)', 13, 10
                     db '  --check, -c     Run compile-time type, null & safety checks without emitting .exe', 13, 10
                     db '  --debug, -d     Dump control tree, symbol table, function table & PE64 section map', 13, 10
                     db '  --Werror        Treat all compile-time warnings as errors', 13, 10
@@ -1000,6 +1049,19 @@ cli_app_ptr         dq 0
 cli_ver_ptr         dq 0
 cli_author_ptr      dq 0
 cli_desc_ptr        dq 0
+cli_uac_ptr         dq 0
+uac_level           dd 0
+uac_src_off         dd 0
+has_daemon          dd 0
+daemon_is_svc       dd 0
+daemon_interval     dd 1000
+daemon_name_off     dq 0
+daemon_tray_off     dq 0
+daemon_ev_ptr       dq 0
+daemon_ev_len       dq 0
+daemon_ev_off       dd 0
+daemon_tick_off     dd 0
+hp_shield           dd 0
 has_app_name        dd 0
 has_app_desc        dd 0
 app_name_buf        rb 256
@@ -1122,6 +1184,9 @@ off_s_ok            dq 0
 off_s_cancel        dq 0
 off_s_input_title   dq 0
 off_s_folder_title  dq 0
+off_s_runas         dq 0
+off_s_daemon_cls    dq 0
+off_s_svc_default   dq 0
 
 ; PE64 Emitter state
 pe_iat_off          dq 0

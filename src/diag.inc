@@ -1254,6 +1254,27 @@ run_static_analysis:
     jmp .ctrl_lp
 .ctrl_done:
 
+    ; 4. Least-Privilege UAC Static Analysis (W0110 - Saltzer & Schroeder 1975 / Motiee et al. SOUPS 2010)
+    cmp dword [uac_level], UAC_ADMIN
+    jne .uac_lp_ok
+    call diag_reset_req
+    mov dword [diag_req_sev], 0
+    lea rax, [wc_W0110]
+    mov [diag_req_code], rax
+    lea rax, [wm_uac_admin]
+    mov [diag_req_msg], rax
+    mov eax, [uac_src_off]
+    mov [diag_req_off], eax
+    mov dword [diag_req_span], 5
+    lea rax, [el_uac_admin]
+    mov [diag_req_label], rax
+    lea rax, [wn_uac_admin]
+    mov [diag_req_note], rax
+    lea rax, [wh_uac_admin]
+    mov [diag_req_help], rax
+    call diag_emit
+.uac_lp_ok:
+
     pop r14
     pop r13
     pop r12
@@ -1662,6 +1683,7 @@ wc_W0106        db 'W0106', 0
 wc_W0107        db 'W0107', 0
 wc_W0108        db 'W0108', 0
 wc_W0109        db 'W0109', 0
+wc_W0110        db 'W0110', 0
 
 ; Error Messages, Labels, Notes & Helps
 em_lex_char     db 'unexpected character in JavaScript', 0
@@ -1809,9 +1831,14 @@ wm_dup_window   db 'multiple <window> tags declared', 0
 el_dup_window   db 'second <window> overrides the previous window geometry', 0
 wh_dup_window   db 'keep a single <window> root element per Wintape application.', 0
 
+wm_uac_admin    db 'static UAC requireAdministrator violates Principle of Least Privilege', 0
+el_uac_admin    db 'forces full-process elevation on every launch', 0
+wn_uac_admin    db 'per Saltzer & Schroeder (1975) and Motiee et al. (SOUPS 2010), unnecessary static UAC prompts increase attack surface and user UAC fatigue.', 0
+wh_uac_admin    db 'prefer default `uac="asInvoker"` with `<button shield>` and on-demand `uac.elevate()` / `uac.runAs()` for admin-only tasks.', 0
+
 ; Levenshtein Suggestion Dictionaries (consecutive zstrs terminated by empty byte 0)
 sugg_list_tags:
-    db 'window',0,'script',0,'console',0,'import',0,'row',0,'hstack',0,'col',0,'vstack',0
+    db 'window',0,'daemon',0,'service',0,'script',0,'console',0,'import',0,'row',0,'hstack',0,'col',0,'vstack',0
     db 'div',0,'section',0,'form',0,'main',0,'header',0,'footer',0,'br',0
     db 'menu',0,'item',0,'option',0,'timer',0
     db 'label',0,'button',0,'input',0,'password',0,'textarea',0,'checkbox',0,'radio',0
@@ -1825,13 +1852,14 @@ sugg_list_attrs:
     db 'text',0,'title',0,'label',0,'value',0,'checked',0,'tip',0,'tooltip',0
     db 'onclick',0,'onchange',0,'onselect',0,'onload',0,'resizable',0,'resizeable',0,'fixed',0
     db 'icon',0,'app',0,'name',0,'version',0,'ver',0,'author',0,'company',0,'description',0,'desc',0
+    db 'uac',0,'shield',0,'tray',0
     db 'ms',0,'interval',0,'ontick',0,0
 
 sugg_list_types:
     db 'text',0,'password',0,'checkbox',0,'radio',0,'range',0,'date',0,'button',0,0
 
 sugg_list_objs:
-    db 'console',0,'window',0,'document',0,'Math',0,'Date',0,'mem',0,'ffi',0,0
+    db 'console',0,'window',0,'document',0,'Math',0,'Date',0,'mem',0,'ffi',0,'uac',0,'daemon',0,0
 
 sugg_list_builtins:
     db 'alert',0,'info',0,'warn',0,'error',0,'confirm',0,'confirmCancel',0,'askYesNoCancel',0
@@ -1846,6 +1874,8 @@ sugg_list_members:
     db 'push',0,'pop',0,'set',0,'get',0,'has',0,'delete',0
     db 'alloc',0,'free',0,'copy',0,'read8',0,'write8',0,'read64',0,'write64',0,'allocs',0
     db 'open',0,'sym',0,'call',0,'cstr',0
+    db 'isElevated',0,'elevate',0,'runAs',0,'singleInstance',0,'sleep',0,'stop',0,'running',0
+    db 'isService',0,'tray',0,'notify',0,'removeTray',0,'install',0,'uninstall',0
     db 'title',0,'log',0,'random',0,'now',0,0
 
 ; Debug Report Strings

@@ -1,0 +1,28 @@
+<!-- Headless Windows Background Daemon with Single-Instance Mutex, Tray Icon & Atomic Logging -->
+<daemon name="WintapeHeartbeat"
+        interval=100
+        ontick="onTick()"
+        tray="Wintape Heartbeat Daemon"
+        icon="wintape.ico"
+        app="Wintape Heartbeat Daemon"
+        version="2.5.0.0"
+        author="Nader Mahbub Khan"
+        description="Headless Background Daemon" />
+
+<script>
+let ticks: int = 0;
+let isUnique: bool = daemon.singleInstance("Local\\WintapeHeartbeatMutex");
+
+if (!isUnique) {
+    daemon.stop();
+}
+
+function onTick() {
+    ticks++;
+    let elev: bool = uac.isElevated();
+    daemon.log("_wintape_daemon.log", "daemon_tick=" + ticks + " elevated=" + elev);
+    if (ticks >= 3) {
+        daemon.stop();
+    }
+}
+</script>

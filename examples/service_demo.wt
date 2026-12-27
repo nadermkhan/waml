@@ -1,0 +1,22 @@
+<!-- Native Windows Service (SCM StartServiceCtrlDispatcherA + Standalone Dev Fallback) -->
+<service name="WintapeDemoSvc"
+         interval=100
+         ontick="onServiceTick()"
+         icon="wintape.ico"
+         app="Wintape Windows Service"
+         version="2.5.0.0"
+         author="Nader Mahbub Khan"
+         description="Native Win32 SCM Service" />
+
+<script>
+let beats: int = 0;
+
+function onServiceTick() {
+    beats++;
+    let underScm: bool = daemon.isService();
+    daemon.log("_wintape_service.log", "svc_beat=" + beats + " scm=" + underScm);
+    if (beats >= 2) {
+        daemon.stop();
+    }
+}
+</script>

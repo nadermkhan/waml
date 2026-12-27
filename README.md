@@ -11,6 +11,7 @@ Every compiled Wintape binary ships by default with:
 - **True Coordinate-Free HTML Auto-Layout** (`x`, `y`, `w`, `h`, `width`, `height` are all optional — use `<div>`, `<section>`, `<form>`, `<row>`, `<col>`, `<br>` or mix with explicit coordinates whenever desired)
 - **Full Native Win32 Dialog Suite**: `alert`, `info`, `warn`, `error`, `confirm`, `confirmCancel`, `retryCancel`, `msgBox`, native modal `prompt`, `openFile`, `saveFile`, `pickFolder`, `pickColor`, `pickFont`, `printDialog`, `aboutDialog`
 - **Native C FFI**: Declarative type-checked `extern "dll.dll" function ... [as "CExport"];` trampolines + dynamic `ffi.open`/`sym`/`call`/`cstr`/`close`
+- **Windows Daemons, SCM Services & UAC Elevation (Research-Backed Least Privilege)**: Headless `<daemon>` processes (named-mutex single-instance guard, System Tray icon + native notifications, atomic kernel-append logs), native Windows SCM `<service>` binaries (`StartServiceCtrlDispatcherA` with automatic standalone dev fallback + `daemon.install`/`uninstall`), manifest `<trustInfo>` UAC levels (`asInvoker`/`highest`/`admin` + `W0110` least-privilege warning), `<button shield>` (`BCM_SETSHIELD`), and on-demand `uac.isElevated()`/`uac.elevate()`/`uac.runAs()`
 - **Static Type Safety & Compile-Time Null Safety** (`int`, `string`, `bool`, `array`, `map`, `ptr`, nullable `T?`, and null-coalescing `??`)
 - **Modules, Dynamic Arrays, String-Keyed Maps & Native Memory Module** (`import`, `[...]`, `{}`, `mem.alloc`/`free`/`copy`/`read8`/`write8`/`read64`/`write64`/`allocs`)
 
@@ -57,6 +58,8 @@ wintape.exe [options] <source.wt> [-o <output.exe>]
 | `--ver <a.b.c.d>` | Set PE `FileVersion`, `ProductVersion`, `VS_FIXEDFILEINFO`, and Manifest version |
 | `--author <name>` | Set PE `CompanyName` and `LegalCopyright` |
 | `--desc <text>` | Set PE `FileDescription` and Manifest `<description>` |
+| `--uac <level>` | Set UAC manifest execution level: `asInvoker` (default), `highest`, or `admin` (`requireAdministrator`) |
+| `--daemon` | Emit headless background daemon (GUI subsystem, zero console window) |
 | `--check`, `-c` | Run full compile-time safety, type, and warning analysis without emitting a binary |
 | `--debug`, `-d` | Dump Control Tree, Symbol Table (`int`/`string`/`bool`/`array`/`map`/`ptr` + `?` nullable, `const`, `.data` RVA/`[rbp-off]`, read counts), Function Table (params, `.text` RVA, call counts), and PE64 Section Memory Map |
 | `--Werror` | Promote all warnings to errors (zero-tolerance strict build; aborts without emitting `.exe`) |
@@ -77,9 +80,11 @@ Both self-closing (`<button text="OK" />`) and open/close (`<button>OK</button>`
 ### Standard Controls
 | HTML Tag | Aliases | Win32 Control | Common Attributes |
 |---|---|---|---|
-| `<window>` | — | Main native window | `title`, `width`/`w`, `height`/`h` (optional auto-fit), `resizable` / `resizable="true"` (default: non-resizable), `icon`, `app`/`name`, `version`/`ver`, `author`/`company`, `description`/`desc`, `onload` |
+| `<window>` | — | Main native window | `title`, `width`/`w`, `height`/`h` (optional auto-fit), `resizable` / `resizable="true"` (default: non-resizable), `uac="asInvoker\|highest\|admin"`, `icon`, `app`/`name`, `version`/`ver`, `author`/`company`, `description`/`desc`, `onload` |
+| `<daemon>` | — | Headless background daemon | `name`, `interval`/`ms`, `ontick`, `tray`, `uac`, `icon`, `app`, `version`, `author`, `description` |
+| `<service>` | — | Native Windows SCM Service | `name`, `interval`/`ms`, `ontick`, `uac`, `icon`, `app`, `version`, `author`, `description` |
 | `<label>` | `<p>`, `<span>` | `STATIC` text label | `id`, `text` or inner text, `x`, `y`, `w`, `h` |
-| `<button>` | `<btn>`, `<input type="button">` | `BUTTON` push button | `id`, `text` or inner text, `onclick`, `tip` |
+| `<button>` | `<btn>`, `<input type="button">` | `BUTTON` push button | `id`, `text` or inner text, `shield` (native UAC shield), `onclick`, `tip` |
 | `<input>` | — | Single-line `EDIT` | `id`, `value`, `type="text\|password\|checkbox\|radio\|range\|date"`, `tip` |
 | `<password>` | `<input type="password">` | Password `EDIT` | `id`, `value`, `x`, `y`, `w`, `h` |
 | `<textarea>` | `<memo>` | Multiline scrollable `EDIT` | `id`, `value` or inner text, `x`, `y`, `w`, `h` |
@@ -161,6 +166,17 @@ Every HTML control with `id="myId"` is directly accessible by name in `<script>`
     extern "msvcrt.dll" function c_strlen(s: string): int as "strlen";
     ```
   - **Dynamic runtime FFI**: `ffi.open(dll)`, `ffi.sym(lib, name)`, `ffi.call(fnPtr [, a0..a3])`, `ffi.cstr(ptr)`, `ffi.close(lib)`
+- **UAC Elevation (`uac.*`, `<button shield>`, and `uac="..."` Manifest)**:
+  - `uac.isElevated()` -> `bool` — inspects current process access token (`OpenProcessToken` + `GetTokenInformation(TokenElevation)`)
+  - `uac.elevate([args])` -> `bool` — relaunches the current executable with the native Windows UAC consent prompt (`ShellExecuteA(..., "runas", ...)`)
+  - `uac.runAs(exePath [, args])` -> `bool` — runs any external executable with UAC elevation
+  - `<button shield onclick="...">` — displays the native Windows UAC shield icon (`BCM_SETSHIELD`) on admin-only actions
+- **Daemons & Windows SCM Services (`daemon.*`, `<daemon>`, `<service>`)**:
+  - `daemon.singleInstance(mutexName)` -> `bool` — named-mutex single-instance guard (`CreateMutexA` + `ERROR_ALREADY_EXISTS`)
+  - `daemon.tray(tooltip)` / `daemon.notify(title, msg)` / `daemon.removeTray()` — System Tray icon and native Windows notifications (`Shell_NotifyIconA`)
+  - `daemon.log(path, line)` -> `bool` — atomic kernel-append log writer (`FILE_APPEND_DATA`)
+  - `daemon.sleep(ms)` / `daemon.stop()` / `daemon.running()` / `daemon.isService()` — responsive lifecycle control
+  - `daemon.install(svcName, displayName)` / `daemon.uninstall(svcName)` -> `bool` — register/remove Windows Services in SCM (`OpenSCManagerA`, `CreateServiceA`, `DeleteService`)
 - **Files & OS**: `readFile(path)`, `writeFile(path, text)`, `openUrl(url)`, `beep()`, `close()`, `exit([code])`, `stopTimer([id])`
 - **Console & Utilities**: `console.log(x)`, `Number(s)` / `parseInt(s)`, `String(n)`, `Math.random(max)`, `Date.now()`
 
@@ -255,6 +271,7 @@ error[E0301]: undefined variable or control 'statuz'
 | `W0107` | Unreachable statement after `return` inside a block |
 | `W0108` | JS variable shadows an HTML control `id` (cites control line) |
 | `W0109` | Multiple `<window>` elements declared in one file |
+| `W0110` | Static `uac="admin"` (`requireAdministrator`) violates Principle of Least Privilege (advises default `asInvoker` + `<button shield>` + on-demand `uac.elevate()`) |
 
 ---
 
@@ -268,6 +285,9 @@ Wintape's diagnostic formatting, cognitive-load reduction, plain-language phrasi
 4. **V. Javier Traver (2010).** *"On Compiler Error Messages: What They Say and What They Mean."* *Advances in Human-Computer Interaction*, Vol. 2010, Article ID 602570, DOI: `10.1155/2010/602570`. — Guided bridging symptom-vs-cause gaps (citing original `const` / duplicate `id` / function definition lines and unclosed tag origins).
 5. **Guillaume Marceau, Kathi Fisler, and Shriram Krishnamurthi (2011).** *"Measuring the Effectiveness of Error Messages Designed for Novice Programmers."* Proceedings of the 42nd ACM Technical Symposium on Computer Science Education (**SIGCSE 2011**, Best Paper Award). — Guided exact byte-offset highlight spans (`^^^^`) aligned to the user's HTML+JS constructs rather than raw token offsets.
 6. **Vladimir I. Levenshtein (1966).** *"Binary Codes Capable of Correcting Deletions, Insertions, and Reversals."* *Soviet Physics Doklady*, 10(8), 707–710. — Basis for the Wagner–Fischer dynamic-programming edit-distance engine implemented in x86-64 assembly (`src/diag.inc`) powering `"did you mean '...'?"` recovery across tags, attributes, input types, variables, controls, DOM properties/methods, and functions.
+7. **Jerome H. Saltzer and Michael D. Schroeder (1975).** *"The Protection of Information in Computer Systems."* *Proceedings of the IEEE*, 63(9), 1278–1308. — Foundational Principle of Least Privilege and Privilege Separation behind Wintape's default `asInvoker` UAC manifest, compile-time `W0110` warning on static `requireAdministrator`, and on-demand `uac.elevate()` / `uac.runAs()` elevation.
+8. **Sara Motiee, Kirstie Hawkey, and Konstantin Beznosov (2010).** *"Do Windows Users Follow the Principle of Least Privilege? Investigating User Account Control Practices."* Proceedings of the 6th Symposium on Usable Privacy and Security (**SOUPS 2010**). — Motivated explicit visual elevation signaling (`<button shield>` via `BCM_SETSHIELD`) and avoiding unnecessary UAC prompts that induce user security fatigue.
+9. **George Candea, Shinichi Kawamoto, Yuichi Fujiki, Greg Friedman, and Armando Fox (2004).** *"Microreboot — A Technique for Cheap Recovery."* Proceedings of the 6th USENIX Symposium on Operating Systems Design and Implementation (**OSDI 2004**) & **W. Richard Stevens and Stephen A. Rago**, *Advanced Programming in the UNIX Environment* (Daemonization Protocol). — Informed Wintape's stateless, crash-isolated daemon/service architecture: single-instance mutex locks (`daemon.singleInstance`), responsive stop-polling (`<=50ms` SCM `SERVICE_CONTROL_STOP` shutdown), atomic kernel-append logging (`FILE_APPEND_DATA`), and decoupled Win32 SCM lifecycle (`StartServiceCtrlDispatcherA` with automatic standalone dev fallback).
 
 ---
 
@@ -297,6 +317,9 @@ wintape/
     v2_test.wt       # Native CLI test suite for v2.0 types, null safety, modules, arrays, maps & mem
     ffi_test.wt      # Native CLI C FFI test suite (extern + dynamic ffi.*)
     production_app.wt # Pure coordinate-free HTML app with icon, version info, all dialogs & C FFI
+    daemon_demo.wt   # Headless background daemon with named mutex, tray icon & atomic logging
+    service_demo.wt  # Native Windows SCM service (StartServiceCtrlDispatcherA + dev fallback)
+    uac_manager.wt   # Least-privilege UAC & SCM service manager with <button shield> & uac.elevate()
     wintape.ico      # Multi-size (16x16 + 32x32) 32-bit RGBA sample application icon
   build.ps1          # Assembles wintape.exe, compiles all examples (--Werror) & runs tests
 ```
