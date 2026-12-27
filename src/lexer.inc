@@ -29,6 +29,8 @@ kw_table:
     kw_entry 'false',    KW_FALSE
     kw_entry 'null',     KW_NULL
     kw_entry 'import',   KW_IMPORT
+    kw_entry 'extern',   KW_EXTERN
+    kw_entry 'as',       KW_AS
     db 0
 
 ; lookup_keyword(rsi = ptr, rcx = len) -> eax = KW_* or TOK_IDENT

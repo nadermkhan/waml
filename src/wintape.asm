@@ -296,6 +296,12 @@ main:
     mov dword [flag_no_warn], 0
     mov dword [diag_err_count], 0
     mov dword [diag_warn_count], 0
+    mov qword [cli_icon_ptr], 0
+    mov qword [cli_app_ptr], 0
+    mov qword [cli_ver_ptr], 0
+    mov qword [cli_author_ptr], 0
+    mov qword [cli_desc_ptr], 0
+    mov dword [ico_count], 0
 
     mov ebx, 1                  ; arg index
 .arg_loop:
@@ -396,8 +402,73 @@ main:
     lea rdi, [flag_s_nowarn]
     call cstr_eq
     test eax, eax
-    jz .chk_o
+    jz .chk_icon
     mov dword [flag_no_warn], 1
+    inc ebx
+    jmp .arg_loop
+
+.chk_icon:
+    lea rdi, [flag_s_icon]
+    call cstr_eq
+    test eax, eax
+    jz .chk_app
+    inc ebx
+    cmp ebx, [argc_val]
+    jae .show_usage
+    mov rsi, [r12 + rbx*8]
+    mov [cli_icon_ptr], rsi
+    inc ebx
+    jmp .arg_loop
+
+.chk_app:
+    lea rdi, [flag_s_app]
+    call cstr_eq
+    test eax, eax
+    jz .chk_ver
+    inc ebx
+    cmp ebx, [argc_val]
+    jae .show_usage
+    mov rsi, [r12 + rbx*8]
+    mov [cli_app_ptr], rsi
+    inc ebx
+    jmp .arg_loop
+
+.chk_ver:
+    lea rdi, [flag_s_ver]
+    call cstr_eq
+    test eax, eax
+    jz .chk_author
+    inc ebx
+    cmp ebx, [argc_val]
+    jae .show_usage
+    mov rsi, [r12 + rbx*8]
+    mov [cli_ver_ptr], rsi
+    inc ebx
+    jmp .arg_loop
+
+.chk_author:
+    lea rdi, [flag_s_author]
+    call cstr_eq
+    test eax, eax
+    jz .chk_desc
+    inc ebx
+    cmp ebx, [argc_val]
+    jae .show_usage
+    mov rsi, [r12 + rbx*8]
+    mov [cli_author_ptr], rsi
+    inc ebx
+    jmp .arg_loop
+
+.chk_desc:
+    lea rdi, [flag_s_desc]
+    call cstr_eq
+    test eax, eax
+    jz .chk_o
+    inc ebx
+    cmp ebx, [argc_val]
+    jae .show_usage
+    mov rsi, [r12 + rbx*8]
+    mov [cli_desc_ptr], rsi
     inc ebx
     jmp .arg_loop
 
@@ -515,6 +586,10 @@ main:
     call alloc_mem
     mov [mod_paths], rax
 
+    mov rcx, 262144
+    call alloc_mem
+    mov [ico_buf], rax
+
     ; Read input .wt source file
     invoke CreateFileA, [in_path_ptr], GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0
     cmp rax, INVALID_HANDLE_VALUE
@@ -537,10 +612,13 @@ main:
     mov qword [data_virt_len], G_VARS_BASE
 
     ; Pipeline (HTML + JS -> Static Safety & Diagnostics -> Native x86-64 PE64):
-    ; 1. Emit standard runtime strings into .rdata
+    ; 1. Emit standard runtime strings into .rdata & initialize default app metadata
+    call init_default_metadata
     call emit_runtime_strings
     ; 2. Parse HTML document (<window>, 24 UI controls, <menu>, <timer>, <script>)
     call parse_html_document
+    ; 2b. Apply CLI metadata overrides (--icon, --app, --ver, --author, --desc)
+    call apply_cli_metadata
     ; 3. Compile <script> JS blocks, inline event handlers, and Win32 glue
     call compile_js_and_glue
     ; 4. Run compile-time static safety & warning analysis (E0303, W0101..W0108)
@@ -634,6 +712,101 @@ main:
     lea rcx, [err_write_file]
     call fatal_error
 
+; Copy zstr (rsi -> rdi, max 250 bytes)
+copy_meta_zstr:
+    push rcx
+    mov ecx, 250
+.lp:
+    lodsb
+    stosb
+    test al, al
+    jz .done
+    dec ecx
+    jnz .lp
+    mov byte [rdi - 1], 0
+.done:
+    pop rcx
+    ret
+
+; Copy (rsi, rcx) -> rdi (null-terminated, max 250 bytes)
+copy_meta_bytes:
+    cmp rcx, 250
+    jbe .ok
+    mov rcx, 250
+.ok:
+    rep movsb
+    mov byte [rdi], 0
+    ret
+
+init_default_metadata:
+    push rsi
+    push rdi
+    lea rsi, [def_app_name]
+    lea rdi, [app_name_buf]
+    call copy_meta_zstr
+    lea rsi, [def_app_ver]
+    lea rdi, [app_ver_buf]
+    call copy_meta_zstr
+    lea rsi, [def_app_author]
+    lea rdi, [app_author_buf]
+    call copy_meta_zstr
+    lea rsi, [def_app_desc]
+    lea rdi, [app_desc_buf]
+    call copy_meta_zstr
+    mov dword [has_app_name], 0
+    mov dword [has_app_desc], 0
+    pop rdi
+    pop rsi
+    ret
+
+apply_cli_metadata:
+    push rsi
+    push rdi
+    push rcx
+    mov rsi, [cli_app_ptr]
+    test rsi, rsi
+    jz .m_ver
+    lea rdi, [app_name_buf]
+    call copy_meta_zstr
+    mov dword [has_app_name], 1
+.m_ver:
+    mov rsi, [cli_ver_ptr]
+    test rsi, rsi
+    jz .m_auth
+    lea rdi, [app_ver_buf]
+    call copy_meta_zstr
+.m_auth:
+    mov rsi, [cli_author_ptr]
+    test rsi, rsi
+    jz .m_desc
+    lea rdi, [app_author_buf]
+    call copy_meta_zstr
+.m_desc:
+    mov rsi, [cli_desc_ptr]
+    test rsi, rsi
+    jz .m_ico
+    lea rdi, [app_desc_buf]
+    call copy_meta_zstr
+    mov dword [has_app_desc], 1
+.m_ico:
+    mov rsi, [cli_icon_ptr]
+    test rsi, rsi
+    jz .done
+    xor rcx, rcx
+.ilen:
+    cmp byte [rsi + rcx], 0
+    je .iload
+    inc rcx
+    jmp .ilen
+.iload:
+    xor edx, edx
+    call load_icon_file
+.done:
+    pop rcx
+    pop rdi
+    pop rsi
+    ret
+
 ; ============================================================================
 section '.data' data readable writeable
 ; ============================================================================
@@ -654,19 +827,35 @@ flag_s_werror       db '--Werror', 0
 flag_s_nocolor      db '--no-color', 0
 flag_s_color        db '--color', 0
 flag_s_nowarn       db '--no-warn', 0
+flag_s_icon         db '--icon', 0
+flag_s_app          db '--app', 0
+flag_s_ver          db '--ver', 0
+flag_s_author       db '--author', 0
+flag_s_desc         db '--desc', 0
 
-msg_about           db 'Wintape Compiler v2.0 (x86-64 PE64 Native Emitter)', 13, 10
+def_app_name        db 'WintapeApp', 0
+def_app_ver         db '1.0.0.0', 0
+def_app_author      db 'Nader Mahbub Khan', 0
+def_app_desc        db 'Wintape Native Win32 Application', 0
+
+msg_about           db 'Wintape Compiler v2.5 (Production x86-64 PE64 Native Emitter)', 13, 10
                     db 'Created by Nader Mahbub Khan', 13, 10
                     db 'Written in pure FASM x86-64 Assembly (zero external linker or runtime DLLs).', 13, 10
-                    db 'Features: HTML+JS Syntax, Optional Auto-Layout, Static Types & Null Safety (T?, ??),', 13, 10
-                    db '          Modules, Dynamic Arrays, String-Keyed Maps, Memory Module, 24 Win32/ComCtl6 Widgets,', 13, 10
-                    db '          Per-Monitor DPI Awareness v2, and Toulmin Compile-Time Diagnostics.', 13, 10, 0
+                    db 'Features: Coordinate-Free HTML+JS Syntax, Static Types & Null Safety (T?, ??),', 13, 10
+                    db '          Native C FFI (extern + ffi.*), Full Win32 Dialog Suite, Custom Icons & Version Info,', 13, 10
+                    db '          Modules, Dynamic Arrays, Maps, Memory Module, 24 Win32/ComCtl6 Widgets,', 13, 10
+                    db '          ASLR + High-Entropy VA + NX + Valid PE CheckSum, Per-Monitor DPI v2.', 13, 10, 0
 
-msg_usage           db 'Wintape 2.0 - HTML+JS Native Win32 Compiler by Nader Mahbub Khan', 13, 10
+msg_usage           db 'Wintape 2.5 - HTML+JS Native Win32 Compiler by Nader Mahbub Khan', 13, 10
                     db 'Usage: wintape.exe [options] <source.wt> [-o <output.exe>]', 13, 10
                     db 'Options:', 13, 10
                     db '  -o <file>       Output PE64 executable path', 13, 10
                     db '  --cli           Emit Console subsystem executable (default: GUI)', 13, 10
+                    db '  --icon <file>   Embed custom Windows .ico application icon', 13, 10
+                    db '  --app <name>    Set PE ProductName / InternalName / Manifest name', 13, 10
+                    db '  --ver <a.b.c.d> Set PE FileVersion & ProductVersion (e.g. 2.5.0.0)', 13, 10
+                    db '  --author <name> Set PE CompanyName & LegalCopyright', 13, 10
+                    db '  --desc <text>   Set PE FileDescription & Manifest description', 13, 10
                     db '  --check, -c     Run compile-time type, null & safety checks without emitting .exe', 13, 10
                     db '  --debug, -d     Dump control tree, symbol table, function table & PE64 section map', 13, 10
                     db '  --Werror        Treat all compile-time warnings as errors', 13, 10
@@ -674,7 +863,7 @@ msg_usage           db 'Wintape 2.0 - HTML+JS Native Win32 Compiler by Nader Mah
                     db '  --color         Force ANSI color output even when piped', 13, 10
                     db '  --no-color      Disable ANSI color output', 13, 10
                     db '  --about, -v     Display compiler version, features, and author credits', 13, 10
-                    db 'Emits standalone x86-64 PE64 binaries (Common Controls v6 + Per-Monitor DPI v2).', 13, 10, 0
+                    db 'Emits production x86-64 PE64 binaries (ASLR + NX + CheckSum + ComCtl v6 + DPI v2).', 13, 10, 0
 
 msg_chk_ok          db ': check passed (0 errors, ', 0
 msg_chk_end         db ' warning(s))', 13, 10, 0
@@ -796,11 +985,46 @@ hp_has_x            dd 0
 hp_has_y            dd 0
 hp_has_w            dd 0
 hp_has_h            dd 0
+hp_win_has_w        dd 0
+hp_win_has_h        dd 0
+hp_has_statusbar    dd 0
 mod_buf             dq 0
 mod_buf_len         dq 0
 mod_paths           dq 0
 mod_count           dq 0
 mod_path_tmp        rb 512
+
+; Production App Metadata, Icon & Resource State
+cli_icon_ptr        dq 0
+cli_app_ptr         dq 0
+cli_ver_ptr         dq 0
+cli_author_ptr      dq 0
+cli_desc_ptr        dq 0
+has_app_name        dd 0
+has_app_desc        dd 0
+app_name_buf        rb 256
+app_ver_buf         rb 64
+app_author_buf      rb 256
+app_desc_buf        rb 256
+ver_copy_buf        rb 300
+ver_orig_buf        rb 260
+ver_maj             dw 1
+ver_min             dw 0
+ver_pat             dw 0
+ver_bld             dw 0
+ico_buf             dq 0
+ico_count           dd 0
+grp_icon_len        dd 0
+ico_img_ptrs        rq 32
+ico_img_sizes       rd 32
+grp_icon_buf        rb 512
+ver_info_buf        rb 4096
+ver_info_len        dd 0
+manifest_len        dd 0
+manifest_buf        rb 2048
+rsrc_leaf_doff      rd 40
+rsrc_leaf_ptr       rq 40
+rsrc_leaf_sz        rd 40
 
 ; Diagnostic & CLI Flags State
 flag_debug          dd 0
@@ -893,6 +1117,11 @@ off_s_cls_link      dq 0
 off_s_cls_ip        dq 0
 off_s_cls_hotkey    dq 0
 off_s_cls_tooltip   dq 0
+off_s_prompt_cls    dq 0
+off_s_ok            dq 0
+off_s_cancel        dq 0
+off_s_input_title   dq 0
+off_s_folder_title  dq 0
 
 ; PE64 Emitter state
 pe_iat_off          dq 0
@@ -921,6 +1150,10 @@ pe_rva_rsrc         dq 0
 pe_vsz_rsrc         dq 0
 pe_rsz_rsrc         dq 0
 pe_raw_rsrc         dq 0
+pe_rva_reloc        dq 0
+pe_vsz_reloc        dq 0
+pe_rsz_reloc        dq 0
+pe_raw_reloc        dq 0
 pe_size_of_image    dq 0
 
 ; ============================================================================
@@ -939,4 +1172,5 @@ import kernel32,\
        ReadFile,        'ReadFile',\
        WriteFile,       'WriteFile',\
        CloseHandle,     'CloseHandle',\
-       VirtualAlloc,    'VirtualAlloc'
+       VirtualAlloc,    'VirtualAlloc',\
+       GetSystemTimeAsFileTime, 'GetSystemTimeAsFileTime'

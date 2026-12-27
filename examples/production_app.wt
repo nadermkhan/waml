@@ -1,0 +1,116 @@
+<!-- Pure Coordinate-Free HTML + Production PE64 Metadata, Icon, All Dialogs & C FFI -->
+<window title="Wintape Production App"
+        icon="wintape.ico"
+        app="Wintape Studio"
+        version="2.5.0.0"
+        author="Nader Mahbub Khan"
+        description="Production Native Win32 Desktop App">
+  <menu title="&File">
+    <item title="&Open File..." onclick="doOpen()" />
+    <item title="&Save File..." onclick="doSave()" />
+    <item title="Select &Folder..." onclick="doFolder()" />
+    <hr />
+    <item title="&Print..." onclick="doPrint()" />
+    <hr />
+    <item title="E&xit" onclick="close()" />
+  </menu>
+  <menu title="&Dialogs">
+    <item title="Info Alert" onclick="info('Information alert from Wintape!', 'Info')" />
+    <item title="Warning Alert" onclick="warn('This is a warning dialog.', 'Warning')" />
+    <item title="Error Alert" onclick="error('Example error notification.', 'Error')" />
+    <item title="Confirm (Yes/No/Cancel)" onclick="doConfirmCancel()" />
+    <item title="Retry / Cancel" onclick="doRetry()" />
+    <hr />
+    <item title="Pick Font..." onclick="doFont()" />
+    <item title="Pick Color..." onclick="doColor()" />
+    <item title="About Windows Dialog..." onclick="aboutDialog('Wintape Studio', 'Created by Nader Mahbub Khan')" />
+  </menu>
+
+  <div>
+    <label id="heading">Wintape Studio v2.5 - Zero-Coordinate HTML + Production PE64</label>
+    <hr />
+    <label>Prompt / Dialog / C FFI Result:</label>
+    <input id="outBox" value="Ready" />
+    <br />
+
+    <row>
+      <button id="btnPrompt" onclick="doPrompt()">Prompt</button>
+      <button id="btnFfi" onclick="doFfi()">PID (C FFI)</button>
+      <button id="btnFolder" onclick="doFolder()">Folder</button>
+      <button id="btnFont" onclick="doFont()">Font</button>
+    </row>
+
+    <row>
+      <button id="btnWarn" onclick="warn('Careful!', 'Wintape Warning')">Warn</button>
+      <button id="btnConfirm" onclick="doConfirmCancel()">Yes/No/Cancel</button>
+      <button id="btnAbout" onclick="aboutDialog('Wintape Studio', 'Native PE64 by Nader Mahbub Khan')">About</button>
+      <button id="btnQuit" onclick="close()">Quit</button>
+    </row>
+  </div>
+
+  <statusbar id="sb">ASLR + NX + PE CheckSum + Custom Icon + Version Info + DPI v2</statusbar>
+</window>
+
+<script>
+extern "kernel32.dll" function GetCurrentProcessId(): int;
+extern "msvcrt.dll" function c_strlen(s: string): int as "strlen";
+
+function doPrompt() {
+    let ans: string = prompt("Enter your name:", "Nader", "Wintape Input");
+    if (ans.length > 0) {
+        outBox.value = "Prompted: " + ans;
+        sb.text = "Prompt returned " + c_strlen(ans) + " chars";
+    } else {
+        sb.text = "Prompt cancelled";
+    }
+}
+
+function doFfi() {
+    let pid: int = GetCurrentProcessId();
+    outBox.value = "Native Win32 PID = " + pid;
+    sb.text = "Called kernel32.dll::GetCurrentProcessId() via C FFI";
+}
+
+function doOpen() {
+    let p: string = openFile();
+    if (p.length > 0) { outBox.value = "Open: " + p; }
+}
+
+function doSave() {
+    let p: string = saveFile();
+    if (p.length > 0) { outBox.value = "Save: " + p; }
+}
+
+function doFolder() {
+    let f: string = pickFolder("Choose a project folder:");
+    if (f.length > 0) { outBox.value = "Folder: " + f; }
+}
+
+function doFont() {
+    let fontName: string = pickFont();
+    if (fontName.length > 0) { outBox.value = "Font: " + fontName; }
+}
+
+function doColor() {
+    let c: int = pickColor();
+    if (c >= 0) { outBox.value = "ColorRef = " + c; }
+}
+
+function doPrint() {
+    let ok: bool = printDialog();
+    if (ok) { outBox.value = "Print confirmed"; }
+}
+
+function doConfirmCancel() {
+    let r: int = confirmCancel("Save changes before continuing?", "Confirm");
+    if (r == 1) { outBox.value = "User chose YES"; }
+    else if (r == 0) { outBox.value = "User chose NO"; }
+    else { outBox.value = "User chose CANCEL"; }
+}
+
+function doRetry() {
+    let r: bool = retryCancel("Operation timed out. Try again?", "Retry");
+    if (r) { outBox.value = "Retrying..."; }
+    else { outBox.value = "Cancelled"; }
+}
+</script>

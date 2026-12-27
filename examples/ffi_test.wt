@@ -1,0 +1,61 @@
+<console />
+<script>
+// Native C FFI Test Suite (Declarative `extern` + Dynamic `ffi.*`)
+
+extern "kernel32.dll" function GetCurrentProcessId(): int;
+extern "kernel32.dll" function MulDiv(nNumber: int, nNumerator: int, nDenominator: int): int;
+extern "msvcrt.dll" function c_strlen(s: string): int as "strlen";
+extern "msvcrt.dll" function c_abs(x: int): int as "abs";
+extern "msvcrt.dll" function c_strcmp(a: string, b: string): int as "strcmp";
+extern "user32.dll" function CharUpperA(s: ptr): ptr;
+
+let passed: int = 0;
+let failed: int = 0;
+
+function check(ok: bool, name: string) {
+    if (ok) {
+        passed++;
+        console.log("[PASS] " + name);
+    } else {
+        failed++;
+        console.log("[FAIL] " + name);
+    }
+}
+
+// 1. Declarative extern calls (first call resolves & caches, second hits fast path!)
+let pid1: int = GetCurrentProcessId();
+let pid2: int = GetCurrentProcessId();
+check(pid1 > 0 && pid1 == pid2, "extern kernel32::GetCurrentProcessId (PID=" + pid1 + ")");
+
+check(MulDiv(100, 144, 96) == 150, "extern kernel32::MulDiv(100, 144, 96) == 150");
+check(c_strlen("Wintape C FFI") == 13, "extern msvcrt::strlen via `as` alias");
+check(c_abs(-2026) == 2026 && c_abs(42) == 42, "extern msvcrt::abs cached fast path");
+check(c_strcmp("alpha", "alpha") == 0 && c_strcmp("a", "b") != 0, "extern msvcrt::strcmp");
+
+// 2. Mutable buffer passed to native Win32 C API + ffi.cstr() conversion
+let buf: ptr = mem.alloc(16);
+mem.write8(buf, 0, 119); // 'w'
+mem.write8(buf, 1, 105); // 'i'
+mem.write8(buf, 2, 110); // 'n'
+mem.write8(buf, 3, 0);
+let upPtr: ptr = CharUpperA(buf);
+let upStr: string = ffi.cstr(upPtr);
+check(upStr == "WIN", "extern user32::CharUpperA + ffi.cstr() == 'WIN'");
+mem.free(buf);
+
+// 3. Dynamic runtime ffi.open / ffi.sym / ffi.call / ffi.close
+let lib: ptr = ffi.open("msvcrt.dll");
+check(lib != 0, "ffi.open('msvcrt.dll') returns non-null HMODULE");
+let fnAbs: ptr = ffi.sym(lib, "abs");
+check(fnAbs != 0, "ffi.sym(lib, 'abs') returns valid FARPROC");
+let res: int = ffi.call(fnAbs, -9876);
+check(res == 9876, "ffi.call(abs, -9876) == 9876");
+let fnStrlen: ptr = ffi.sym(lib, "strlen");
+check(ffi.call(fnStrlen, "NativeFFI") == 9, "ffi.call(strlen, 'NativeFFI') == 9");
+ffi.close(lib);
+
+console.log("=== C FFI Test Summary: " + passed + " passed, " + failed + " failed ===");
+if (failed > 0) {
+    exit(1);
+}
+</script>

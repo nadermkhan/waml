@@ -8,8 +8,8 @@ SRC_CAP         = 1048576       ; 1 MB source buffer
 TOK_CAP         = 32768         ; 32768 tokens * 32 bytes = 1 MB
 TEXT_CAP        = 524288        ; 512 KB emitted .text
 RDATA_CAP       = 524288        ; 512 KB emitted .rdata
-RSRC_CAP        = 16384         ; 16 KB emitted .rsrc
-PE_CAP          = 1572864       ; 1.5 MB final PE buffer
+RSRC_CAP        = 524288        ; 512 KB emitted .rsrc (icons + version + manifest)
+PE_CAP          = 2097152       ; 2 MB final PE buffer
 FIXUP_CAP       = 16384         ; 16384 fixups * 24 bytes
 SYM_CAP         = 1024          ; 1024 variables (global + local)
 CTRL_CAP        = 256           ; 256 UI controls
@@ -19,7 +19,7 @@ MENU_CAP        = 16            ; 16 top-level menus
 MITEM_CAP       = 128           ; 128 menu items
 INITOP_CAP      = 512           ; 512 declarative HTML init ops (options, tips, values)
 SCRIPT_CAP      = 64            ; 64 <script> / imported module blocks
-RT_MAX          = 64            ; 64 runtime entry points
+RT_MAX          = 80            ; 80 runtime entry points
 
 ; Token structure (40 bytes -> exact source span tracking!)
 TOK_SIZE        = 40
@@ -234,9 +234,11 @@ KW_TRUE         = 59
 KW_FALSE        = 60
 KW_NULL         = 61
 KW_IMPORT       = 62
+KW_EXTERN       = 63
+KW_AS           = 64
 
-; Target PE Import indices (61 APIs across 6 DLLs)
-; kernel32.dll (0..17)
+; Target PE Import indices (69 APIs across 7 DLLs)
+; kernel32.dll (0..19)
 IMP_ExitProcess          = 0
 IMP_GetModuleHandleA     = 1
 IMP_GetProcAddress       = 2
@@ -255,63 +257,74 @@ IMP_Sleep                = 14
 IMP_GetProcessHeap       = 15
 IMP_HeapAlloc            = 16
 IMP_HeapFree             = 17
+IMP_LoadLibraryA         = 18
+IMP_FreeLibrary          = 19
 
-; user32.dll (18..50)
-IMP_RegisterClassExA     = 18
-IMP_CreateWindowExA      = 19
-IMP_ShowWindow           = 20
-IMP_UpdateWindow         = 21
-IMP_GetMessageA          = 22
-IMP_TranslateMessage     = 23
-IMP_DispatchMessageA     = 24
-IMP_DefWindowProcA       = 25
-IMP_PostQuitMessage      = 26
-IMP_DestroyWindow        = 27
-IMP_MessageBoxA          = 28
-IMP_SetWindowTextA       = 29
-IMP_GetWindowTextA       = 30
-IMP_SendMessageA         = 31
-IMP_EnableWindow         = 32
-IMP_SetFocus             = 33
-IMP_SetTimer             = 34
-IMP_KillTimer            = 35
-IMP_MessageBeep          = 36
-IMP_LoadCursorA          = 37
-IMP_GetSystemMetrics     = 38
-IMP_AdjustWindowRectEx   = 39
-IMP_SetWindowPos         = 40
-IMP_GetDC                = 41
-IMP_ReleaseDC            = 42
-IMP_InvalidateRect       = 43
-IMP_CreateMenu           = 44
-IMP_CreatePopupMenu      = 45
-IMP_AppendMenuA          = 46
-IMP_SetMenu              = 47
-IMP_GetScrollPos         = 48
-IMP_SetScrollPos         = 49
-IMP_SetScrollRange       = 50
+; user32.dll (20..53)
+IMP_RegisterClassExA     = 20
+IMP_CreateWindowExA      = 21
+IMP_ShowWindow           = 22
+IMP_UpdateWindow         = 23
+IMP_GetMessageA          = 24
+IMP_TranslateMessage     = 25
+IMP_DispatchMessageA     = 26
+IMP_DefWindowProcA       = 27
+IMP_PostQuitMessage      = 28
+IMP_DestroyWindow        = 29
+IMP_MessageBoxA          = 30
+IMP_SetWindowTextA       = 31
+IMP_GetWindowTextA       = 32
+IMP_SendMessageA         = 33
+IMP_EnableWindow         = 34
+IMP_SetFocus             = 35
+IMP_SetTimer             = 36
+IMP_KillTimer            = 37
+IMP_MessageBeep          = 38
+IMP_LoadCursorA          = 39
+IMP_LoadIconA            = 40
+IMP_GetSystemMetrics     = 41
+IMP_AdjustWindowRectEx   = 42
+IMP_SetWindowPos         = 43
+IMP_GetDC                = 44
+IMP_ReleaseDC            = 45
+IMP_InvalidateRect       = 46
+IMP_CreateMenu           = 47
+IMP_CreatePopupMenu      = 48
+IMP_AppendMenuA          = 49
+IMP_SetMenu              = 50
+IMP_GetScrollPos         = 51
+IMP_SetScrollPos         = 52
+IMP_SetScrollRange       = 53
 
-; gdi32.dll (51..55)
-IMP_CreateFontA          = 51
-IMP_DeleteObject         = 52
-IMP_GetDeviceCaps        = 53
-IMP_SetBkMode            = 54
-IMP_GetStockObject       = 55
+; gdi32.dll (54..58)
+IMP_CreateFontA          = 54
+IMP_DeleteObject         = 55
+IMP_GetDeviceCaps        = 56
+IMP_SetBkMode            = 57
+IMP_GetStockObject       = 58
 
-; comctl32.dll (56)
-IMP_InitCommonControlsEx = 56
+; comctl32.dll (59)
+IMP_InitCommonControlsEx = 59
 
-; shell32.dll (57)
-IMP_ShellExecuteA        = 57
+; shell32.dll (60..63)
+IMP_ShellExecuteA        = 60
+IMP_SHBrowseForFolderA   = 61
+IMP_SHGetPathFromIDListA = 62
+IMP_ShellAboutA          = 63
 
-; comdlg32.dll (58..60)
-IMP_GetOpenFileNameA     = 58
-IMP_GetSaveFileNameA     = 59
-IMP_ChooseColorA         = 60
+; comdlg32.dll (64..68)
+IMP_GetOpenFileNameA     = 64
+IMP_GetSaveFileNameA     = 65
+IMP_ChooseColorA         = 66
+IMP_ChooseFontA          = 67
+IMP_PrintDlgA            = 68
 
-IMP_COUNT                = 61
-PE_DLL_COUNT             = 6
-PE_IAT_QWORDS            = IMP_COUNT + PE_DLL_COUNT  ; 67 qwords = 536 bytes
+; ole32.dll (69)
+IMP_CoTaskMemFree        = 69
+
+IMP_COUNT                = 70
+PE_DLL_COUNT             = 7
+PE_IAT_QWORDS            = IMP_COUNT + PE_DLL_COUNT  ; 77 qwords = 616 bytes
 
 ; Runtime helper table indices (RT_*)
 RT_START                 = 0
@@ -373,6 +386,14 @@ RT_MEM_READ8             = 55
 RT_MEM_WRITE8            = 56
 RT_MEM_READ64            = 57
 RT_MEM_WRITE64           = 58
+RT_MSGBOX_EX             = 59
+RT_PROMPT_DLG            = 60
+RT_PROMPT_WNDPROC        = 61
+RT_PICK_FOLDER_DLG       = 62
+RT_PICK_FONT_DLG         = 63
+RT_PRINT_DLG             = 64
+RT_ABOUT_DLG             = 65
+RT_FFI_RESOLVE           = 66
 
 ; Target .data fixed layout
 G_HINST                  = 0
@@ -392,10 +413,14 @@ G_STATUS_HWND            = 104
 G_TOOLTIP_HWND           = 112
 G_HEAP                   = 120          ; Process heap handle
 G_MEM_ALLOCS             = 128          ; Live allocation counter
-G_CUST_COLORS            = 136          ; 16 * 4 = 64 bytes (136..199)
-G_CTRL_TABLE             = 208          ; 256 * 32 = 8192 bytes (208..8400)
-G_SCRATCH_BASE           = 8400         ; 8 * 4096 = 32768 bytes (8400..41168)
-G_VARS_BASE              = 41168        ; dynamic user globals start here
+G_HICON                  = 136          ; Loaded custom/default app icon handle
+G_PROMPT_DONE            = 144          ; Modal prompt state (0=open, 1=OK, 2=Cancel)
+G_PROMPT_EDIT            = 152          ; Modal prompt EDIT HWND
+G_PROMPT_HWND            = 160          ; Modal prompt dialog HWND
+G_CUST_COLORS            = 168          ; 16 * 4 = 64 bytes (168..231)
+G_CTRL_TABLE             = 240          ; 256 * 32 = 8192 bytes (240..8432)
+G_SCRATCH_BASE           = 8432         ; 8 * 4096 = 32768 bytes (8432..41200)
+G_VARS_BASE              = 41200        ; dynamic user globals start here
 
 ; Target ControlMeta entry (32 bytes each in G_CTRL_TABLE)
 CMETA_SIZE               = 32

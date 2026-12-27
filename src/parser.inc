@@ -112,6 +112,14 @@ blob_read_nmhdr:
     mov r11d, [rcx + 16]
 blob_read_nmhdr_end:
 
+blob_restore_args:
+    mov rcx, [rsp + 0x20]
+    mov rdx, [rsp + 0x28]
+    mov r8,  [rsp + 0x30]
+    mov r9,  [rsp + 0x38]
+    add rsp, 0x48
+blob_restore_args_end:
+
 ; ----------------------------------------------------------------------------
 ; Token Cursor & Utility Helpers (TOK_SIZE = 40)
 ; ----------------------------------------------------------------------------
@@ -2515,7 +2523,7 @@ parse_primary:
 ; Memory Module: mem.alloc(n), mem.free(p), mem.copy(d,s,n), mem.read8/write8/read64/write64, mem.allocs()
 .chk_mem_mod:
     ident_is r12, r13, js_mem
-    jz .chk_ctrl_read
+    jz .chk_ffi_mod
     call advance_tok            ; consume '.'
     call peek_tok
     cmp edx, TOK_IDENT
@@ -2741,6 +2749,172 @@ parse_primary:
     mov dword [last_expr_nullable], 0
     jmp .done
 
+; Native C FFI Module: ffi.open(dll), ffi.sym(lib, name), ffi.call(fn, ...), ffi.close(lib), ffi.cstr(ptr)
+.chk_ffi_mod:
+    ident_is r12, r13, js_ffi
+    jz .chk_ctrl_read
+    call advance_tok            ; consume '.'
+    call peek_tok
+    cmp edx, TOK_IDENT
+    jne .bad_syntax
+    mov r12, [rax + TOK.ptr]
+    mov r13, [rax + TOK.len]
+    mov r14d, [rax + TOK.src_off]
+    call advance_tok
+
+    ident_is r12, r13, js_open
+    jnz .ffi_open
+    ident_is r12, r13, js_sym
+    jnz .ffi_sym
+    ident_is r12, r13, js_close
+    jnz .ffi_close
+    ident_is r12, r13, js_cstr
+    jnz .ffi_cstr
+    ident_is r12, r13, js_call
+    jnz .ffi_call
+    call emit_err_bad_member
+    jmp .done
+
+.ffi_open:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    call ensure_str
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, IMP_LoadLibraryA
+    call emit_call_iat
+    mov dword [last_expr_type], VAL_PTR
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.ffi_sym:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    call emit_save_rax_temp
+    mov r12d, eax               ; hMod
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_str
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    mov rcx, IMP_GetProcAddress
+    call emit_call_iat
+    mov dword [last_expr_type], VAL_PTR
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.ffi_close:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, IMP_FreeLibrary
+    call emit_call_iat
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.ffi_cstr:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov dword [last_expr_type], VAL_STR
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+; ffi.call(fnPtr [, a0, a1, a2, a3]) -> int64
+.ffi_call:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr             ; fnPtr
+    call emit_save_rax_temp
+    mov r15d, eax               ; temp slot for fnPtr
+    sub rsp, 32
+    xor r12d, r12d              ; arg count (0..4)
+.fc_arg_lp:
+    call peek_type
+    cmp eax, TOK_COMMA
+    jne .fc_args_done
+    cmp r12d, 4
+    jae .fc_args_done
+    call advance_tok
+    call parse_expr
+    call emit_save_rax_temp
+    mov [rsp + r12*4], eax
+    inc r12d
+    jmp .fc_arg_lp
+.fc_args_done:
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    cmp r12d, 4
+    jl .fc_a3
+    mov cl, REG_R9
+    mov edx, [rsp + 12]
+    call emit_mov_reg_rbp
+.fc_a3:
+    cmp r12d, 3
+    jl .fc_a2
+    mov cl, REG_R8
+    mov edx, [rsp + 8]
+    call emit_mov_reg_rbp
+.fc_a2:
+    cmp r12d, 2
+    jl .fc_a1
+    mov cl, REG_RDX
+    mov edx, [rsp + 4]
+    call emit_mov_reg_rbp
+.fc_a1:
+    cmp r12d, 1
+    jl .fc_do_call
+    mov cl, REG_RCX
+    mov edx, [rsp + 0]
+    call emit_mov_reg_rbp
+.fc_do_call:
+    mov cl, REG_RAX
+    mov edx, r15d
+    call emit_mov_reg_rbp
+    ; Pop arg temps + fnPtr temp
+    mov ecx, r12d
+    inc ecx
+.fc_pop_lp:
+    push rcx
+    call pop_temp
+    pop rcx
+    dec ecx
+    jnz .fc_pop_lp
+    add rsp, 32
+    ; Safe indirect call: test rax, rax; jz .skip; call rax
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov ax, 0xD0FF              ; call rax
+    call emit_w
+    mov rcx, r12
+    call patch_rel32_here
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
 .chk_ctrl_read:
     ; Check if ident is a registered HTML control id!
     mov rsi, r12
@@ -2813,16 +2987,40 @@ parse_primary:
     ; Check JS built-in global functions
     ident_is r12, r13, js_alert
     jnz .bi_alert
+    ident_is r12, r13, js_info
+    jnz .bi_alert
+    ident_is r12, r13, js_warn
+    jnz .bi_warn
+    ident_is r12, r13, js_error
+    jnz .bi_error
     ident_is r12, r13, js_confirm
     jnz .bi_confirm
+    ident_is r12, r13, js_confirmCancel
+    jnz .bi_confirm_cancel
+    ident_is r12, r13, js_askYesNoCancel
+    jnz .bi_confirm_cancel
+    ident_is r12, r13, js_retryCancel
+    jnz .bi_retry_cancel
+    ident_is r12, r13, js_msgBox
+    jnz .bi_msgbox
+    ident_is r12, r13, js_prompt
+    jnz .bi_prompt
     ident_is r12, r13, js_print
     jnz .bi_print
     ident_is r12, r13, js_openFile
     jnz .bi_openfile
     ident_is r12, r13, js_saveFile
     jnz .bi_savefile
+    ident_is r12, r13, js_pickFolder
+    jnz .bi_pickfolder
     ident_is r12, r13, js_pickColor
     jnz .bi_pickcolor
+    ident_is r12, r13, js_pickFont
+    jnz .bi_pickfont
+    ident_is r12, r13, js_printDialog
+    jnz .bi_printdlg
+    ident_is r12, r13, js_aboutDialog
+    jnz .bi_aboutdlg
     ident_is r12, r13, js_readFile
     jnz .bi_readfile
     ident_is r12, r13, js_writeFile
@@ -3093,6 +3291,349 @@ parse_primary:
     call emit_mov_reg_rbp
     call pop_temp
     mov rcx, RT_ASK_BOX
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_BOOL
+    jmp .done
+
+; warn(msg [, title]) -> MB_OK | MB_ICONWARNING (0x30)
+.bi_warn:
+    mov r15d, 0x30
+    jmp .bi_mb_common
+
+; error(msg [, title]) -> MB_OK | MB_ICONERROR (0x10)
+.bi_error:
+    mov r15d, 0x10
+.bi_mb_common:
+    call advance_tok            ; '('
+    call parse_expr
+    call ensure_str
+    call emit_save_rax_temp
+    mov r12d, eax
+    call peek_type
+    cmp eax, TOK_COMMA
+    jne .mbc_def
+    call advance_tok
+    call parse_expr
+    call ensure_str
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    jmp .mbc_go
+.mbc_def:
+    mov cl, REG_RDX
+    mov rdx, [off_s_app]
+    call emit_lea_rdata
+.mbc_go:
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    mov cl, REG_R8
+    movsxd rdx, r15d
+    call emit_mov_reg_imm64
+    mov rcx, RT_MSGBOX_EX
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+
+; confirmCancel(msg [, title]) -> 1 (Yes), 0 (No), -1 (Cancel)
+.bi_confirm_cancel:
+    call advance_tok
+    call parse_expr
+    call ensure_str
+    call emit_save_rax_temp
+    mov r12d, eax
+    call peek_type
+    cmp eax, TOK_COMMA
+    jne .cc_def
+    call advance_tok
+    call parse_expr
+    call ensure_str
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    jmp .cc_go
+.cc_def:
+    mov cl, REG_RDX
+    mov rdx, [off_s_app]
+    call emit_lea_rdata
+.cc_go:
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    mov cl, REG_R8
+    mov rdx, 0x23               ; MB_YESNOCANCEL | MB_ICONQUESTION
+    call emit_mov_reg_imm64
+    mov rcx, RT_MSGBOX_EX
+    call emit_call_rt
+    ; Map IDYES(6)->1, IDNO(7)->0, IDCANCEL(2)->-1
+    mov al, 0x3D
+    call emit_b
+    mov eax, 6
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RAX
+    mov rdx, 1
+    call emit_mov_reg_imm64
+    call emit_jmp_placeholder
+    mov r13, rax
+    mov rcx, r12
+    call patch_rel32_here
+    mov al, 0x3D
+    call emit_b
+    mov eax, 7
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    call emit_jmp_placeholder
+    mov r14, rax
+    mov rcx, r12
+    call patch_rel32_here
+    mov cl, REG_RAX
+    mov rdx, -1
+    call emit_mov_reg_imm64
+    mov rcx, r13
+    call patch_rel32_here
+    mov rcx, r14
+    call patch_rel32_here
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+
+; retryCancel(msg [, title]) -> bool (1=Retry, 0=Cancel)
+.bi_retry_cancel:
+    call advance_tok
+    call parse_expr
+    call ensure_str
+    call emit_save_rax_temp
+    mov r12d, eax
+    call peek_type
+    cmp eax, TOK_COMMA
+    jne .rc_def
+    call advance_tok
+    call parse_expr
+    call ensure_str
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    jmp .rc_go
+.rc_def:
+    mov cl, REG_RDX
+    mov rdx, [off_s_app]
+    call emit_lea_rdata
+.rc_go:
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    mov cl, REG_R8
+    mov rdx, 0x35               ; MB_RETRYCANCEL | MB_ICONWARNING
+    call emit_mov_reg_imm64
+    mov rcx, RT_MSGBOX_EX
+    call emit_call_rt
+    mov al, 0x3D
+    call emit_b
+    mov eax, 4                  ; IDRETRY = 4
+    call emit_d
+    mov cl, CC_E
+    call emit_setcc_rax
+    mov dword [last_expr_type], VAL_BOOL
+    jmp .done
+
+; msgBox(msg, title, flags) -> raw Win32 ID (IDOK=1..IDNO=7)
+.bi_msgbox:
+    call advance_tok
+    call parse_expr
+    call ensure_str
+    call emit_save_rax_temp
+    mov r12d, eax
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_str
+    call emit_save_rax_temp
+    mov r13d, eax
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RDX
+    mov edx, r13d
+    call emit_mov_reg_rbp
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    call pop_temp
+    mov rcx, RT_MSGBOX_EX
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+
+; prompt(msg [, default [, title]]) -> string
+.bi_prompt:
+    call advance_tok
+    call parse_expr
+    call ensure_str
+    call emit_save_rax_temp
+    mov r12d, eax               ; msg
+    call peek_type
+    cmp eax, TOK_COMMA
+    jne .pr_def2
+    call advance_tok
+    call parse_expr
+    call ensure_str
+    call emit_save_rax_temp
+    mov r13d, eax               ; default
+    call peek_type
+    cmp eax, TOK_COMMA
+    jne .pr_def3
+    call advance_tok
+    call parse_expr
+    call ensure_str
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    jmp .pr_go2
+.pr_def3:
+    mov cl, REG_R8
+    mov rdx, [off_s_input_title]
+    call emit_lea_rdata
+.pr_go2:
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RDX
+    mov edx, r13d
+    call emit_mov_reg_rbp
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    call pop_temp
+    jmp .pr_call
+.pr_def2:
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_R8
+    mov rdx, [off_s_input_title]
+    call emit_lea_rdata
+    mov cl, REG_RDX
+    mov rdx, [off_s_empty]
+    call emit_lea_rdata
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+.pr_call:
+    mov rcx, RT_PROMPT_DLG
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_STR
+    jmp .done
+
+; pickFolder([title]) -> string
+.bi_pickfolder:
+    call advance_tok
+    call peek_type
+    cmp eax, TOK_RPAREN
+    je .pf_def_t
+    call parse_expr
+    call ensure_str
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    jmp .pf_go
+.pf_def_t:
+    mov cl, REG_RCX
+    mov rdx, [off_s_folder_title]
+    call emit_lea_rdata
+.pf_go:
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov rcx, RT_PICK_FOLDER_DLG
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_STR
+    jmp .done
+
+; pickFont() -> string
+.bi_pickfont:
+    call advance_tok
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov rcx, RT_PICK_FONT_DLG
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_STR
+    jmp .done
+
+; printDialog() -> bool
+.bi_printdlg:
+    call advance_tok
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov rcx, RT_PRINT_DLG
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_BOOL
+    jmp .done
+
+; aboutDialog([title [, extra]])
+.bi_aboutdlg:
+    call advance_tok
+    call peek_type
+    cmp eax, TOK_RPAREN
+    je .ab_def0
+    call parse_expr
+    call ensure_str
+    call emit_save_rax_temp
+    mov r12d, eax
+    call peek_type
+    cmp eax, TOK_COMMA
+    jne .ab_def1
+    call advance_tok
+    call parse_expr
+    call ensure_str
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    jmp .ab_go1
+.ab_def1:
+    mov cl, REG_RDX
+    mov rdx, [off_s_empty]
+    call emit_lea_rdata
+.ab_go1:
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    jmp .ab_call
+.ab_def0:
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov rdx, [win_title_off]
+    call emit_lea_rdata
+    mov cl, REG_RDX
+    mov rdx, [off_s_empty]
+    call emit_lea_rdata
+.ab_call:
+    mov rcx, RT_ABOUT_DLG
     call emit_call_rt
     mov dword [last_expr_type], VAL_INT
     jmp .done
@@ -3427,11 +3968,17 @@ parse_stmt:
     je .stmt_ret
     cmp edx, KW_IMPORT
     je .stmt_import
+    cmp edx, KW_EXTERN
+    je .stmt_extern
     cmp edx, TOK_IDENT
     je .stmt_ident
 
     call parse_expr
     call skip_semi
+    jmp .done
+
+.stmt_extern:
+    call parse_extern_fn
     jmp .done
 
 ; import "module.wt"; (already loaded in Phase 1 before this script!)
@@ -3629,8 +4176,10 @@ parse_stmt:
     jmp .done
 
 .ident_dot_stmt:
-    ; mem.* statements (mem.free, mem.copy, mem.write8, mem.write64)
+    ; mem.* and ffi.* statements
     ident_is r12, r13, js_mem
+    jnz .fb_do_expr
+    ident_is r12, r13, js_ffi
     jnz .fb_do_expr
     ; console.log(...)
     ident_is r12, r13, js_console
@@ -4455,6 +5004,210 @@ parse_stmt:
     call diag_syntax_fatal
     jmp .done
 .done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; ----------------------------------------------------------------------------
+; Native C FFI Declaration:
+;   extern "dllname.dll" function name(p1: T1, ...): RetT [as "CExport"];
+; Emits a lazy-cached native Win64 ABI tail-call trampoline!
+; ----------------------------------------------------------------------------
+parse_extern_fn:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    call advance_tok            ; consume 'extern'
+    ; Expect DLL name string literal
+    call peek_tok
+    cmp edx, TOK_STR
+    jne .bad_ext
+    mov rsi, [rax + TOK.ptr]
+    mov rcx, [rax + TOK.len]
+    call advance_tok
+    call rdata_add_cstr
+    push rax                    ; [rsp+8] = dll_rdata_off
+
+    ; Expect 'function' / 'fn'
+    mov ecx, KW_FUNCTION
+    call expect_tok
+
+    ; Function name identifier
+    call peek_tok
+    cmp edx, TOK_IDENT
+    jne .bad_ext_pop1
+    mov rsi, [rax + TOK.ptr]
+    mov rcx, [rax + TOK.len]
+    mov r14d, [rax + TOK.src_off]
+    call advance_tok
+    push rsi                    ; [rsp+8] = fn_name_ptr
+    push rcx                    ; [rsp+0] = fn_name_len
+
+    call find_or_add_fn
+    imul rbx, rax, FN_SIZE
+    add rbx, [fn_table]
+    mov dword [rbx + FN.defined], 1
+    mov [rbx + FN.decl_off], r14d
+    mov qword [rbx + FN.param_types], 0xFFFFFFFFFFFFFFFF
+    mov qword [rbx + FN.param_null], 0
+
+    ; Parse parameter list (p1 [: T1], ...)
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    xor r12d, r12d
+    call peek_type
+    cmp eax, TOK_RPAREN
+    je .ep_done
+.ep_lp:
+    call peek_tok
+    cmp edx, TOK_IDENT
+    jne .bad_ext_pop3
+    call advance_tok
+    call peek_type
+    cmp eax, TOK_COLON
+    jne .ep_nx
+    call advance_tok
+    call parse_type_annot
+    mov byte [rbx + FN.param_types + r12], al
+    mov byte [rbx + FN.param_null + r12], dl
+.ep_nx:
+    inc r12d
+    call peek_type
+    cmp eax, TOK_COMMA
+    jne .ep_done
+    call advance_tok
+    jmp .ep_lp
+.ep_done:
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov [rbx + FN.param_count], r12d
+
+    ; Optional return type (: RetT[?])
+    mov dword [rbx + FN.ret_type], VAL_INT
+    mov dword [rbx + FN.has_ret_type], 0
+    mov dword [rbx + FN.ret_nullable], 0
+    call peek_type
+    cmp eax, TOK_COLON
+    jne .ep_as
+    call advance_tok
+    call parse_type_annot
+    mov [rbx + FN.ret_type], eax
+    mov [rbx + FN.ret_nullable], edx
+    mov dword [rbx + FN.has_ret_type], 1
+
+.ep_as:
+    ; Optional `as "CExportName"` alias
+    pop rcx                     ; fn_name_len
+    pop rsi                     ; fn_name_ptr
+    call peek_type
+    cmp eax, KW_AS
+    jne .ep_sym_def
+    call advance_tok
+    call peek_tok
+    cmp edx, TOK_STR
+    jne .bad_ext_pop1
+    mov rsi, [rax + TOK.ptr]
+    mov rcx, [rax + TOK.len]
+    call advance_tok
+.ep_sym_def:
+    call rdata_add_cstr
+    mov r13, rax                ; r13 = sym_rdata_off
+    pop r12                     ; r12 = dll_rdata_off
+    call skip_semi
+
+    ; Allocate 8-byte .data slot for cached FARPROC
+    mov rcx, 8
+    call data_alloc
+    mov r14, rax                ; r14 = data_slot_off
+
+    ; Jump over stub in RT_TOPLEVEL_INIT
+    call emit_jmp_placeholder
+    mov r15, rax
+
+    ; Record stub entry at FN.text_off
+    mov eax, dword [text_len]
+    mov [rbx + FN.text_off], eax
+
+    ; 1. Fast path: mov rax, [data + slot]; test rax, rax; jnz .tail
+    mov cl, REG_RAX
+    mov rdx, r14
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    push rax                    ; patch_tail
+
+    ; 2. Slow path (first call): sub rsp, 0x48 (aligns rsp to 16B & reserves shadow + arg save)
+    mov eax, 0x48EC8348         ; sub rsp, 0x48
+    call emit_d
+    mov ecx, 0x20
+    mov dl, REG_RCX
+    call emit_mov_rsp_reg
+    mov ecx, 0x28
+    mov dl, REG_RDX
+    call emit_mov_rsp_reg
+    mov ecx, 0x30
+    mov dl, REG_R8
+    call emit_mov_rsp_reg
+    mov ecx, 0x38
+    mov dl, REG_R9
+    call emit_mov_rsp_reg
+
+    mov cl, REG_RCX
+    mov rdx, r12                ; dll_rdata_off
+    call emit_lea_rdata
+    mov cl, REG_RDX
+    mov rdx, r13                ; sym_rdata_off
+    call emit_lea_rdata
+    mov rcx, RT_FFI_RESOLVE
+    call emit_call_rt
+    mov rcx, r14
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+
+    ; Restore rcx, rdx, r8, r9 & add rsp, 0x48 (pre-assembled exact x86-64 blob)
+    lea rsi, [blob_restore_args]
+    mov rcx, blob_restore_args_end - blob_restore_args
+    call emit_bytes
+
+    ; 3. Tail jump: .tail -> test rax, rax; jz .null_ret; jmp rax; .null_ret: ret
+    pop rcx
+    call patch_rel32_here
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    push rax
+    mov ax, 0xE0FF              ; jmp rax (preserves all 0..8 Win64 args & return address!)
+    call emit_w
+    pop rcx
+    call patch_rel32_here
+    mov al, 0xC3                ; ret (returns 0 if symbol not found)
+    call emit_b
+
+    ; Patch jump over stub
+    mov rcx, r15
+    call patch_rel32_here
+
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+.bad_ext_pop3:
+    add rsp, 16
+.bad_ext_pop1:
+    add rsp, 8
+.bad_ext:
+    call peek_tok
+    call diag_syntax_fatal
     pop r15
     pop r14
     pop r13
@@ -5342,11 +6095,23 @@ js_log           db 'log', 0
 js_window        db 'window', 0
 js_document      db 'document', 0
 js_alert         db 'alert', 0
+js_info          db 'info', 0
+js_warn          db 'warn', 0
+js_error         db 'error', 0
 js_confirm       db 'confirm', 0
+js_confirmCancel db 'confirmCancel', 0
+js_askYesNoCancel db 'askYesNoCancel', 0
+js_retryCancel   db 'retryCancel', 0
+js_msgBox        db 'msgBox', 0
+js_prompt        db 'prompt', 0
 js_print         db 'print', 0
 js_openFile      db 'openFile', 0
 js_saveFile      db 'saveFile', 0
+js_pickFolder    db 'pickFolder', 0
 js_pickColor     db 'pickColor', 0
+js_pickFont      db 'pickFont', 0
+js_printDialog   db 'printDialog', 0
+js_aboutDialog   db 'aboutDialog', 0
 js_readFile      db 'readFile', 0
 js_writeFile     db 'writeFile', 0
 js_openUrl       db 'openUrl', 0
@@ -5385,6 +6150,11 @@ js_write8        db 'write8', 0
 js_read64        db 'read64', 0
 js_write64       db 'write64', 0
 js_allocs        db 'allocs', 0
+js_ffi           db 'ffi', 0
+js_open          db 'open', 0
+js_sym           db 'sym', 0
+js_call          db 'call', 0
+js_cstr          db 'cstr', 0
 
 ty_int           db 'int', 0
 ty_number        db 'number', 0

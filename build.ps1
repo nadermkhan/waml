@@ -22,6 +22,8 @@ Write-Host "==> Running native CLI verification suites..." -ForegroundColor Cyan
 if ($LASTEXITCODE -ne 0) { throw "Native cli_test failed with exit code $LASTEXITCODE" }
 & .\build\v2_test.exe
 if ($LASTEXITCODE -ne 0) { throw "Native v2_test failed with exit code $LASTEXITCODE" }
+& .\build\ffi_test.exe
+if ($LASTEXITCODE -ne 0) { throw "Native ffi_test failed with exit code $LASTEXITCODE" }
 Remove-Item -ErrorAction SilentlyContinue _wintape_tmp_test.txt
 
 Write-Host "==> Build & verification succeeded!" -ForegroundColor Green

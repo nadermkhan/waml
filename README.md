@@ -1,13 +1,16 @@
 # Wintape
 
-**Wintape v2.0** — created by **Nader Mahbub Khan** — is a beginner-friendly **HTML + JavaScript/TypeScript-like** programming language for building **native Windows Win32 desktop applications**, powered by a compiler written entirely in **FASM x86-64 assembly**.
+**Wintape v2.5** — created by **Nader Mahbub Khan** — is a beginner-friendly **pure HTML + JavaScript/TypeScript-like** programming language for building **production native Windows Win32 desktop applications**, powered by a compiler written entirely in **FASM x86-64 assembly**.
 
-`wintape.exe` (~87 KB) compiles `.wt` files **directly into standalone native Windows x86-64 PE64 `.exe` binaries (~15–23 KB)** with zero external tools (no webview, no Electron, no linker, no runtime DLLs).
+`wintape.exe` (~111 KB) compiles `.wt` files **directly into standalone production Windows x86-64 PE64 `.exe` binaries (~21–31 KB)** with zero external tools (no webview, no Electron, no linker, no runtime DLLs).
 
 Every compiled Wintape binary ships by default with:
+- **Production PE64 Hardening**: ASLR (`DYNAMIC_BASE`), High-Entropy 64-bit VA (`HIGH_ENTROPY_VA`), DEP/NX (`NX_COMPAT`), Terminal Server Aware, strictly read-only `.rdata`, `.reloc` section, real UTC `TimeDateStamp`, valid Windows `MapFileAndCheckSum`-verified PE32+ CheckSum, embedded `RT_VERSION` (`VS_VERSION_INFO`), and custom `RT_ICON`/`RT_GROUP_ICON`
 - **Common Controls v6** (all 16 `ICC_*` class groups via embedded `RT_MANIFEST` + `InitCommonControlsEx(0xFFFF)` + DPI-scaled ClearType Segoe UI)
 - **Per-Monitor DPI Awareness v2** (via embedded `PerMonitorV2` manifest + runtime `SetProcessDpiAwarenessContext(-4)` + automatic `WM_DPICHANGED` live rescaling of window, font, and all child controls)
-- **Optional Auto-Layout** (explicit `x`/`y`/`w`/`h` remain supported, or omit them for automatic vertical stacking and `<row>`/`<col>` containers)
+- **True Coordinate-Free HTML Auto-Layout** (`x`, `y`, `w`, `h`, `width`, `height` are all optional — use `<div>`, `<section>`, `<form>`, `<row>`, `<col>`, `<br>` or mix with explicit coordinates whenever desired)
+- **Full Native Win32 Dialog Suite**: `alert`, `info`, `warn`, `error`, `confirm`, `confirmCancel`, `retryCancel`, `msgBox`, native modal `prompt`, `openFile`, `saveFile`, `pickFolder`, `pickColor`, `pickFont`, `printDialog`, `aboutDialog`
+- **Native C FFI**: Declarative type-checked `extern "dll.dll" function ... [as "CExport"];` trampolines + dynamic `ffi.open`/`sym`/`call`/`cstr`/`close`
 - **Static Type Safety & Compile-Time Null Safety** (`int`, `string`, `bool`, `array`, `map`, `ptr`, nullable `T?`, and null-coalescing `??`)
 - **Modules, Dynamic Arrays, String-Keyed Maps & Native Memory Module** (`import`, `[...]`, `{}`, `mem.alloc`/`free`/`copy`/`read8`/`write8`/`read64`/`write64`/`allocs`)
 
@@ -49,6 +52,11 @@ wintape.exe [options] <source.wt> [-o <output.exe>]
 |---|---|
 | `-o <file>` | Output PE64 executable path (default: replaces `.wt` with `.exe`) |
 | `--cli` | Emit Console subsystem executable (default: GUI) |
+| `--icon <file.ico>` | Embed custom Windows `.ico` icon (`RT_ICON` + `RT_GROUP_ICON` + `WNDCLASSEX.hIcon`/`hIconSm`) |
+| `--app <name>` | Set PE `ProductName`, `InternalName`, and Manifest identity name |
+| `--ver <a.b.c.d>` | Set PE `FileVersion`, `ProductVersion`, `VS_FIXEDFILEINFO`, and Manifest version |
+| `--author <name>` | Set PE `CompanyName` and `LegalCopyright` |
+| `--desc <text>` | Set PE `FileDescription` and Manifest `<description>` |
 | `--check`, `-c` | Run full compile-time safety, type, and warning analysis without emitting a binary |
 | `--debug`, `-d` | Dump Control Tree, Symbol Table (`int`/`string`/`bool`/`array`/`map`/`ptr` + `?` nullable, `const`, `.data` RVA/`[rbp-off]`, read counts), Function Table (params, `.text` RVA, call counts), and PE64 Section Memory Map |
 | `--Werror` | Promote all warnings to errors (zero-tolerance strict build; aborts without emitting `.exe`) |
@@ -58,18 +66,18 @@ wintape.exe [options] <source.wt> [-o <output.exe>]
 
 ---
 
-## HTML Components Reference (All 24 Win32 & ComCtl v6 Widgets + Auto-Layout)
+## HTML Components Reference (All 24 Win32 & ComCtl v6 Widgets + Pure HTML Auto-Layout)
 
-Coordinates (`x`, `y`, `w`/`width`, `h`/`height`) are **completely optional**:
-- **Auto-Layout (zero coordinates)**: Omit `x` and `y` and Wintape automatically stacks controls vertically with 96-DPI-scaled padding and full-width sizing. Wrap controls in `<row>` / `<hstack>` for horizontal placement or `<col>` / `<vstack>` for vertical groups (see [examples/autolayout.wt](file:///c:/Users/NiO/Desktop/wintape/examples/autolayout.wt)).
-- **Explicit Coordinates**: Supply `x`, `y`, `w`/`width`, `h`/`height` whenever pixel-accurate placement is desired (all values are logical 96-DPI pixels and scale automatically per monitor).
+All coordinates (`x`, `y`, `w`/`width`, `h`/`height`) — including `<window>` `width` and `height` — are **completely optional**:
+- **Pure Coordinate-Free HTML**: Omit `x`, `y`, `w`, `h`, and even `<window height=...>` — Wintape automatically stacks controls vertically, auto-fits window height, and supports standard HTML layout containers (`<div>`, `<section>`, `<form>`, `<main>`, `<header>`, `<footer>`, `<row>`/`<hstack>`, `<col>`/`<vstack>`, and `<br />`). See [examples/production_app.wt](file:///c:/Users/NiO/Desktop/wintape/examples/production_app.wt).
+- **Explicit or Partial Coordinates**: Supply any combination of `x`, `y`, `w`/`width`, `h`/`height` whenever pixel-accurate placement is desired (all values are logical 96-DPI pixels and scale automatically per monitor).
 
 Both self-closing (`<button text="OK" />`) and open/close (`<button>OK</button>`) syntax work, and quoted or unquoted numbers (`x=20` or `x="20"`) are both accepted.
 
 ### Standard Controls
 | HTML Tag | Aliases | Win32 Control | Common Attributes |
 |---|---|---|---|
-| `<window>` | — | Main native window | `title`, `width`/`w`, `height`/`h`, `resizable` / `resizable="true"` (default: non-resizable), `onload` |
+| `<window>` | — | Main native window | `title`, `width`/`w`, `height`/`h` (optional auto-fit), `resizable` / `resizable="true"` (default: non-resizable), `icon`, `app`/`name`, `version`/`ver`, `author`/`company`, `description`/`desc`, `onload` |
 | `<label>` | `<p>`, `<span>` | `STATIC` text label | `id`, `text` or inner text, `x`, `y`, `w`, `h` |
 | `<button>` | `<btn>`, `<input type="button">` | `BUTTON` push button | `id`, `text` or inner text, `onclick`, `tip` |
 | `<input>` | — | Single-line `EDIT` | `id`, `value`, `type="text\|password\|checkbox\|radio\|range\|date"`, `tip` |
@@ -129,8 +137,30 @@ Every HTML control with `id="myId"` is directly accessible by name in `<script>`
   - `myList.remove(index)` / `myList.clear()`
   - `myCtrl.show()` / `myCtrl.hide()` / `myCtrl.enable()` / `myCtrl.disable()` / `myCtrl.focus()` / `myCtrl.tip("Hint")`
 
-### Built-in JS Functions
-- **Dialogs**: `alert(msg [, title])`, `confirm(msg [, title])`, `openFile()`, `saveFile()`, `pickColor()`
+### Built-in JS Functions & Complete Win32 Dialog Suite
+- **Alerts & Confirmations**:
+  - `alert(msg [, title])` / `info(msg [, title])` — Information dialog (`MB_OK | MB_ICONINFORMATION`)
+  - `warn(msg [, title])` — Warning dialog (`MB_OK | MB_ICONWARNING`)
+  - `error(msg [, title])` — Error dialog (`MB_OK | MB_ICONERROR`)
+  - `confirm(msg [, title])` -> `bool` — Yes/No question (`1` = Yes, `0` = No)
+  - `confirmCancel(msg [, title])` / `askYesNoCancel(msg [, title])` -> `int` — Yes/No/Cancel (`1` = Yes, `0` = No, `-1` = Cancel)
+  - `retryCancel(msg [, title])` -> `bool` — Retry/Cancel warning (`1` = Retry, `0` = Cancel)
+  - `msgBox(msg, title, flags)` -> `int` — Raw Win32 `MessageBoxA` returning exact `IDOK(1)`..`IDNO(7)`
+- **Input & System Common Dialogs**:
+  - `prompt(msg [, defaultValue [, title]])` -> `string` — Native DPI-scaled modal Win32 input dialog (supports Enter/Esc, returns `""` on Cancel)
+  - `openFile()` / `saveFile()` -> `string` — Native Explorer Open/Save File dialogs (`comdlg32.dll`)
+  - `pickFolder([title])` -> `string` — Native Browse-for-Folder dialog (`SHBrowseForFolderA`)
+  - `pickColor()` -> `int` — Native Color Picker returning Win32 `COLORREF` or `-1` (`ChooseColorA`)
+  - `pickFont()` -> `string` — Native Font Picker returning font family name (`ChooseFontA`)
+  - `printDialog()` -> `bool` — Native Print Dialog (`PrintDlgA`)
+  - `aboutDialog([title [, extra]])` — Native Windows `ShellAboutA` dialog displaying your embedded app icon
+- **Native C FFI (`extern` & `ffi.*`)**:
+  - **Declarative, compile-time type-checked FFI** (lazy-cached native Win64 ABI tail-call trampolines supporting up to 8 arguments):
+    ```js
+    extern "kernel32.dll" function GetCurrentProcessId(): int;
+    extern "msvcrt.dll" function c_strlen(s: string): int as "strlen";
+    ```
+  - **Dynamic runtime FFI**: `ffi.open(dll)`, `ffi.sym(lib, name)`, `ffi.call(fnPtr [, a0..a3])`, `ffi.cstr(ptr)`, `ffi.close(lib)`
 - **Files & OS**: `readFile(path)`, `writeFile(path, text)`, `openUrl(url)`, `beep()`, `close()`, `exit([code])`, `stopTimer([id])`
 - **Console & Utilities**: `console.log(x)`, `Number(s)` / `parseInt(s)`, `String(n)`, `Math.random(max)`, `Date.now()`
 
@@ -212,6 +242,7 @@ error[E0301]: undefined variable or control 'statuz'
 | `E0315` | Null Safety | Assigning `null` to a non-nullable variable, parameter, or return type |
 | `E0316` | Null Safety | Unsafe use/dereference of a nullable (`T?`) value without unwrapping via `??` |
 | `E0401` | Modules | Imported module file not found (`import "..."` or `<import src="..." />`) |
+| `E0402` | Resources | Custom `.ico` icon file not found or invalid ICO header (`icon="..."` or `--icon`) |
 
 ### Warning Code Reference
 | Code | What It Checks |
@@ -264,6 +295,9 @@ wintape/
     math_mod.wt      # Reusable typed Wintape v2.0 module
     autolayout.wt    # Zero-coordinate auto-layout GUI demo using <row>, modules & null safety
     v2_test.wt       # Native CLI test suite for v2.0 types, null safety, modules, arrays, maps & mem
+    ffi_test.wt      # Native CLI C FFI test suite (extern + dynamic ffi.*)
+    production_app.wt # Pure coordinate-free HTML app with icon, version info, all dialogs & C FFI
+    wintape.ico      # Multi-size (16x16 + 32x32) 32-bit RGBA sample application icon
   build.ps1          # Assembles wintape.exe, compiles all examples (--Werror) & runs tests
 ```
 

@@ -1651,6 +1651,7 @@ ec_E0314        db 'E0314', 0
 ec_E0315        db 'E0315', 0
 ec_E0316        db 'E0316', 0
 ec_E0401        db 'E0401', 0
+ec_E0402        db 'E0402', 0
 
 ; Warning Codes
 wc_W0101        db 'W0101', 0
@@ -1770,6 +1771,10 @@ em_mod_not_found db 'cannot find imported module', 0
 el_mod_not_found db 'module file could not be opened', 0
 eh_mod_not_found db 'check the relative path in `import "..."` or `<import src="..." />`.', 0
 
+em_bad_icon     db 'cannot load or parse custom icon file', 0
+el_bad_icon     db 'invalid or missing Windows .ico file', 0
+eh_bad_icon     db 'provide a valid .ico file path in `<window icon="app.ico">` or `--icon app.ico`.', 0
+
 ; Warning Messages
 wm_ctrl_oob     db 'UI control extends outside <window> bounds', 0
 el_ctrl_oob     db 'control rectangle exceeds window width/height or has negative coordinates', 0
@@ -1807,6 +1812,7 @@ wh_dup_window   db 'keep a single <window> root element per Wintape application.
 ; Levenshtein Suggestion Dictionaries (consecutive zstrs terminated by empty byte 0)
 sugg_list_tags:
     db 'window',0,'script',0,'console',0,'import',0,'row',0,'hstack',0,'col',0,'vstack',0
+    db 'div',0,'section',0,'form',0,'main',0,'header',0,'footer',0,'br',0
     db 'menu',0,'item',0,'option',0,'timer',0
     db 'label',0,'button',0,'input',0,'password',0,'textarea',0,'checkbox',0,'radio',0
     db 'progress',0,'slider',0,'range',0,'listbox',0,'select',0,'dropdown',0
@@ -1818,16 +1824,19 @@ sugg_list_attrs:
     db 'id',0,'type',0,'x',0,'y',0,'w',0,'h',0,'width',0,'height',0,'left',0,'top',0
     db 'text',0,'title',0,'label',0,'value',0,'checked',0,'tip',0,'tooltip',0
     db 'onclick',0,'onchange',0,'onselect',0,'onload',0,'resizable',0,'resizeable',0,'fixed',0
+    db 'icon',0,'app',0,'name',0,'version',0,'ver',0,'author',0,'company',0,'description',0,'desc',0
     db 'ms',0,'interval',0,'ontick',0,0
 
 sugg_list_types:
     db 'text',0,'password',0,'checkbox',0,'radio',0,'range',0,'date',0,'button',0,0
 
 sugg_list_objs:
-    db 'console',0,'window',0,'document',0,'Math',0,'Date',0,'mem',0,0
+    db 'console',0,'window',0,'document',0,'Math',0,'Date',0,'mem',0,'ffi',0,0
 
 sugg_list_builtins:
-    db 'alert',0,'confirm',0,'print',0,'openFile',0,'saveFile',0,'pickColor',0
+    db 'alert',0,'info',0,'warn',0,'error',0,'confirm',0,'confirmCancel',0,'askYesNoCancel',0
+    db 'retryCancel',0,'msgBox',0,'prompt',0,'print',0,'openFile',0,'saveFile',0,'pickFolder',0
+    db 'pickColor',0,'pickFont',0,'printDialog',0,'aboutDialog',0
     db 'readFile',0,'writeFile',0,'openUrl',0,'openPath',0,'beep',0,'close',0
     db 'exit',0,'stopTimer',0,'Number',0,'parseInt',0,'String',0,'len',0,'random',0,'ticks',0,0
 
@@ -1836,6 +1845,7 @@ sugg_list_members:
     db 'add',0,'remove',0,'clear',0,'show',0,'hide',0,'enable',0,'disable',0,'focus',0,'tip',0
     db 'push',0,'pop',0,'set',0,'get',0,'has',0,'delete',0
     db 'alloc',0,'free',0,'copy',0,'read8',0,'write8',0,'read64',0,'write64',0,'allocs',0
+    db 'open',0,'sym',0,'call',0,'cstr',0
     db 'title',0,'log',0,'random',0,'now',0,0
 
 ; Debug Report Strings

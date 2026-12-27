@@ -1051,8 +1051,11 @@ parse_html_document:
     mov dword [hp_row_mode], 0
     mov dword [hp_row_max_h], 0
     mov dword [has_win], 0
-    mov dword [win_w], 640
-    mov dword [win_h], 420
+    mov dword [win_w], 480
+    mov dword [win_h], 320
+    mov dword [hp_win_has_w], 0
+    mov dword [hp_win_has_h], 0
+    mov dword [hp_has_statusbar], 0
     mov dword [win_resizable], 0
     mov rax, [off_s_app]
     mov [win_title_off], rax
@@ -1337,6 +1340,28 @@ parse_html_document:
     call rdata_add_cstr
     pop rsi
     mov [win_title_off], rax
+    ; If app/desc not yet explicitly set, inherit title cleanly as default!
+    cmp dword [has_app_name], 0
+    jne .wa_t_desc
+    push rsi
+    push rdi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [app_name_buf]
+    call copy_meta_bytes
+    pop rdi
+    pop rsi
+.wa_t_desc:
+    cmp dword [has_app_desc], 0
+    jne .win_attr_lp
+    push rsi
+    push rdi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [app_desc_buf]
+    call copy_meta_bytes
+    pop rdi
+    pop rsi
     jmp .win_attr_lp
 .wa_w:
     attr_is ha_width
@@ -1346,6 +1371,7 @@ parse_html_document:
 .wa_set_w:
     call html_parse_int_checked
     mov [win_w], eax
+    mov dword [hp_win_has_w], 1
     jmp .win_attr_lp
 .wa_h:
     attr_is ha_height
@@ -1355,6 +1381,7 @@ parse_html_document:
 .wa_set_h:
     call html_parse_int_checked
     mov [win_h], eax
+    mov dword [hp_win_has_h], 1
     jmp .win_attr_lp
 .wa_onload:
     attr_is ha_onload
@@ -1390,7 +1417,7 @@ parse_html_document:
     jmp .win_attr_lp
 .wa_fixed:
     attr_is ha_fixed
-    jz .wa_unknown
+    jz .wa_icon
     cmp r9, 1
     jne .wf_chk_f
     cmp byte [r8], '0'
@@ -1408,6 +1435,78 @@ parse_html_document:
     jmp .win_attr_lp
 .wf_on:
     mov dword [win_resizable], 1
+    jmp .win_attr_lp
+.wa_icon:
+    attr_is ha_icon
+    jz .wa_app
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    mov edx, [hp_val_src_off]
+    call load_icon_file
+    pop rsi
+    jmp .win_attr_lp
+.wa_app:
+    attr_is ha_app
+    jnz .wa_set_app
+    attr_is ha_name
+    jz .wa_ver
+.wa_set_app:
+    push rsi
+    push rdi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [app_name_buf]
+    call copy_meta_bytes
+    pop rdi
+    pop rsi
+    mov dword [has_app_name], 1
+    jmp .win_attr_lp
+.wa_ver:
+    attr_is ha_version
+    jnz .wa_set_ver
+    attr_is ha_ver
+    jz .wa_author
+.wa_set_ver:
+    push rsi
+    push rdi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [app_ver_buf]
+    call copy_meta_bytes
+    pop rdi
+    pop rsi
+    jmp .win_attr_lp
+.wa_author:
+    attr_is ha_author
+    jnz .wa_set_author
+    attr_is ha_company
+    jz .wa_desc
+.wa_set_author:
+    push rsi
+    push rdi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [app_author_buf]
+    call copy_meta_bytes
+    pop rdi
+    pop rsi
+    jmp .win_attr_lp
+.wa_desc:
+    attr_is ha_description
+    jnz .wa_set_desc
+    attr_is ha_desc
+    jz .wa_unknown
+.wa_set_desc:
+    push rsi
+    push rdi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [app_desc_buf]
+    call copy_meta_bytes
+    pop rdi
+    pop rsi
+    mov dword [has_app_desc], 1
     jmp .win_attr_lp
 .win_bool_attr:
     attr_is ha_fixed
@@ -1504,8 +1603,28 @@ parse_html_document:
     call html_skip_tag_end
     pop rax
     test eax, eax
-    jnz .doc_loop               ; done with </window>!
-    jmp .win_child_lp
+    jz .win_child_lp
+    ; Auto-fit window height if user omitted height=... on <window>!
+    cmp dword [hp_win_has_h], 0
+    jne .doc_loop
+    cmp dword [hp_row_mode], 0
+    je .wf_no_row
+    mov eax, [hp_row_max_h]
+    add eax, 8
+    add [hp_auto_y], eax
+.wf_no_row:
+    mov eax, [hp_auto_y]
+    add eax, 16
+    cmp dword [hp_has_statusbar], 0
+    je .wf_no_sb
+    add eax, 26
+.wf_no_sb:
+    cmp eax, 120
+    jge .wf_h_ok
+    mov eax, 120
+.wf_h_ok:
+    mov [win_h], eax
+    jmp .doc_loop               ; done with </window>!
 
 .wc_end_row:
     call html_skip_tag_end
@@ -1566,7 +1685,7 @@ parse_html_document:
     test eax, eax
     jnz .wc_start_row
 
-    ; Check <col> / <vstack> (vertical auto-layout container)
+    ; Check <col> / <vstack> / <div> / <section> / <form> / <main> / <header> / <footer>
     push rsi
     mov rsi, r8
     mov rcx, r9
@@ -1583,6 +1702,64 @@ parse_html_document:
     pop rsi
     test eax, eax
     jnz .wc_start_col
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_div]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .wc_start_col
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_section]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .wc_start_col
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_form]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .wc_start_col
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_main]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .wc_start_col
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_header]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .wc_start_col
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_footer]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .wc_start_col
+
+    ; Check <br> (vertical spacer / row break)
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_br]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .wc_br
 
     ; Check <menu>
     push rsi
@@ -1658,8 +1835,30 @@ parse_html_document:
 
 .wc_start_col:
     call html_skip_tag_end
+    cmp dword [hp_row_mode], 0
+    je .wsc_ok
+    mov eax, [hp_row_max_h]
+    add eax, 8
+    add [hp_auto_y], eax
     mov dword [hp_row_mode], 0
+    mov dword [hp_row_max_h], 0
+.wsc_ok:
     mov dword [hp_auto_x], 16
+    jmp .win_child_lp
+
+.wc_br:
+    call html_skip_tag_end
+    cmp dword [hp_row_mode], 0
+    je .wbr_gap
+    mov eax, [hp_row_max_h]
+    add eax, 8
+    add [hp_auto_y], eax
+    mov dword [hp_row_mode], 0
+    mov dword [hp_row_max_h], 0
+    mov dword [hp_auto_x], 16
+    jmp .win_child_lp
+.wbr_gap:
+    add dword [hp_auto_y], 10
     jmp .win_child_lp
 
 ; --- Nested <script> inside <window> ---
@@ -2396,21 +2595,31 @@ parse_html_document:
     xor r14d, r14d              ; self_closed = 0
 
 .ca_finalize:
-    ; Optional Auto-Layout: if user omitted x and y, automatically place control!
+    ; Optional HTML Auto-Layout: x, y, w, h are each individually optional!
     mov eax, [rbx + CTRL.kind]
     cmp eax, CTRL_STATUS
-    je .al_done
+    jne .al_chk_spin
+    mov dword [hp_has_statusbar], 1
+    jmp .al_done
+.al_chk_spin:
     cmp eax, CTRL_SPIN
     je .al_done
+    ; If BOTH x and y were explicitly given, preserve exact manual positioning
     cmp dword [hp_has_x], 0
-    jne .al_done
+    je .al_place
     cmp dword [hp_has_y], 0
     jne .al_done
-
+.al_place:
+    cmp dword [hp_has_x], 0
+    jne .al_chk_y
     mov ecx, [hp_auto_x]
     mov [rbx + CTRL.x], ecx
+.al_chk_y:
+    cmp dword [hp_has_y], 0
+    jne .al_chk_h
     mov ecx, [hp_auto_y]
     mov [rbx + CTRL.y], ecx
+.al_chk_h:
 
     ; Smart auto-height for taller widgets when h omitted
     cmp dword [hp_has_h], 0
@@ -2765,6 +2974,13 @@ ht_row          db 'row', 0
 ht_hstack       db 'hstack', 0
 ht_col          db 'col', 0
 ht_vstack       db 'vstack', 0
+ht_div          db 'div', 0
+ht_section      db 'section', 0
+ht_form         db 'form', 0
+ht_main         db 'main', 0
+ht_header       db 'header', 0
+ht_footer       db 'footer', 0
+ht_br           db 'br', 0
 ht_menu         db 'menu', 0
 ht_item         db 'item', 0
 ht_option       db 'option', 0
@@ -2849,6 +3065,15 @@ ha_onload       db 'onload', 0
 ha_resizable    db 'resizable', 0
 ha_resizeable   db 'resizeable', 0
 ha_fixed        db 'fixed', 0
+ha_icon         db 'icon', 0
+ha_app          db 'app', 0
+ha_name         db 'name', 0
+ha_version      db 'version', 0
+ha_ver          db 'ver', 0
+ha_author       db 'author', 0
+ha_company      db 'company', 0
+ha_description  db 'description', 0
+ha_desc         db 'desc', 0
 ha_ms           db 'ms', 0
 ha_interval     db 'interval', 0
 ha_ontick       db 'ontick', 0
