@@ -1,0 +1,941 @@
+; ============================================================================
+; Wintape Programming Language Compiler (v2.0)
+; Created by Nader Mahbub Khan
+; Written in FASM x86-64 Assembly
+; Compiles HTML+JS .wt source (with Static Types, Null Safety, Modules,
+; Arrays, Maps, Memory Module, and Optional Auto-Layout) directly to native
+; Windows x86-64 PE64 binaries with Common Controls v6 + Per-Monitor DPI v2.
+;
+; Build: fasm src/wintape.asm wintape.exe
+; Usage: wintape.exe [options] <input.wt> [-o <output.exe>]
+; ============================================================================
+
+format PE64 console 5.0
+entry main
+
+include 'win64a.inc'
+include 'defs.inc'
+
+; ============================================================================
+section '.text' code readable executable
+; ============================================================================
+
+include 'diag.inc'
+include 'lexer.inc'
+include 'codegen.inc'
+include 'runtime.inc'
+include 'html_parser.inc'
+include 'parser.inc'
+include 'pe_emit.inc'
+
+; ----------------------------------------------------------------------------
+; Console I/O & Error Reporting Helpers
+; ----------------------------------------------------------------------------
+
+; print_zstr(rcx = zstr)
+print_zstr:
+    push rbp
+    mov rbp, rsp
+    sub rsp, 0x40
+    mov [rbp - 8], rcx
+    ; compute length
+    xor rax, rax
+.len_lp:
+    cmp byte [rcx + rax], 0
+    je .got_len
+    inc rax
+    jmp .len_lp
+.got_len:
+    mov [rbp - 16], rax
+    invoke GetStdHandle, STD_OUTPUT_HANDLE
+    mov rcx, rax
+    mov rdx, [rbp - 8]
+    mov r8, [rbp - 16]
+    lea r9, [rbp - 24]
+    mov qword [rsp + 0x20], 0
+    call [WriteFile]
+    mov rsp, rbp
+    pop rbp
+    ret
+
+; print_u64(rcx = val)
+print_u64:
+    push rbp
+    mov rbp, rsp
+    sub rsp, 0x50
+    lea rdx, [rbp - 32]
+    call rt_itoa_core_blob
+    mov rcx, rax
+    call print_zstr
+    mov rsp, rbp
+    pop rbp
+    ret
+
+; fatal_error(rcx = msg)
+fatal_error:
+    push rbp
+    mov rbp, rsp
+    sub rsp, 0x30
+    mov [rbp - 8], rcx
+    lea rcx, [msg_err_prefix]
+    call print_zstr
+    mov rcx, [rbp - 8]
+    call print_zstr
+    lea rcx, [msg_crlf]
+    call print_zstr
+    invoke ExitProcess, 1
+
+; fatal_error_line(rcx = msg, edx = line)
+fatal_error_line:
+    push rbp
+    mov rbp, rsp
+    sub rsp, 0x30
+    mov [rbp - 8], rcx
+    mov [rbp - 16], rdx
+    lea rcx, [msg_err_line_pre]
+    call print_zstr
+    mov rcx, [rbp - 16]
+    call print_u64
+    lea rcx, [msg_err_line_sep]
+    call print_zstr
+    mov rcx, [rbp - 8]
+    call print_zstr
+    lea rcx, [msg_crlf]
+    call print_zstr
+    invoke ExitProcess, 1
+
+; alloc_mem(rcx = size) -> rax
+alloc_mem:
+    push rbp
+    mov rbp, rsp
+    sub rsp, 0x30
+    mov rdx, rcx
+    xor ecx, ecx
+    mov r8d, MEM_COMMIT or MEM_RESERVE
+    mov r9d, PAGE_READWRITE
+    call [VirtualAlloc]
+    test rax, rax
+    jz .oom
+    mov rsp, rbp
+    pop rbp
+    ret
+.oom:
+    lea rcx, [err_oom]
+    call fatal_error
+
+; ----------------------------------------------------------------------------
+; Command-line argument parser
+; Parses GetCommandLineA() into argv_ptrs[0..argc-1] inside arg_buf
+; ----------------------------------------------------------------------------
+parse_cmdline:
+    push rbp
+    mov rbp, rsp
+    sub rsp, 0x30
+    push rbx
+    push rsi
+    push rdi
+    push r12
+
+    invoke GetCommandLineA
+    mov rsi, rax
+    lea rdi, [arg_buf]
+    xor r12d, r12d              ; argc = 0
+
+.next_arg:
+    ; skip whitespace
+    mov al, [rsi]
+    test al, al
+    jz .done
+    cmp al, ' '
+    je .skip_ws
+    cmp al, 9
+    je .skip_ws
+    jmp .start_arg
+.skip_ws:
+    inc rsi
+    jmp .next_arg
+
+.start_arg:
+    cmp r12d, 16
+    jae .done
+    lea rbx, [argv_ptrs]
+    mov [rbx + r12*8], rdi
+    inc r12d
+
+    cmp byte [rsi], '"'
+    je .quoted
+.unquoted:
+    mov al, [rsi]
+    test al, al
+    jz .arg_end
+    cmp al, ' '
+    je .arg_end
+    cmp al, 9
+    je .arg_end
+    mov [rdi], al
+    inc rdi
+    inc rsi
+    jmp .unquoted
+
+.quoted:
+    inc rsi                     ; skip '"'
+.q_loop:
+    mov al, [rsi]
+    test al, al
+    jz .arg_end
+    cmp al, '"'
+    je .q_close
+    mov [rdi], al
+    inc rdi
+    inc rsi
+    jmp .q_loop
+.q_close:
+    inc rsi
+
+.arg_end:
+    mov byte [rdi], 0
+    inc rdi
+    jmp .next_arg
+
+.done:
+    mov [argc_val], r12d
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbx
+    mov rsp, rbp
+    pop rbp
+    ret
+
+; cstr_eq(rsi=a, rdi=b) -> eax = 1 if equal else 0
+cstr_eq:
+    push rsi
+    push rdi
+.lp:
+    mov al, [rsi]
+    cmp al, [rdi]
+    jne .ne
+    test al, al
+    jz .eq
+    inc rsi
+    inc rdi
+    jmp .lp
+.eq:
+    mov eax, 1
+    pop rdi
+    pop rsi
+    ret
+.ne:
+    xor eax, eax
+    pop rdi
+    pop rsi
+    ret
+
+; derive_default_out(rsi = input_path, rdi = out_buf)
+; Replaces trailing .wt (or last extension after last slash) with .exe
+derive_default_out:
+    push rsi
+    push rdi
+    push rbx
+    mov rbx, rdi                ; base of out_buf
+    xor rdx, rdx                ; pointer to last '.' after slash
+.copy:
+    mov al, [rsi]
+    mov [rdi], al
+    test al, al
+    jz .copied
+    cmp al, '\'
+    je .reset_dot
+    cmp al, '/'
+    je .reset_dot
+    cmp al, '.'
+    jne .next
+    mov rdx, rdi
+    jmp .next
+.reset_dot:
+    xor rdx, rdx
+.next:
+    inc rsi
+    inc rdi
+    jmp .copy
+.copied:
+    test rdx, rdx
+    jz .append
+    mov rdi, rdx
+.append:
+    mov dword [rdi], '.exe'
+    mov byte [rdi + 4], 0
+    pop rbx
+    pop rdi
+    pop rsi
+    ret
+
+; ----------------------------------------------------------------------------
+; Main Compiler Entry Point
+; ----------------------------------------------------------------------------
+main:
+    push rbp
+    mov rbp, rsp
+    sub rsp, 0x60
+
+    call parse_cmdline
+
+    ; Need at least 1 argument besides exe name
+    cmp dword [argc_val], 2
+    jb .show_usage
+
+    ; Parse flags & paths: wintape.exe [flags] <in.wt> [-o <out.exe> | <out.exe>]
+    mov qword [in_path_ptr], 0
+    mov qword [out_path_ptr], 0
+    mov word [pe_subsystem], PE_SUBSYS_GUI
+    mov dword [flag_debug], 0
+    mov dword [flag_check_only], 0
+    mov dword [flag_werror], 0
+    mov dword [flag_no_color], 0
+    mov dword [flag_force_color], 0
+    mov dword [flag_no_warn], 0
+    mov dword [diag_err_count], 0
+    mov dword [diag_warn_count], 0
+
+    mov ebx, 1                  ; arg index
+.arg_loop:
+    cmp ebx, [argc_val]
+    jae .args_parsed
+    lea r12, [argv_ptrs]
+    mov rsi, [r12 + rbx*8]
+
+    ; Check "-h" or "--help"
+    lea rdi, [flag_h]
+    call cstr_eq
+    test eax, eax
+    jnz .show_usage
+    lea rdi, [flag_help]
+    call cstr_eq
+    test eax, eax
+    jnz .show_usage
+
+    ; Check "--about", "--version", "-v"
+    lea rdi, [flag_s_about]
+    call cstr_eq
+    test eax, eax
+    jnz .show_about
+    lea rdi, [flag_s_version]
+    call cstr_eq
+    test eax, eax
+    jnz .show_about
+    lea rdi, [flag_s_v]
+    call cstr_eq
+    test eax, eax
+    jnz .show_about
+
+    ; Check "--cli"
+    lea rdi, [flag_cli]
+    call cstr_eq
+    test eax, eax
+    jz .chk_debug
+    mov word [pe_subsystem], PE_SUBSYS_CLI
+    inc ebx
+    jmp .arg_loop
+
+.chk_debug:
+    lea rdi, [flag_s_debug]
+    call cstr_eq
+    test eax, eax
+    jnz .set_debug
+    lea rdi, [flag_s_d]
+    call cstr_eq
+    test eax, eax
+    jz .chk_check
+.set_debug:
+    mov dword [flag_debug], 1
+    inc ebx
+    jmp .arg_loop
+
+.chk_check:
+    lea rdi, [flag_s_check]
+    call cstr_eq
+    test eax, eax
+    jnz .set_check
+    lea rdi, [flag_s_c]
+    call cstr_eq
+    test eax, eax
+    jz .chk_werror
+.set_check:
+    mov dword [flag_check_only], 1
+    inc ebx
+    jmp .arg_loop
+
+.chk_werror:
+    lea rdi, [flag_s_werror]
+    call cstr_eq
+    test eax, eax
+    jz .chk_nocolor
+    mov dword [flag_werror], 1
+    inc ebx
+    jmp .arg_loop
+
+.chk_nocolor:
+    lea rdi, [flag_s_nocolor]
+    call cstr_eq
+    test eax, eax
+    jz .chk_color
+    mov dword [flag_no_color], 1
+    inc ebx
+    jmp .arg_loop
+
+.chk_color:
+    lea rdi, [flag_s_color]
+    call cstr_eq
+    test eax, eax
+    jz .chk_nowarn
+    mov dword [flag_force_color], 1
+    inc ebx
+    jmp .arg_loop
+
+.chk_nowarn:
+    lea rdi, [flag_s_nowarn]
+    call cstr_eq
+    test eax, eax
+    jz .chk_o
+    mov dword [flag_no_warn], 1
+    inc ebx
+    jmp .arg_loop
+
+.chk_o:
+    lea rdi, [flag_o]
+    call cstr_eq
+    test eax, eax
+    jz .pos_arg
+    inc ebx
+    cmp ebx, [argc_val]
+    jae .show_usage
+    mov rsi, [r12 + rbx*8]
+    mov [out_path_ptr], rsi
+    inc ebx
+    jmp .arg_loop
+
+.pos_arg:
+    cmp qword [in_path_ptr], 0
+    jne .pos_out
+    mov [in_path_ptr], rsi
+    inc ebx
+    jmp .arg_loop
+.pos_out:
+    mov [out_path_ptr], rsi
+    inc ebx
+    jmp .arg_loop
+
+.args_parsed:
+    call diag_init_console
+    cmp qword [in_path_ptr], 0
+    je .show_usage
+    cmp qword [out_path_ptr], 0
+    jne .have_out
+    mov rsi, [in_path_ptr]
+    lea rdi, [default_out_buf]
+    call derive_default_out
+    lea rax, [default_out_buf]
+    mov [out_path_ptr], rax
+.have_out:
+
+    ; Allocate compiler arenas
+    mov rcx, SRC_CAP
+    call alloc_mem
+    mov [src_buf], rax
+
+    mov rcx, 524288
+    call alloc_mem
+    mov [str_pool_buf], rax
+
+    mov rcx, TOK_CAP * TOK_SIZE
+    call alloc_mem
+    mov [tok_buf], rax
+
+    mov rcx, TEXT_CAP
+    call alloc_mem
+    mov [text_buf], rax
+
+    mov rcx, RDATA_CAP
+    call alloc_mem
+    mov [rdata_buf], rax
+
+    mov rcx, RSRC_CAP
+    call alloc_mem
+    mov [rsrc_buf], rax
+
+    mov rcx, PE_CAP
+    call alloc_mem
+    mov [pe_buf], rax
+
+    mov rcx, FIXUP_CAP * FIX_SIZE
+    call alloc_mem
+    mov [fixup_buf], rax
+
+    mov rcx, SYM_CAP * SYM_SIZE
+    call alloc_mem
+    mov [sym_table], rax
+
+    mov rcx, CTRL_CAP * CTRL_SIZE
+    call alloc_mem
+    mov [ctrl_table], rax
+
+    mov rcx, FN_CAP * FN_SIZE
+    call alloc_mem
+    mov [fn_table], rax
+
+    mov rcx, TIMER_CAP * TMR_SIZE
+    call alloc_mem
+    mov [timer_table], rax
+
+    mov rcx, MENU_CAP * MENU_SIZE
+    call alloc_mem
+    mov [menu_table], rax
+
+    mov rcx, MITEM_CAP * MITEM_SIZE
+    call alloc_mem
+    mov [mitem_table], rax
+
+    mov rcx, INITOP_CAP * INITOP_SIZE
+    call alloc_mem
+    mov [initop_table], rax
+
+    mov rcx, SCRIPT_CAP * SLICE_SIZE
+    call alloc_mem
+    mov [script_table], rax
+
+    mov rcx, 512
+    call alloc_mem
+    mov [diag_line_buf], rax
+
+    mov rcx, 524288
+    call alloc_mem
+    mov [mod_buf], rax
+
+    mov rcx, 8192
+    call alloc_mem
+    mov [mod_paths], rax
+
+    ; Read input .wt source file
+    invoke CreateFileA, [in_path_ptr], GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0
+    cmp rax, INVALID_HANDLE_VALUE
+    je .err_open_in
+    mov [h_file], rax
+
+    mov qword [io_bytes], 0
+    invoke ReadFile, [h_file], [src_buf], SRC_CAP - 1, io_bytes, 0
+    invoke CloseHandle, [h_file]
+    mov rax, [io_bytes]
+    mov [src_len], rax
+    mov rdi, [src_buf]
+    mov byte [rdi + rax], 0
+
+    ; Initialize section lengths
+    mov qword [text_len], 0
+    mov qword [rdata_len], 0
+    mov qword [rsrc_len], 0
+    mov qword [fixup_count], 0
+    mov qword [data_virt_len], G_VARS_BASE
+
+    ; Pipeline (HTML + JS -> Static Safety & Diagnostics -> Native x86-64 PE64):
+    ; 1. Emit standard runtime strings into .rdata
+    call emit_runtime_strings
+    ; 2. Parse HTML document (<window>, 24 UI controls, <menu>, <timer>, <script>)
+    call parse_html_document
+    ; 3. Compile <script> JS blocks, inline event handlers, and Win32 glue
+    call compile_js_and_glue
+    ; 4. Run compile-time static safety & warning analysis (E0303, W0101..W0108)
+    call run_static_analysis
+    ; 5. Abort cleanly if any errors (or --Werror with warnings) -> NEVER emit broken binary!
+    call diag_check_abort
+
+    ; If --check mode, report clean check & optionally dump debug report without writing PE
+    cmp dword [flag_check_only], 0
+    je .emit_binary
+    cmp dword [flag_debug], 0
+    je .check_banner
+    call dump_debug_report
+.check_banner:
+    lea rcx, [ansi_bold_grn]
+    call print_ansi
+    lea rcx, [msg_ok_1]
+    call print_zstr
+    lea rcx, [ansi_reset]
+    call print_ansi
+    mov rcx, [in_path_ptr]
+    call print_zstr
+    lea rcx, [msg_chk_ok]
+    call print_zstr
+    mov ecx, [diag_warn_count]
+    call print_u64
+    lea rcx, [msg_chk_end]
+    call print_zstr
+    invoke ExitProcess, 0
+
+.emit_binary:
+    ; 6. Emit target Win32 runtime (_start, WndProc, ComCtl v6, DPI v2, helpers)
+    call emit_runtime_code
+    ; 7. Build PE64 headers, imports, .rsrc manifest, and patch all fixups
+    call build_pe64
+
+    ; Write output native .exe
+    invoke CreateFileA, [out_path_ptr], GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0
+    cmp rax, INVALID_HANDLE_VALUE
+    je .err_open_out
+    mov [h_file], rax
+
+    mov qword [io_bytes], 0
+    invoke WriteFile, [h_file], [pe_buf], [pe_total_size], io_bytes, 0
+    invoke CloseHandle, [h_file]
+
+    ; Optional --debug compile-time symbol/control/PE64 report
+    cmp dword [flag_debug], 0
+    je .print_ok
+    call dump_debug_report
+
+.print_ok:
+    ; Print success banner
+    lea rcx, [msg_ok_1]
+    call print_zstr
+    mov rcx, [in_path_ptr]
+    call print_zstr
+    lea rcx, [msg_ok_2]
+    call print_zstr
+    mov rcx, [out_path_ptr]
+    call print_zstr
+    lea rcx, [msg_ok_3]
+    call print_zstr
+    mov rcx, [pe_total_size]
+    call print_u64
+    cmp word [pe_subsystem], PE_SUBSYS_CLI
+    je .ok_cli
+    lea rcx, [msg_ok_gui]
+    jmp .ok_end
+.ok_cli:
+    lea rcx, [msg_ok_cli]
+.ok_end:
+    call print_zstr
+    invoke ExitProcess, 0
+
+.show_usage:
+    lea rcx, [msg_usage]
+    call print_zstr
+    invoke ExitProcess, 0
+
+.show_about:
+    lea rcx, [msg_about]
+    call print_zstr
+    invoke ExitProcess, 0
+
+.err_open_in:
+    lea rcx, [err_read_file]
+    call fatal_error
+
+.err_open_out:
+    lea rcx, [err_write_file]
+    call fatal_error
+
+; ============================================================================
+section '.data' data readable writeable
+; ============================================================================
+
+; CLI strings & messages
+flag_h              db '-h', 0
+flag_help           db '--help', 0
+flag_s_about        db '--about', 0
+flag_s_version      db '--version', 0
+flag_s_v            db '-v', 0
+flag_o              db '-o', 0
+flag_cli            db '--cli', 0
+flag_s_debug        db '--debug', 0
+flag_s_d            db '-d', 0
+flag_s_check        db '--check', 0
+flag_s_c            db '-c', 0
+flag_s_werror       db '--Werror', 0
+flag_s_nocolor      db '--no-color', 0
+flag_s_color        db '--color', 0
+flag_s_nowarn       db '--no-warn', 0
+
+msg_about           db 'Wintape Compiler v2.0 (x86-64 PE64 Native Emitter)', 13, 10
+                    db 'Created by Nader Mahbub Khan', 13, 10
+                    db 'Written in pure FASM x86-64 Assembly (zero external linker or runtime DLLs).', 13, 10
+                    db 'Features: HTML+JS Syntax, Optional Auto-Layout, Static Types & Null Safety (T?, ??),', 13, 10
+                    db '          Modules, Dynamic Arrays, String-Keyed Maps, Memory Module, 24 Win32/ComCtl6 Widgets,', 13, 10
+                    db '          Per-Monitor DPI Awareness v2, and Toulmin Compile-Time Diagnostics.', 13, 10, 0
+
+msg_usage           db 'Wintape 2.0 - HTML+JS Native Win32 Compiler by Nader Mahbub Khan', 13, 10
+                    db 'Usage: wintape.exe [options] <source.wt> [-o <output.exe>]', 13, 10
+                    db 'Options:', 13, 10
+                    db '  -o <file>       Output PE64 executable path', 13, 10
+                    db '  --cli           Emit Console subsystem executable (default: GUI)', 13, 10
+                    db '  --check, -c     Run compile-time type, null & safety checks without emitting .exe', 13, 10
+                    db '  --debug, -d     Dump control tree, symbol table, function table & PE64 section map', 13, 10
+                    db '  --Werror        Treat all compile-time warnings as errors', 13, 10
+                    db '  --no-warn       Suppress warnings (errors still reported)', 13, 10
+                    db '  --color         Force ANSI color output even when piped', 13, 10
+                    db '  --no-color      Disable ANSI color output', 13, 10
+                    db '  --about, -v     Display compiler version, features, and author credits', 13, 10
+                    db 'Emits standalone x86-64 PE64 binaries (Common Controls v6 + Per-Monitor DPI v2).', 13, 10, 0
+
+msg_chk_ok          db ': check passed (0 errors, ', 0
+msg_chk_end         db ' warning(s))', 13, 10, 0
+
+msg_ok_1            db '[wintape] ', 0
+msg_ok_2            db ' -> ', 0
+msg_ok_3            db ' (', 0
+msg_ok_gui          db ' bytes, PE64 GUI, ComCtl v6 + DPI v2)', 13, 10, 0
+msg_ok_cli          db ' bytes, PE64 CLI, ComCtl v6 + DPI v2)', 13, 10, 0
+
+msg_err_prefix      db '[wintape error] ', 0
+msg_err_line_pre    db '[wintape error] line ', 0
+msg_err_line_sep    db ': ', 0
+msg_crlf            db 13, 10, 0
+
+err_oom             db 'Out of memory', 0
+err_read_file       db 'Could not open input .wt file', 0
+err_write_file      db 'Could not create output .exe file', 0
+err_too_many_toks   db 'Too many tokens', 0
+err_lex_char        db 'Unexpected character', 0
+err_lex_str         db 'Unterminated string literal', 0
+err_lex_atid        db 'Expected identifier after @', 0
+err_text_full       db 'Generated code exceeds .text buffer capacity', 0
+err_fixup_full      db 'Fixup table full', 0
+err_rdata_full      db 'Read-only data exceeds .rdata buffer capacity', 0
+err_undef_fn        db 'Call to undefined function', 0
+err_pe_full         db 'Output PE64 exceeds buffer capacity', 0
+err_syntax          db 'Syntax error', 0
+err_expr_deep       db 'Expression nested too deeply', 0
+err_sym_full        db 'Symbol table full', 0
+err_locals_full     db 'Too many local variables in function/handler', 0
+err_expect_atid     db 'Expected @control identifier', 0
+err_undef_ctrl      db 'Undefined @control identifier', 0
+err_fn_full         db 'Function table full', 0
+err_expect_int      db 'Expected integer constant', 0
+err_expect_expr     db 'Expected expression', 0
+err_undef_var       db 'Undefined variable', 0
+err_too_many_args   db 'Too many function arguments (max 8)', 0
+err_expect_rbrace   db 'Expected closing brace }', 0
+err_expect_ident    db 'Expected identifier', 0
+err_ctrl_full       db 'Too many UI controls (max 256)', 0
+err_html_tag        db 'Unknown HTML tag inside <window>', 0
+
+; File & CLI state
+argc_val            dd 0
+                    dd 0
+argv_ptrs           rq 16
+in_path_ptr         dq 0
+out_path_ptr        dq 0
+h_file              dq 0
+io_bytes            dq 0
+default_out_buf     rb 512
+arg_buf             rb 2048
+
+; Compiler arena pointers & lengths
+src_buf             dq 0
+src_len             dq 0
+str_pool_buf        dq 0
+str_pool_len        dq 0
+tok_buf             dq 0
+tok_count           dq 0
+tok_cur             dq 0
+text_buf            dq 0
+text_len            dq 0
+rdata_buf           dq 0
+rdata_len           dq 0
+rsrc_buf            dq 0
+rsrc_len            dq 0
+pe_buf              dq 0
+pe_total_size       dq 0
+fixup_buf           dq 0
+fixup_count         dq 0
+sym_table           dq 0
+sym_count           dq 0
+ctrl_table          dq 0
+ctrl_count          dq 0
+fn_table            dq 0
+fn_count            dq 0
+timer_table         dq 0
+timer_count         dq 0
+menu_table          dq 0
+menu_count          dq 0
+mitem_table         dq 0
+mitem_count         dq 0
+initop_table        dq 0
+initop_count        dq 0
+script_table        dq 0
+script_count        dq 0
+win_onload_ptr      dq 0
+win_onload_len      dq 0
+hp_attr_ptr         dq 0
+hp_attr_len         dq 0
+hp_val_ptr          dq 0
+hp_val_len          dq 0
+hp_tip_ptr          dq 0
+hp_tip_len          dq 0
+hp_checked          dd 0
+hp_has_text         dd 0
+hp_val_src_off      dd 0
+hp_open_off         dd 0
+hp_win_open_off     dd 0
+win_onload_off      dd 0
+hp_tag_ptr          dq 0
+hp_tag_len          dq 0
+lex_slice_base      dq 0
+lex_base_off        dd 0
+cur_decl_const      dd 0
+cur_decl_off        dd 0
+cur_decl_nullable   dd 0
+cur_decl_has_type   dd 0
+cur_decl_type       dd 0
+cur_decl_is_param   dd 0
+last_expr_nullable  dd 0
+hp_auto_x           dd 16
+hp_auto_y           dd 16
+hp_row_mode         dd 0
+hp_row_max_h        dd 0
+hp_has_x            dd 0
+hp_has_y            dd 0
+hp_has_w            dd 0
+hp_has_h            dd 0
+mod_buf             dq 0
+mod_buf_len         dq 0
+mod_paths           dq 0
+mod_count           dq 0
+mod_path_tmp        rb 512
+
+; Diagnostic & CLI Flags State
+flag_debug          dd 0
+flag_check_only     dd 0
+flag_werror         dd 0
+flag_no_color       dd 0
+flag_force_color    dd 0
+flag_no_warn        dd 0
+use_color           dd 0
+diag_err_count      dd 0
+diag_warn_count     dd 0
+diag_line           dd 0
+diag_col            dd 0
+diag_prev_start     dq 0
+diag_prev_end       dq 0
+diag_cur_start      dq 0
+diag_cur_end        dq 0
+diag_next_start     dq 0
+diag_next_end       dq 0
+diag_line_buf       dq 0
+diag_req_sev        dd 0
+diag_req_off        dd 0
+diag_req_span       dd 0
+diag_req_note_line  dd 0
+diag_req_code       dq 0
+diag_req_msg        dq 0
+diag_req_subj_ptr   dq 0
+diag_req_subj_len   dq 0
+diag_req_label      dq 0
+diag_req_note       dq 0
+diag_req_help       dq 0
+diag_req_sugg_ptr   dq 0
+diag_req_sugg_len   dq 0
+sugg_best_dist      dd 0
+                    dd 0
+sugg_best_ptr       dq 0
+sugg_best_len       dq 0
+lev_row0            rd 64
+lev_row1            rd 64
+
+; Codegen / Parser state
+data_virt_len       dq G_VARS_BASE
+rt_offsets          rq RT_MAX
+pe_subsystem        dw PE_SUBSYS_GUI
+                    dw 0
+has_win             dd 0
+has_win_init        dd 0
+win_init_off        dd 0
+win_w               dd 640
+win_h               dd 420
+win_title_off       dq 0
+cur_scope           dd 0
+next_scope_id       dd 0
+cur_local_off       dd 0
+temp_depth          dd 0
+last_expr_type      dd 0
+                    dd 0
+cur_fn_ptr          dq 0
+
+; Runtime string offsets in target .rdata
+off_s_wndclass      dq 0
+off_s_segoe         dq 0
+off_s_user32        dq 0
+off_s_setdpictx     dq 0
+off_s_getdpiwin     dq 0
+off_s_adjrect       dq 0
+off_s_open          dq 0
+off_s_empty         dq 0
+off_s_app           dq 0
+off_s_crlf          dq 0
+off_s_items         dq 0
+off_s_filter        dq 0
+off_s_cls_static    dq 0
+off_s_cls_button    dq 0
+off_s_cls_edit      dq 0
+off_s_cls_prog      dq 0
+off_s_cls_list      dq 0
+off_s_cls_combo     dq 0
+off_s_cls_scroll    dq 0
+off_s_cls_slider    dq 0
+off_s_cls_status    dq 0
+off_s_cls_tab       dq 0
+off_s_cls_spin      dq 0
+off_s_cls_date      dq 0
+off_s_cls_cal       dq 0
+off_s_cls_tree      dq 0
+off_s_cls_lview     dq 0
+off_s_cls_link      dq 0
+off_s_cls_ip        dq 0
+off_s_cls_hotkey    dq 0
+off_s_cls_tooltip   dq 0
+
+; PE64 Emitter state
+pe_iat_off          dq 0
+pe_ilt_off          dq 0
+pe_idt_off          dq 0
+pe_dll_iat_off      rq 8
+pe_dll_ilt_off      rq 8
+pe_dll_name_off     rq 8
+pe_dll_count        rd 8
+imp_iat_rdata_off   rq IMP_COUNT
+imp_ilt_rdata_off   rq IMP_COUNT
+imp_hname_rdata_off rq IMP_COUNT
+pe_rva_text         dq 0
+pe_vsz_text         dq 0
+pe_rsz_text         dq 0
+pe_raw_text         dq 0
+pe_rva_rdata        dq 0
+pe_vsz_rdata        dq 0
+pe_rsz_rdata        dq 0
+pe_raw_rdata        dq 0
+pe_rva_data         dq 0
+pe_vsz_data         dq 0
+pe_rsz_data         dq 0
+pe_raw_data         dq 0
+pe_rva_rsrc         dq 0
+pe_vsz_rsrc         dq 0
+pe_rsz_rsrc         dq 0
+pe_raw_rsrc         dq 0
+pe_size_of_image    dq 0
+
+; ============================================================================
+section '.idata' import data readable writeable
+; ============================================================================
+
+library kernel32, 'KERNEL32.DLL'
+
+import kernel32,\
+       ExitProcess,     'ExitProcess',\
+       GetCommandLineA, 'GetCommandLineA',\
+       GetStdHandle,    'GetStdHandle',\
+       GetConsoleMode,  'GetConsoleMode',\
+       SetConsoleMode,  'SetConsoleMode',\
+       CreateFileA,     'CreateFileA',\
+       ReadFile,        'ReadFile',\
+       WriteFile,       'WriteFile',\
+       CloseHandle,     'CloseHandle',\
+       VirtualAlloc,    'VirtualAlloc'

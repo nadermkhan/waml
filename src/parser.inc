@@ -1,0 +1,5400 @@
+; ============================================================================
+; Wintape Compiler - JavaScript Parser, DOM Control Codegen & Win32 Glue
+; Compiles <script> blocks, inline HTML event handlers, and declarative HTML
+; init operations directly into native x86-64 machine code.
+; ============================================================================
+
+; ----------------------------------------------------------------------------
+; Pre-assembled Pure x86-64 Operator Blobs (lhs in RCX, rhs in RAX -> RAX)
+; ----------------------------------------------------------------------------
+blob_lor:
+    test rcx, rcx
+    setne cl
+    test rax, rax
+    setne al
+    or al, cl
+    movzx eax, al
+blob_lor_end:
+
+blob_land:
+    test rcx, rcx
+    setne cl
+    test rax, rax
+    setne al
+    and al, cl
+    movzx eax, al
+blob_land_end:
+
+blob_bitor:
+    or rax, rcx
+blob_bitor_end:
+
+blob_bitxor:
+    xor rax, rcx
+blob_bitxor_end:
+
+blob_bitand:
+    and rax, rcx
+blob_bitand_end:
+
+blob_add:
+    add rax, rcx
+blob_add_end:
+
+blob_sub:
+    sub rcx, rax
+    mov rax, rcx
+blob_sub_end:
+
+blob_mul:
+    imul rax, rcx
+blob_mul_end:
+
+blob_div:
+    test rax, rax
+    jz .div_zero
+    xchg rax, rcx
+    cqo
+    idiv rcx
+    jmp .div_done
+.div_zero:
+    xor eax, eax
+.div_done:
+blob_div_end:
+
+blob_mod:
+    test rax, rax
+    jz .mod_zero
+    xchg rax, rcx
+    cqo
+    idiv rcx
+    mov rax, rdx
+    jmp .mod_done
+.mod_zero:
+    xor eax, eax
+.mod_done:
+blob_mod_end:
+
+blob_neg:
+    neg rax
+blob_neg_end:
+
+blob_not:
+    test rax, rax
+    sete al
+    movzx eax, al
+blob_not_end:
+
+blob_xor1:
+    xor rax, 1
+blob_xor1_end:
+
+blob_sxd_eax:
+    movsxd rax, eax
+blob_sxd_eax_end:
+
+blob_inc_rax:
+    inc rax
+blob_inc_rax_end:
+
+blob_dec_rax:
+    dec rax
+blob_dec_rax_end:
+
+blob_split_wparam:
+    movzx r10d, cx
+    mov r11d, ecx
+    shr r11d, 16
+blob_split_wparam_end:
+
+blob_read_nmhdr:
+    mov r10, [rcx + 8]
+    mov r11d, [rcx + 16]
+blob_read_nmhdr_end:
+
+; ----------------------------------------------------------------------------
+; Token Cursor & Utility Helpers (TOK_SIZE = 40)
+; ----------------------------------------------------------------------------
+peek_tok:
+    mov rax, [tok_cur]
+    imul rax, rax, TOK_SIZE
+    add rax, [tok_buf]
+    mov edx, [rax + TOK.type]
+    ret
+
+peek_type:
+    mov rax, [tok_cur]
+    imul rax, rax, TOK_SIZE
+    add rax, [tok_buf]
+    mov eax, [rax + TOK.type]
+    ret
+
+peek_next_type:
+    mov rax, [tok_cur]
+    inc rax
+    cmp rax, [tok_count]
+    jae .eof
+    imul rax, rax, TOK_SIZE
+    add rax, [tok_buf]
+    mov eax, [rax + TOK.type]
+    ret
+.eof:
+    xor eax, eax
+    ret
+
+advance_tok:
+    mov rax, [tok_cur]
+    inc rax
+    cmp rax, [tok_count]
+    jae .clamp
+    mov [tok_cur], rax
+.clamp:
+    ret
+
+skip_semi:
+    call peek_type
+    cmp eax, TOK_SEMI
+    jne .done
+    call advance_tok
+    jmp skip_semi
+.done:
+    ret
+
+; Helper: emit syntax error E0308 at token rax and abort cleanly
+diag_syntax_fatal:
+    push rax
+    call diag_reset_req
+    pop rax
+    mov dword [diag_req_sev], 1
+    lea rcx, [ec_E0308]
+    mov [diag_req_code], rcx
+    lea rcx, [em_syntax]
+    mov [diag_req_msg], rcx
+    mov ecx, [rax + TOK.src_off]
+    mov [diag_req_off], ecx
+    mov ecx, [rax + TOK.span]
+    mov [diag_req_span], ecx
+    lea rcx, [el_syntax]
+    mov [diag_req_label], rcx
+    lea rcx, [eh_syntax]
+    mov [diag_req_help], rcx
+    call diag_emit
+    call diag_check_abort
+    ret
+
+expect_tok:
+    call peek_tok
+    cmp edx, ecx
+    jne diag_syntax_fatal
+    call advance_tok
+    ret
+
+; str_eq(rsi=p1, rcx=l1, rdi=p2, rdx=l2) -> eax=1 if equal
+str_eq:
+    cmp rcx, rdx
+    jne .ne
+    push rcx
+    push rsi
+    push rdi
+    repe cmpsb
+    pop rdi
+    pop rsi
+    pop rcx
+    jne .ne
+    mov eax, 1
+    ret
+.ne:
+    xor eax, eax
+    ret
+
+; str_eq_z(rsi=p1, rcx=l1, rdi=zstr) -> eax=1 if equal (case-sensitive)
+str_eq_z:
+    push rsi
+    push rdi
+    push rcx
+.lp:
+    test rcx, rcx
+    jz .end
+    mov al, [rsi]
+    cmp al, [rdi]
+    jne .ne
+    test al, al
+    jz .ne
+    inc rsi
+    inc rdi
+    dec rcx
+    jmp .lp
+.end:
+    cmp byte [rdi], 0
+    jne .ne
+    mov eax, 1
+    jmp .ret
+.ne:
+    xor eax, eax
+.ret:
+    pop rcx
+    pop rdi
+    pop rsi
+    ret
+
+; Macro for crisp identifier matching against a zstr
+macro ident_is ptr_reg, len_reg, zlabel {
+    push rsi
+    push rcx
+    mov rsi, ptr_reg
+    mov rcx, len_reg
+    lea rdi, [zlabel]
+    call str_eq_z
+    pop rcx
+    pop rsi
+    test eax, eax
+}
+
+; ----------------------------------------------------------------------------
+; Temp Slots & Type Coercion
+; ----------------------------------------------------------------------------
+push_temp:
+    mov eax, [temp_depth]
+    cmp eax, 31
+    jae .overflow
+    inc dword [temp_depth]
+    shl eax, 3
+    add eax, 264
+    ret
+.overflow:
+    lea rcx, [err_expr_deep]
+    call fatal_error
+
+pop_temp:
+    dec dword [temp_depth]
+    ret
+
+emit_save_rax_temp:
+    call push_temp
+    push rax
+    mov ecx, eax
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    pop rax
+    ret
+
+ensure_str:
+    cmp dword [last_expr_type], VAL_STR
+    je .ok
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_ITOA
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_STR
+.ok:
+    ret
+
+ensure_int:
+    cmp dword [last_expr_type], VAL_STR
+    jne .ok
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_ATOI
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+.ok:
+    ret
+
+; ----------------------------------------------------------------------------
+; Static Type Checking & Null Safety Helpers (v2.0)
+; ----------------------------------------------------------------------------
+
+; parse_type_annot() -> eax = VAL_*, edx = is_nullable (0/1)
+parse_type_annot:
+    push r12
+    push r13
+    push r14
+    call peek_tok
+    cmp edx, TOK_IDENT
+    jne .bad_type
+    mov r12, [rax + TOK.ptr]
+    mov r13, [rax + TOK.len]
+    mov r14d, [rax + TOK.src_off]
+    call advance_tok
+
+    ident_is r12, r13, ty_int
+    jnz .t_int
+    ident_is r12, r13, ty_number
+    jnz .t_int
+    ident_is r12, r13, ty_i64
+    jnz .t_int
+    ident_is r12, r13, ty_string
+    jnz .t_str
+    ident_is r12, r13, ty_str
+    jnz .t_str
+    ident_is r12, r13, ty_bool
+    jnz .t_bool
+    ident_is r12, r13, ty_boolean
+    jnz .t_bool
+    ident_is r12, r13, ty_array
+    jnz .t_arr
+    ident_is r12, r13, ty_arr
+    jnz .t_arr
+    ident_is r12, r13, ty_map
+    jnz .t_map
+    ident_is r12, r13, ty_dict
+    jnz .t_map
+    ident_is r12, r13, ty_ptr
+    jnz .t_ptr
+
+    ; Unknown type name -> E0312
+    mov edx, r14d
+    mov ecx, r13d
+    call emit_err_type_mis
+    mov eax, VAL_INT
+    jmp .chk_q
+.t_int:  mov eax, VAL_INT
+         jmp .chk_q
+.t_str:  mov eax, VAL_STR
+         jmp .chk_q
+.t_bool: mov eax, VAL_BOOL
+         jmp .chk_q
+.t_arr:  mov eax, VAL_ARRAY
+         jmp .chk_q
+.t_map:  mov eax, VAL_MAP
+         jmp .chk_q
+.t_ptr:  mov eax, VAL_PTR
+.chk_q:
+    push rax
+    xor edx, edx
+    call peek_type
+    cmp eax, TOK_QUESTION
+    jne .no_q
+    call advance_tok
+    mov edx, 1
+.no_q:
+    pop rax
+    pop r14
+    pop r13
+    pop r12
+    ret
+.bad_type:
+    call diag_syntax_fatal
+    mov eax, VAL_INT
+    xor edx, edx
+    pop r14
+    pop r13
+    pop r12
+    ret
+
+; types_compatible(ecx = expected, edx = actual) -> eax = 1 if ok else 0
+types_compatible:
+    cmp ecx, VAL_ANY
+    je .yes
+    cmp ecx, edx
+    je .yes
+    cmp edx, VAL_NULL
+    je .yes
+    cmp ecx, VAL_INT
+    jne .chk_b
+    cmp edx, VAL_BOOL
+    je .yes
+    jmp .no
+.chk_b:
+    cmp ecx, VAL_BOOL
+    jne .no
+    cmp edx, VAL_INT
+    je .yes
+.no:
+    xor eax, eax
+    ret
+.yes:
+    mov eax, 1
+    ret
+
+emit_err_type_mis:
+    push rcx
+    push rdx
+    call diag_reset_req
+    pop rdx
+    pop rcx
+    mov dword [diag_req_sev], 1
+    lea rax, [ec_E0312]
+    mov [diag_req_code], rax
+    lea rax, [em_type_mis]
+    mov [diag_req_msg], rax
+    mov [diag_req_off], edx
+    mov [diag_req_span], ecx
+    lea rax, [el_type_mis]
+    mov [diag_req_label], rax
+    lea rax, [eh_type_mis]
+    mov [diag_req_help], rax
+    call diag_emit
+    ret
+
+emit_err_arg_type:
+    push rcx
+    push rdx
+    call diag_reset_req
+    pop rdx
+    pop rcx
+    mov dword [diag_req_sev], 1
+    lea rax, [ec_E0313]
+    mov [diag_req_code], rax
+    lea rax, [em_arg_type]
+    mov [diag_req_msg], rax
+    mov [diag_req_off], edx
+    mov [diag_req_span], ecx
+    lea rax, [el_arg_type]
+    mov [diag_req_label], rax
+    lea rax, [eh_arg_type]
+    mov [diag_req_help], rax
+    call diag_emit
+    ret
+
+emit_err_ret_type:
+    push rcx
+    push rdx
+    call diag_reset_req
+    pop rdx
+    pop rcx
+    mov dword [diag_req_sev], 1
+    lea rax, [ec_E0314]
+    mov [diag_req_code], rax
+    lea rax, [em_ret_type]
+    mov [diag_req_msg], rax
+    mov [diag_req_off], edx
+    mov [diag_req_span], ecx
+    lea rax, [el_ret_type]
+    mov [diag_req_label], rax
+    lea rax, [eh_ret_type]
+    mov [diag_req_help], rax
+    call diag_emit
+    ret
+
+emit_err_null_nonnull:
+    push rcx
+    push rdx
+    call diag_reset_req
+    pop rdx
+    pop rcx
+    mov dword [diag_req_sev], 1
+    lea rax, [ec_E0315]
+    mov [diag_req_code], rax
+    lea rax, [em_null_nonnull]
+    mov [diag_req_msg], rax
+    mov [diag_req_off], edx
+    mov [diag_req_span], ecx
+    lea rax, [el_null_nonnull]
+    mov [diag_req_label], rax
+    lea rax, [eh_null_nonnull]
+    mov [diag_req_help], rax
+    call diag_emit
+    ret
+
+emit_err_null_deref:
+    push rcx
+    push rdx
+    call diag_reset_req
+    pop rdx
+    pop rcx
+    mov dword [diag_req_sev], 1
+    lea rax, [ec_E0316]
+    mov [diag_req_code], rax
+    lea rax, [em_null_deref]
+    mov [diag_req_msg], rax
+    mov [diag_req_off], edx
+    mov [diag_req_span], ecx
+    lea rax, [el_null_deref]
+    mov [diag_req_label], rax
+    lea rax, [eh_null_deref]
+    mov [diag_req_help], rax
+    call diag_emit
+    ret
+
+; ----------------------------------------------------------------------------
+; Symbol, Control & Function Table Lookups
+; ----------------------------------------------------------------------------
+find_sym:
+    push rbx
+    push r12
+    push r13
+    mov r13d, [cur_scope]
+    test r13d, r13d
+    jz .search_global
+    mov r12, [sym_count]
+.loc_loop:
+    test r12, r12
+    jz .search_global
+    dec r12
+    imul rbx, r12, SYM_SIZE
+    add rbx, [sym_table]
+    cmp [rbx + SYM.scope], r13d
+    jne .loc_loop
+    mov rdi, [rbx + SYM.name_ptr]
+    mov rdx, [rbx + SYM.name_len]
+    call str_eq
+    test eax, eax
+    jnz .found
+    jmp .loc_loop
+.search_global:
+    mov r12, [sym_count]
+.glob_loop:
+    test r12, r12
+    jz .not_found
+    dec r12
+    imul rbx, r12, SYM_SIZE
+    add rbx, [sym_table]
+    cmp dword [rbx + SYM.scope], 0
+    jne .glob_loop
+    mov rdi, [rbx + SYM.name_ptr]
+    mov rdx, [rbx + SYM.name_len]
+    call str_eq
+    test eax, eax
+    jnz .found
+    jmp .glob_loop
+.found:
+    mov rax, rbx
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.not_found:
+    xor eax, eax
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+find_sym_in_cur_scope:
+    push rbx
+    push r12
+    push r13
+    mov r13d, [cur_scope]
+    mov r12, [sym_count]
+.loop:
+    test r12, r12
+    jz .none
+    dec r12
+    imul rbx, r12, SYM_SIZE
+    add rbx, [sym_table]
+    cmp [rbx + SYM.scope], r13d
+    jne .loop
+    mov rdi, [rbx + SYM.name_ptr]
+    mov rdx, [rbx + SYM.name_len]
+    call str_eq
+    test eax, eax
+    jnz .hit
+    jmp .loop
+.hit:
+    mov rax, rbx
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.none:
+    xor eax, eax
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+add_sym:
+    push rbx
+    push r12
+    mov r12, [sym_count]
+    cmp r12, SYM_CAP - 1
+    jae .overflow
+    imul rbx, r12, SYM_SIZE
+    add rbx, [sym_table]
+    mov [rbx + SYM.name_ptr], rsi
+    mov [rbx + SYM.name_len], rcx
+    mov [rbx + SYM.vtype], edx
+    mov eax, [cur_scope]
+    mov [rbx + SYM.scope], eax
+    mov eax, [cur_decl_const]
+    mov [rbx + SYM.is_const], eax
+    mov dword [rbx + SYM.read_count], 0
+    mov eax, [cur_decl_off]
+    mov [rbx + SYM.decl_off], eax
+    mov eax, [cur_decl_nullable]
+    mov [rbx + SYM.is_nullable], eax
+    mov qword [rbx + SYM.str_buf_off], 0
+
+    cmp edx, VAL_STR
+    jne .alloc_val64
+    ; String parameter (cur_decl_is_param=1) uses 8-byte local pointer slot directly
+    cmp dword [cur_decl_is_param], 0
+    jne .alloc_val64
+    ; Nullable string? uses 8-byte ptr slot (SYM.offset) + 4KB backing buffer (SYM.str_buf_off)
+    cmp dword [rbx + SYM.is_nullable], 0
+    je .alloc_str
+    push rcx
+    mov rcx, STR_BUF_SIZE
+    call data_alloc
+    pop rcx
+    mov [rbx + SYM.str_buf_off], rax
+.alloc_val64:
+    cmp dword [cur_scope], 0
+    je .alloc_glob_int
+    mov dword [rbx + SYM.is_local], 1
+    mov eax, [cur_local_off]
+    add eax, 8
+    cmp eax, 256
+    ja .too_many_locals
+    mov [cur_local_off], eax
+    mov [rbx + SYM.offset], rax
+    jmp .done
+.alloc_glob_int:
+    mov dword [rbx + SYM.is_local], 0
+    push rcx
+    mov rcx, 8
+    call data_alloc
+    pop rcx
+    mov [rbx + SYM.offset], rax
+    jmp .done
+.alloc_str:
+    mov dword [rbx + SYM.is_local], 0
+    push rcx
+    mov rcx, STR_BUF_SIZE
+    call data_alloc
+    pop rcx
+    mov [rbx + SYM.offset], rax
+.done:
+    inc qword [sym_count]
+    mov rax, rbx
+    pop r12
+    pop rbx
+    ret
+.overflow:
+    lea rcx, [err_sym_full]
+    call fatal_error
+.too_many_locals:
+    lea rcx, [err_locals_full]
+    call fatal_error
+
+emit_store_sym:
+    cmp dword [rbx + SYM.vtype], VAL_STR
+    je .store_str
+    cmp dword [last_expr_type], VAL_NULL
+    je .store_raw64
+    cmp dword [rbx + SYM.vtype], VAL_INT
+    je .s_ei
+    cmp dword [rbx + SYM.vtype], VAL_BOOL
+    jne .store_raw64
+.s_ei:
+    call ensure_int
+.store_raw64:
+    cmp dword [rbx + SYM.is_local], 0
+    je .store_glob_int
+    mov ecx, dword [rbx + SYM.offset]
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    ret
+.store_glob_int:
+    mov rcx, [rbx + SYM.offset]
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+    ret
+.store_str:
+    ; Local string parameter -> store pointer directly
+    cmp dword [rbx + SYM.is_local], 0
+    je .s_str_not_param
+    cmp qword [rbx + SYM.str_buf_off], 0
+    je .store_raw64
+.s_str_not_param:
+    cmp dword [rbx + SYM.is_nullable], 0
+    je .store_str_nonnull
+    ; Nullable string?: if null store 0, else copy into str_buf_off & store buffer ptr
+    cmp dword [last_expr_type], VAL_NULL
+    je .store_raw64
+    push r12
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov rdx, [rbx + SYM.str_buf_off]
+    call emit_lea_data
+    mov cl, REG_R8
+    mov rdx, STR_BUF_SIZE
+    call emit_mov_reg_imm64
+    mov rcx, IMP_lstrcpynA
+    call emit_call_iat
+    mov cl, REG_RAX
+    mov rdx, [rbx + SYM.str_buf_off]
+    call emit_lea_data
+    mov rcx, r12
+    call patch_rel32_here
+    pop r12
+    jmp .store_raw64
+.store_str_nonnull:
+    call ensure_str
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov rdx, [rbx + SYM.offset]
+    call emit_lea_data
+    mov cl, REG_R8
+    mov rdx, STR_BUF_SIZE
+    call emit_mov_reg_imm64
+    mov rcx, IMP_lstrcpynA
+    call emit_call_iat
+    ret
+
+emit_load_sym:
+    inc dword [rbx + SYM.read_count]
+    mov eax, [rbx + SYM.vtype]
+    mov [last_expr_type], eax
+    mov eax, [rbx + SYM.is_nullable]
+    mov [last_expr_nullable], eax
+    cmp dword [rbx + SYM.vtype], VAL_STR
+    jne .load_raw64
+    cmp dword [rbx + SYM.is_local], 0
+    jne .load_raw64             ; local string param or local string? -> pointer in [rbp-off]
+    cmp dword [rbx + SYM.is_nullable], 0
+    jne .load_raw64             ; global string? -> pointer in .data
+    mov cl, REG_RAX
+    mov rdx, [rbx + SYM.offset]
+    call emit_lea_data
+    ret
+.load_raw64:
+    cmp dword [rbx + SYM.is_local], 0
+    je .load_glob_int
+    mov cl, REG_RAX
+    mov edx, dword [rbx + SYM.offset]
+    call emit_mov_reg_rbp
+    ret
+.load_glob_int:
+    mov cl, REG_RAX
+    mov rdx, [rbx + SYM.offset]
+    call emit_mov_reg_data
+    ret
+
+find_ctrl:
+    push rbx
+    push r12
+    xor r12, r12
+.loop:
+    cmp r12, [ctrl_count]
+    jae .none
+    imul rbx, r12, CTRL_SIZE
+    add rbx, [ctrl_table]
+    mov rdi, [rbx + CTRL.name_ptr]
+    test rdi, rdi
+    jz .next
+    mov rdx, [rbx + CTRL.name_len]
+    call str_eq
+    test eax, eax
+    jnz .found
+.next:
+    inc r12
+    jmp .loop
+.found:
+    mov rax, rbx
+    pop r12
+    pop rbx
+    ret
+.none:
+    xor eax, eax
+    pop r12
+    pop rbx
+    ret
+
+emit_load_ctrl_hwnd:
+    mov eax, edx
+    shl eax, 5
+    add eax, G_CTRL_TABLE
+    mov edx, eax
+    call emit_mov_reg_data
+    ret
+
+; Helper: check const reassignment on rbx = SYM* at offset edx, span ecx -> E0302
+check_const_assign:
+    cmp dword [rbx + SYM.is_const], 0
+    je .ok
+    push rbx
+    push rcx
+    push rdx
+    call diag_reset_req
+    pop rdx
+    pop rcx
+    pop rbx
+    mov dword [diag_req_sev], 1
+    lea rax, [ec_E0302]
+    mov [diag_req_code], rax
+    lea rax, [em_const_assign]
+    mov [diag_req_msg], rax
+    mov rax, [rbx + SYM.name_ptr]
+    mov [diag_req_subj_ptr], rax
+    mov rax, [rbx + SYM.name_len]
+    mov [diag_req_subj_len], rax
+    mov [diag_req_off], edx
+    mov [diag_req_span], ecx
+    lea rax, [el_const_assign]
+    mov [diag_req_label], rax
+    mov ecx, [rbx + SYM.decl_off]
+    call offset_to_line
+    mov [diag_req_note_line], eax
+    lea rax, [en_const_decl]
+    mov [diag_req_note], rax
+    lea rax, [eh_const_assign]
+    mov [diag_req_help], rax
+    call diag_emit
+.ok:
+    ret
+
+; Helper: emit E0301 undefined variable or control with Levenshtein suggestion
+emit_err_undef_var:
+    ; r12 = ptr, r13 = len, r14d = src_off
+    call diag_reset_req
+    mov dword [diag_req_sev], 1
+    lea rax, [ec_E0301]
+    mov [diag_req_code], rax
+    lea rax, [em_undef_var]
+    mov [diag_req_msg], rax
+    mov [diag_req_subj_ptr], r12
+    mov [diag_req_subj_len], r13
+    mov [diag_req_off], r14d
+    mov [diag_req_span], r13d
+    lea rax, [el_undef_var]
+    mov [diag_req_label], rax
+    lea rax, [en_undef_var]
+    mov [diag_req_note], rax
+    mov rsi, r12
+    mov rcx, r13
+    call suggest_var_or_ctrl
+    call diag_emit
+    ret
+
+; Helper: emit E0305 unknown property/method with Levenshtein suggestion
+emit_err_bad_member:
+    ; r12 = ptr, r13 = len, r14d = src_off
+    call diag_reset_req
+    mov dword [diag_req_sev], 1
+    lea rax, [ec_E0305]
+    mov [diag_req_code], rax
+    lea rax, [em_bad_member]
+    mov [diag_req_msg], rax
+    mov [diag_req_subj_ptr], r12
+    mov [diag_req_subj_len], r13
+    mov [diag_req_off], r14d
+    mov [diag_req_span], r13d
+    lea rax, [el_bad_member]
+    mov [diag_req_label], rax
+    lea rax, [en_bad_member]
+    mov [diag_req_note], rax
+    mov rsi, r12
+    mov rcx, r13
+    call suggest_member
+    call diag_emit
+    ret
+
+; Helper: emit E0310 string operand in numeric arithmetic at edx=src_off
+emit_err_type_arith:
+    push rdx
+    call diag_reset_req
+    pop rdx
+    mov dword [diag_req_sev], 1
+    lea rax, [ec_E0310]
+    mov [diag_req_code], rax
+    lea rax, [em_type_arith]
+    mov [diag_req_msg], rax
+    mov [diag_req_off], edx
+    mov dword [diag_req_span], 1
+    lea rax, [el_type_arith]
+    mov [diag_req_label], rax
+    lea rax, [eh_type_arith]
+    mov [diag_req_help], rax
+    call diag_emit
+    ret
+
+find_or_add_fn:
+    push rbx
+    push r12
+    xor r12, r12
+.loop:
+    cmp r12, [fn_count]
+    jae .add_new
+    imul rbx, r12, FN_SIZE
+    add rbx, [fn_table]
+    mov rdi, [rbx + FN.name_ptr]
+    mov rdx, [rbx + FN.name_len]
+    call str_eq
+    test eax, eax
+    jnz .found
+    inc r12
+    jmp .loop
+.found:
+    mov rax, r12
+    pop r12
+    pop rbx
+    ret
+.add_new:
+    cmp r12, FN_CAP - 1
+    jae .overflow
+    imul rbx, r12, FN_SIZE
+    add rbx, [fn_table]
+    mov [rbx + FN.name_ptr], rsi
+    mov [rbx + FN.name_len], rcx
+    mov dword [rbx + FN.text_off], 0
+    mov dword [rbx + FN.param_count], 0
+    mov dword [rbx + FN.ret_type], VAL_INT
+    mov dword [rbx + FN.defined], 0
+    mov dword [rbx + FN.call_count], 0
+    mov dword [rbx + FN.decl_off], 0
+    mov dword [rbx + FN.has_ret_type], 0
+    mov dword [rbx + FN.ret_nullable], 0
+    mov qword [rbx + FN.param_types], 0xFFFFFFFFFFFFFFFF
+    mov qword [rbx + FN.param_null], 0
+    inc qword [fn_count]
+    mov rax, r12
+    pop r12
+    pop rbx
+    ret
+.overflow:
+    lea rcx, [err_fn_full]
+    call fatal_error
+
+; ----------------------------------------------------------------------------
+; Reusable Control Getter & Setter Emitters (rbx = CTRL*)
+; ----------------------------------------------------------------------------
+
+; emit_ctrl_get_prop(rbx = CTRL*, eax = mode: 0=value/text, 1=checked, 2=index/selected)
+emit_ctrl_get_prop:
+    cmp eax, 1
+    je .g_chk
+    cmp eax, 2
+    je .g_sel
+    mov eax, [rbx + CTRL.kind]
+    cmp eax, CTRL_CHK
+    je .g_chk
+    cmp eax, CTRL_RADIO
+    je .g_chk
+    cmp eax, CTRL_BAR
+    je .g_bar
+    cmp eax, CTRL_SLIDER
+    je .g_slider
+    cmp eax, CTRL_SCROLL
+    je .g_scroll
+    cmp eax, CTRL_LIST
+    je .g_list
+    cmp eax, CTRL_COMBO
+    je .g_combo
+    cmp eax, CTRL_TAB
+    je .g_tab
+    cmp eax, CTRL_SPIN
+    je .g_spin
+    cmp eax, CTRL_LVIEW
+    je .g_lview
+    cmp eax, CTRL_HOTKEY
+    je .g_hotkey
+    cmp eax, CTRL_IP
+    je .g_ip
+    ; Text controls
+    mov cl, REG_RCX
+    movsxd rdx, dword [rbx + CTRL.index]
+    call emit_mov_reg_imm64
+    mov rcx, RT_GET_TEXT
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_STR
+    ret
+.g_sel:
+    mov eax, [rbx + CTRL.kind]
+    cmp eax, CTRL_COMBO
+    je .g_combo
+    cmp eax, CTRL_TAB
+    je .g_tab
+    cmp eax, CTRL_LVIEW
+    je .g_lview
+    jmp .g_list
+.g_chk:
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, 0x00F0
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageA
+    call emit_call_iat
+    mov dword [last_expr_type], VAL_INT
+    ret
+.g_bar:
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, 0x0408
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageA
+    call emit_call_iat
+    mov dword [last_expr_type], VAL_INT
+    ret
+.g_slider:
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, 0x0400
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageA
+    call emit_call_iat
+    mov dword [last_expr_type], VAL_INT
+    ret
+.g_scroll:
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, 2
+    call emit_mov_reg_imm64
+    mov rcx, IMP_GetScrollPos
+    call emit_call_iat
+    mov dword [last_expr_type], VAL_INT
+    ret
+.g_spin:
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, 0x0472
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageA
+    call emit_call_iat
+    lea rsi, [blob_sxd_eax]
+    mov rcx, blob_sxd_eax_end - blob_sxd_eax
+    call emit_bytes
+    mov dword [last_expr_type], VAL_INT
+    ret
+.g_hotkey:
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, 0x0402
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageA
+    call emit_call_iat
+    mov dword [last_expr_type], VAL_INT
+    ret
+.g_ip:
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov rcx, RT_IP_GET
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_STR
+    ret
+.g_combo:
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, 0x0147
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageA
+    call emit_call_iat
+    lea rsi, [blob_sxd_eax]
+    mov rcx, blob_sxd_eax_end - blob_sxd_eax
+    call emit_bytes
+    mov dword [last_expr_type], VAL_INT
+    ret
+.g_tab:
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, 0x130B
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageA
+    call emit_call_iat
+    lea rsi, [blob_sxd_eax]
+    mov rcx, blob_sxd_eax_end - blob_sxd_eax
+    call emit_bytes
+    mov dword [last_expr_type], VAL_INT
+    ret
+.g_lview:
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, 0x100C
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    mov rdx, -1
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    mov rdx, 2
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageA
+    call emit_call_iat
+    lea rsi, [blob_sxd_eax]
+    mov rcx, blob_sxd_eax_end - blob_sxd_eax
+    call emit_bytes
+    mov dword [last_expr_type], VAL_INT
+    ret
+.g_list:
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, 0x0188
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageA
+    call emit_call_iat
+    lea rsi, [blob_sxd_eax]
+    mov rcx, blob_sxd_eax_end - blob_sxd_eax
+    call emit_bytes
+    mov dword [last_expr_type], VAL_INT
+    ret
+
+; emit_ctrl_set_val(ecx = ctrl_idx, edx = ctrl_kind) — target RAX holds value, [last_expr_type] set
+emit_ctrl_set_val:
+    push r12
+    push r13
+    mov r12d, ecx               ; idx
+    mov r13d, edx               ; kind
+    cmp r13d, CTRL_BAR
+    je .s_bar
+    cmp r13d, CTRL_CHK
+    je .s_chk
+    cmp r13d, CTRL_RADIO
+    je .s_chk
+    cmp r13d, CTRL_SLIDER
+    je .s_slider
+    cmp r13d, CTRL_SCROLL
+    je .s_scroll
+    cmp r13d, CTRL_COMBO
+    je .s_combo
+    cmp r13d, CTRL_LIST
+    je .s_list
+    cmp r13d, CTRL_TAB
+    je .s_tab
+    cmp r13d, CTRL_SPIN
+    je .s_spin
+    cmp r13d, CTRL_HOTKEY
+    je .s_hotkey
+    cmp r13d, CTRL_IP
+    je .s_ip
+    ; Text control (lbl, btn, in, pass, memo, box, status, link)
+    call ensure_str
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    movsxd rdx, r12d
+    call emit_mov_reg_imm64
+    mov rcx, RT_SET_TEXT
+    call emit_call_rt
+    jmp .s_done
+.s_bar:
+    call ensure_int
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, 0x0402
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageA
+    call emit_call_iat
+    jmp .s_done
+.s_chk:
+    call ensure_int
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, 0x00F1
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageA
+    call emit_call_iat
+    jmp .s_done
+.s_slider:
+    call ensure_int
+    mov cl, REG_R9
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, 0x0405
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    mov rdx, 1
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageA
+    call emit_call_iat
+    jmp .s_done
+.s_scroll:
+    call ensure_int
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, 2
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    mov rdx, 1
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SetScrollPos
+    call emit_call_iat
+    jmp .s_done
+.s_combo:
+    call ensure_int
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, 0x014E
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageA
+    call emit_call_iat
+    jmp .s_done
+.s_list:
+    call ensure_int
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, 0x0186
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageA
+    call emit_call_iat
+    jmp .s_done
+.s_tab:
+    call ensure_int
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, 0x130C
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageA
+    call emit_call_iat
+    jmp .s_done
+.s_spin:
+    call ensure_int
+    mov cl, REG_R9
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, 0x0471
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageA
+    call emit_call_iat
+    jmp .s_done
+.s_hotkey:
+    call ensure_int
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, 0x0401
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageA
+    call emit_call_iat
+    jmp .s_done
+.s_ip:
+    call ensure_str
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_load_ctrl_hwnd
+    mov rcx, RT_IP_SET
+    call emit_call_rt
+.s_done:
+    pop r13
+    pop r12
+    ret
+
+; emit_ctrl_add_str(ecx = ctrl_idx, edx = ctrl_kind) — target RAX holds str ptr
+emit_ctrl_add_str:
+    push r12
+    push r13
+    mov r12d, ecx
+    mov r13d, edx
+    call ensure_str
+    cmp r13d, CTRL_COMBO
+    je .a_combo
+    cmp r13d, CTRL_TAB
+    je .a_tab
+    cmp r13d, CTRL_TREE
+    je .a_tree
+    cmp r13d, CTRL_LVIEW
+    je .a_lview
+    ; LISTBOX
+    mov cl, REG_R9
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, 0x0180
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageA
+    call emit_call_iat
+    jmp .a_done
+.a_combo:
+    mov cl, REG_R9
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, 0x0143
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageA
+    call emit_call_iat
+    jmp .a_done
+.a_tab:
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_load_ctrl_hwnd
+    mov rcx, RT_TAB_ADD
+    call emit_call_rt
+    jmp .a_done
+.a_tree:
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_load_ctrl_hwnd
+    mov rcx, RT_TREE_ADD
+    call emit_call_rt
+    jmp .a_done
+.a_lview:
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_load_ctrl_hwnd
+    mov rcx, RT_LVIEW_ADD
+    call emit_call_rt
+.a_done:
+    pop r13
+    pop r12
+    ret
+
+; ----------------------------------------------------------------------------
+; JS Expression Parser (Result in target RAX, type in [last_expr_type])
+; ----------------------------------------------------------------------------
+parse_expr:
+    jmp parse_nullish
+
+; Null-coalescing: lhs ?? rhs (unwraps T? safely to non-nullable T!)
+parse_nullish:
+    push r12
+    push r14
+    call parse_lor
+.loop:
+    call peek_type
+    cmp eax, TOK_QQ
+    jne .done
+    mov r14d, [last_expr_type]
+    call advance_tok
+    call emit_test_rax_rax
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    call parse_lor
+    mov rcx, r12
+    call patch_rel32_here
+    cmp r14d, VAL_NULL
+    je .keep_rhs_t
+    mov [last_expr_type], r14d
+.keep_rhs_t:
+    mov dword [last_expr_nullable], 0
+    jmp .loop
+.done:
+    pop r14
+    pop r12
+    ret
+
+parse_lor:
+    push r12
+    call parse_land
+.loop:
+    call peek_type
+    cmp eax, TOK_LOR
+    jne .done
+    call advance_tok
+    call ensure_int
+    call emit_save_rax_temp
+    mov r12d, eax
+    call parse_land
+    call ensure_int
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    lea rsi, [blob_lor]
+    mov rcx, blob_lor_end - blob_lor
+    call emit_bytes
+    mov dword [last_expr_type], VAL_INT
+    jmp .loop
+.done:
+    pop r12
+    ret
+
+parse_land:
+    push r12
+    call parse_bitor
+.loop:
+    call peek_type
+    cmp eax, TOK_LAND
+    jne .done
+    call advance_tok
+    call ensure_int
+    call emit_save_rax_temp
+    mov r12d, eax
+    call parse_bitor
+    call ensure_int
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    lea rsi, [blob_land]
+    mov rcx, blob_land_end - blob_land
+    call emit_bytes
+    mov dword [last_expr_type], VAL_INT
+    jmp .loop
+.done:
+    pop r12
+    ret
+
+parse_bitor:
+    push r12
+    call parse_bitxor
+.loop:
+    call peek_type
+    cmp eax, TOK_OR
+    jne .done
+    call advance_tok
+    call ensure_int
+    call emit_save_rax_temp
+    mov r12d, eax
+    call parse_bitxor
+    call ensure_int
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    lea rsi, [blob_bitor]
+    mov rcx, blob_bitor_end - blob_bitor
+    call emit_bytes
+    mov dword [last_expr_type], VAL_INT
+    jmp .loop
+.done:
+    pop r12
+    ret
+
+parse_bitxor:
+    push r12
+    call parse_bitand
+.loop:
+    call peek_type
+    cmp eax, TOK_XOR
+    jne .done
+    call advance_tok
+    call ensure_int
+    call emit_save_rax_temp
+    mov r12d, eax
+    call parse_bitand
+    call ensure_int
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    lea rsi, [blob_bitxor]
+    mov rcx, blob_bitxor_end - blob_bitxor
+    call emit_bytes
+    mov dword [last_expr_type], VAL_INT
+    jmp .loop
+.done:
+    pop r12
+    ret
+
+parse_bitand:
+    push r12
+    call parse_eq
+.loop:
+    call peek_type
+    cmp eax, TOK_AND
+    jne .done
+    call advance_tok
+    call ensure_int
+    call emit_save_rax_temp
+    mov r12d, eax
+    call parse_eq
+    call ensure_int
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    lea rsi, [blob_bitand]
+    mov rcx, blob_bitand_end - blob_bitand
+    call emit_bytes
+    mov dword [last_expr_type], VAL_INT
+    jmp .loop
+.done:
+    pop r12
+    ret
+
+parse_eq:
+    push r12
+    push r13
+    push r14
+    call parse_rel
+.loop:
+    call peek_type
+    cmp eax, TOK_EQ
+    je .op
+    cmp eax, TOK_NE
+    jne .done
+.op:
+    mov r13d, eax
+    mov r14d, [last_expr_type]
+    call advance_tok
+    call emit_save_rax_temp
+    mov r12d, eax
+    call parse_rel
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    ; If either side is null, compare raw 64-bit pointers/values directly (never dereference null!)
+    cmp r14d, VAL_NULL
+    je .raw_eq
+    cmp dword [last_expr_type], VAL_NULL
+    je .raw_eq
+    cmp r14d, VAL_STR
+    je .str_cmp
+    cmp dword [last_expr_type], VAL_STR
+    je .str_cmp_lhs_int
+.raw_eq:
+    call emit_cmp_rcx_rax
+    mov cl, CC_E
+    cmp r13d, TOK_EQ
+    je .setcc
+    mov cl, CC_NE
+.setcc:
+    call emit_setcc_rax
+    mov dword [last_expr_type], VAL_BOOL
+    mov dword [last_expr_nullable], 0
+    jmp .loop
+.str_cmp_lhs_int:
+    call emit_save_rax_temp
+    mov r12d, eax
+    mov rcx, RT_ITOA
+    call emit_call_rt
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RDX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    jmp .do_str_eq
+.str_cmp:
+    cmp dword [last_expr_type], VAL_STR
+    je .both_str
+    call push_temp
+    mov r12d, eax
+    mov ecx, eax
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_ITOA
+    call emit_call_rt
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    jmp .do_str_eq
+.both_str:
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+.do_str_eq:
+    mov rcx, RT_STR_EQ
+    call emit_call_rt
+    cmp r13d, TOK_NE
+    jne .str_eq_done
+    lea rsi, [blob_xor1]
+    mov rcx, blob_xor1_end - blob_xor1
+    call emit_bytes
+.str_eq_done:
+    mov dword [last_expr_type], VAL_BOOL
+    mov dword [last_expr_nullable], 0
+    jmp .loop
+.done:
+    pop r14
+    pop r13
+    pop r12
+    ret
+
+parse_rel:
+    push r12
+    push r13
+    call parse_add
+.loop:
+    call peek_type
+    cmp eax, TOK_LT
+    je .op
+    cmp eax, TOK_LE
+    je .op
+    cmp eax, TOK_GT
+    je .op
+    cmp eax, TOK_GE
+    jne .done
+.op:
+    mov r13d, eax
+    call advance_tok
+    call ensure_int
+    call emit_save_rax_temp
+    mov r12d, eax
+    call parse_add
+    call ensure_int
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    call emit_cmp_rcx_rax
+    cmp r13d, TOK_LT
+    je .cc_l
+    cmp r13d, TOK_LE
+    je .cc_le
+    cmp r13d, TOK_GT
+    je .cc_g
+    mov cl, CC_GE
+    jmp .emit_cc
+.cc_l:  mov cl, CC_L
+        jmp .emit_cc
+.cc_le: mov cl, CC_LE
+        jmp .emit_cc
+.cc_g:  mov cl, CC_G
+.emit_cc:
+    call emit_setcc_rax
+    mov dword [last_expr_type], VAL_INT
+    jmp .loop
+.done:
+    pop r13
+    pop r12
+    ret
+
+parse_add:
+    push r12
+    push r13
+    push r14
+    call parse_mul
+.loop:
+    call peek_type
+    cmp eax, TOK_PLUS
+    je .do_plus
+    cmp eax, TOK_MINUS
+    je .do_minus
+    jmp .done
+.do_plus:
+    mov r14d, [last_expr_type]
+    call advance_tok
+    call emit_save_rax_temp
+    mov r12d, eax
+    call parse_mul
+    cmp r14d, VAL_STR
+    je .concat
+    cmp dword [last_expr_type], VAL_STR
+    je .concat_lhs_int
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    lea rsi, [blob_add]
+    mov rcx, blob_add_end - blob_add
+    call emit_bytes
+    mov dword [last_expr_type], VAL_INT
+    jmp .loop
+.concat_lhs_int:
+    call emit_save_rax_temp
+    mov r13d, eax
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    mov rcx, RT_ITOA
+    call emit_call_rt
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RDX
+    mov edx, r13d
+    call emit_mov_reg_rbp
+    call pop_temp
+    call pop_temp
+    mov rcx, RT_STRCAT
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_STR
+    jmp .loop
+.concat:
+    cmp dword [last_expr_type], VAL_STR
+    je .concat_both_str
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_ITOA
+    call emit_call_rt
+.concat_both_str:
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    mov rcx, RT_STRCAT
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_STR
+    jmp .loop
+.do_minus:
+    call peek_tok
+    mov r14d, [rax + TOK.src_off]
+    call advance_tok
+    cmp dword [last_expr_nullable], 0
+    je .sub_nn1
+    mov edx, r14d
+    mov ecx, 1
+    call emit_err_null_deref
+.sub_nn1:
+    cmp dword [last_expr_type], VAL_STR
+    jne .sub_lhs_ok
+    mov edx, r14d
+    call emit_err_type_arith
+.sub_lhs_ok:
+    call ensure_int
+    call emit_save_rax_temp
+    mov r12d, eax
+    call parse_mul
+    cmp dword [last_expr_nullable], 0
+    je .sub_nn2
+    mov edx, r14d
+    mov ecx, 1
+    call emit_err_null_deref
+.sub_nn2:
+    cmp dword [last_expr_type], VAL_STR
+    jne .sub_rhs_ok
+    mov edx, r14d
+    call emit_err_type_arith
+.sub_rhs_ok:
+    call ensure_int
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    lea rsi, [blob_sub]
+    mov rcx, blob_sub_end - blob_sub
+    call emit_bytes
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .loop
+.done:
+    pop r14
+    pop r13
+    pop r12
+    ret
+
+parse_mul:
+    push r12
+    push r13
+    push r14
+    call parse_unary
+.loop:
+    call peek_tok
+    cmp edx, TOK_STAR
+    je .op
+    cmp edx, TOK_SLASH
+    je .op
+    cmp edx, TOK_PERCENT
+    jne .done
+.op:
+    mov r13d, edx
+    mov r14d, [rax + TOK.src_off]
+    call advance_tok
+    cmp dword [last_expr_nullable], 0
+    je .mul_nn1
+    mov edx, r14d
+    mov ecx, 1
+    call emit_err_null_deref
+.mul_nn1:
+    cmp dword [last_expr_type], VAL_STR
+    jne .mul_lhs_ok
+    mov edx, r14d
+    call emit_err_type_arith
+.mul_lhs_ok:
+    call ensure_int
+    call emit_save_rax_temp
+    mov r12d, eax
+    ; Compile-time check E0309: division or modulo by literal 0!
+    cmp r13d, TOK_STAR
+    je .mul_parse_rhs
+    call peek_tok
+    cmp edx, TOK_INT
+    jne .mul_parse_rhs
+    cmp qword [rax + TOK.ival], 0
+    jne .mul_parse_rhs
+    push rax
+    call diag_reset_req
+    pop rax
+    mov dword [diag_req_sev], 1
+    lea rcx, [ec_E0309]
+    mov [diag_req_code], rcx
+    lea rcx, [em_div_zero]
+    mov [diag_req_msg], rcx
+    mov ecx, [rax + TOK.src_off]
+    mov [diag_req_off], ecx
+    mov ecx, [rax + TOK.span]
+    mov [diag_req_span], ecx
+    lea rcx, [el_div_zero]
+    mov [diag_req_label], rcx
+    lea rcx, [eh_div_zero]
+    mov [diag_req_help], rcx
+    call diag_emit
+.mul_parse_rhs:
+    call parse_unary
+    cmp dword [last_expr_nullable], 0
+    je .mul_nn2
+    mov edx, r14d
+    mov ecx, 1
+    call emit_err_null_deref
+.mul_nn2:
+    cmp dword [last_expr_type], VAL_STR
+    jne .mul_rhs_ok
+    mov edx, r14d
+    call emit_err_type_arith
+.mul_rhs_ok:
+    call ensure_int
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    cmp r13d, TOK_STAR
+    je .do_mul
+    cmp r13d, TOK_SLASH
+    je .do_div
+    lea rsi, [blob_mod]
+    mov rcx, blob_mod_end - blob_mod
+    call emit_bytes
+    jmp .next
+.do_mul:
+    lea rsi, [blob_mul]
+    mov rcx, blob_mul_end - blob_mul
+    call emit_bytes
+    jmp .next
+.do_div:
+    lea rsi, [blob_div]
+    mov rcx, blob_div_end - blob_div
+    call emit_bytes
+.next:
+    mov dword [last_expr_type], VAL_INT
+    jmp .loop
+.done:
+    pop r14
+    pop r13
+    pop r12
+    ret
+
+parse_unary:
+    call peek_type
+    cmp eax, TOK_MINUS
+    je .neg
+    cmp eax, TOK_BANG
+    je .not
+    jmp parse_postfix
+.neg:
+    call advance_tok
+    call parse_unary
+    call ensure_int
+    lea rsi, [blob_neg]
+    mov rcx, blob_neg_end - blob_neg
+    call emit_bytes
+    mov dword [last_expr_type], VAL_INT
+    ret
+.not:
+    call advance_tok
+    call parse_unary
+    call ensure_int
+    lea rsi, [blob_not]
+    mov rcx, blob_not_end - blob_not
+    call emit_bytes
+    mov dword [last_expr_type], VAL_INT
+    ret
+
+; Postfix indexing [i] and properties/methods (.length, .size, .push, .pop, .get, .set, .has, .delete, .clear)
+parse_postfix:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    call parse_primary
+.pf_lp:
+    call peek_tok
+    cmp edx, TOK_LBRACK
+    je .pf_index
+    cmp edx, TOK_DOT
+    jne .pf_done
+
+    ; Member access on expr: reject nullable dereference at compile time (E0316)!
+    mov r15d, [rax + TOK.src_off]
+    cmp dword [last_expr_nullable], 0
+    je .pf_dot_ok
+    mov edx, r15d
+    mov ecx, 1
+    call emit_err_null_deref
+.pf_dot_ok:
+    call advance_tok
+    call peek_tok
+    cmp edx, TOK_IDENT
+    jne .pf_syn
+    mov r12, [rax + TOK.ptr]
+    mov r13, [rax + TOK.len]
+    mov r14d, [rax + TOK.src_off]
+    call advance_tok
+
+    ; Dispatch by receiver type: VAL_ARRAY, VAL_MAP, or string
+    cmp dword [last_expr_type], VAL_ARRAY
+    je .pf_arr
+    cmp dword [last_expr_type], VAL_MAP
+    je .pf_map
+
+    ; String .length
+    ident_is r12, r13, js_length
+    jz .pf_bad_mem
+    call ensure_str
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, IMP_lstrlenA
+    call emit_call_iat
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .pf_lp
+
+; --- Array indexing: arr[idx] ---
+.pf_index:
+    mov r15d, [rax + TOK.src_off]
+    cmp dword [last_expr_nullable], 0
+    je .pfi_nn
+    mov edx, r15d
+    mov ecx, 1
+    call emit_err_null_deref
+.pfi_nn:
+    call advance_tok            ; consume '['
+    call emit_save_rax_temp
+    mov r12d, eax               ; temp slot for array handle
+    call parse_expr
+    call ensure_int
+    mov ecx, TOK_RBRACK
+    call expect_tok
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    mov rcx, RT_ARR_GET
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .pf_lp
+
+; --- Array members: .length, .push(v), .pop(), .clear() ---
+.pf_arr:
+    ident_is r12, r13, js_length
+    jnz .pfa_len
+    ident_is r12, r13, js_size
+    jnz .pfa_len
+    ident_is r12, r13, js_push
+    jnz .pfa_push
+    ident_is r12, r13, js_pop
+    jnz .pfa_pop
+    ident_is r12, r13, js_clear
+    jnz .pfa_clear
+    jmp .pf_bad_mem
+
+.pfa_len:
+    ; mov rax, [rax]  (len is at offset 0 of array/map header!)
+    mov al, 0x48
+    call emit_b
+    mov al, 0x8B
+    call emit_b
+    mov al, 0x00
+    call emit_b
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .pf_lp
+
+.pfa_push:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call emit_save_rax_temp
+    mov r12d, eax
+    call parse_expr
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    mov rcx, RT_ARR_PUSH
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .pf_lp
+
+.pfa_pop:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_ARR_POP
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .pf_lp
+
+.pfa_clear:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    ; mov qword [rax], 0  (48 C7 00 00 00 00 00)
+    mov al, 0x48
+    call emit_b
+    mov al, 0xC7
+    call emit_b
+    mov al, 0x00
+    call emit_b
+    xor eax, eax
+    call emit_d
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .pf_lp
+
+; --- Map members: .size/.length, .set(k, v), .get(k), .has(k), .delete(k)/.remove(k), .clear() ---
+.pf_map:
+    ident_is r12, r13, js_size
+    jnz .pfa_len
+    ident_is r12, r13, js_length
+    jnz .pfa_len
+    ident_is r12, r13, js_set
+    jnz .pfm_set
+    ident_is r12, r13, js_get
+    jnz .pfm_get
+    ident_is r12, r13, js_has
+    jnz .pfm_has
+    ident_is r12, r13, js_delete
+    jnz .pfm_del
+    ident_is r12, r13, js_remove
+    jnz .pfm_del
+    ident_is r12, r13, js_clear
+    jnz .pfa_clear
+    jmp .pf_bad_mem
+
+.pfm_set:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call emit_save_rax_temp
+    mov r12d, eax               ; map
+    call parse_expr
+    call ensure_str
+    call emit_save_rax_temp
+    mov r13d, eax               ; key
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RDX
+    mov edx, r13d
+    call emit_mov_reg_rbp
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    call pop_temp
+    mov rcx, RT_MAP_SET
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .pf_lp
+
+.pfm_get:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call emit_save_rax_temp
+    mov r12d, eax
+    call parse_expr
+    call ensure_str
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    mov rcx, RT_MAP_GET
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .pf_lp
+
+.pfm_has:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call emit_save_rax_temp
+    mov r12d, eax
+    call parse_expr
+    call ensure_str
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    mov rcx, RT_MAP_HAS
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_BOOL
+    mov dword [last_expr_nullable], 0
+    jmp .pf_lp
+
+.pfm_del:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call emit_save_rax_temp
+    mov r12d, eax
+    call parse_expr
+    call ensure_str
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    mov rcx, RT_MAP_DEL
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .pf_lp
+
+.pf_bad_mem:
+    call emit_err_bad_member
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .pf_lp
+.pf_syn:
+    call diag_syntax_fatal
+.pf_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; Primary JS expressions: literals, parens, DOM properties, JS builtins, variables, calls
+parse_primary:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    mov dword [last_expr_nullable], 0
+    call peek_tok
+    cmp edx, TOK_INT
+    je .lit_int
+    cmp edx, KW_TRUE
+    je .lit_true
+    cmp edx, KW_FALSE
+    je .lit_false
+    cmp edx, KW_NULL
+    je .lit_null
+    cmp edx, TOK_STR
+    je .lit_str
+    cmp edx, TOK_LBRACK
+    je .lit_array
+    cmp edx, TOK_LBRACE
+    je .lit_map
+    cmp edx, TOK_LPAREN
+    je .paren
+    cmp edx, TOK_IDENT
+    je .ident_expr
+
+    call diag_syntax_fatal
+    jmp .done
+
+.lit_int:
+    mov rdx, [rax + TOK.ival]
+    call advance_tok
+    mov cl, REG_RAX
+    call emit_mov_reg_imm64
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+
+.lit_true:
+    call advance_tok
+    mov cl, REG_RAX
+    mov rdx, 1
+    call emit_mov_reg_imm64
+    mov dword [last_expr_type], VAL_BOOL
+    jmp .done
+
+.lit_false:
+    call advance_tok
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov dword [last_expr_type], VAL_BOOL
+    jmp .done
+
+.lit_null:
+    call advance_tok
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov dword [last_expr_type], VAL_NULL
+    mov dword [last_expr_nullable], 1
+    jmp .done
+
+; Array literal: [e1, e2, ...] -> returns array handle (VAL_ARRAY)
+.lit_array:
+    call advance_tok            ; consume '['
+    mov rcx, RT_ARR_NEW
+    call emit_call_rt
+    call emit_save_rax_temp
+    mov r12d, eax               ; temp slot for array handle
+    call peek_type
+    cmp eax, TOK_RBRACK
+    je .arr_lit_end
+.arr_lit_lp:
+    call parse_expr
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    mov rcx, RT_ARR_PUSH
+    call emit_call_rt
+    call peek_type
+    cmp eax, TOK_COMMA
+    jne .arr_lit_end
+    call advance_tok
+    call peek_type
+    cmp eax, TOK_RBRACK
+    je .arr_lit_end
+    jmp .arr_lit_lp
+.arr_lit_end:
+    mov ecx, TOK_RBRACK
+    call expect_tok
+    mov cl, REG_RAX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    mov dword [last_expr_type], VAL_ARRAY
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+; Map literal: {} -> returns map handle (VAL_MAP)
+.lit_map:
+    call advance_tok            ; consume '{'
+    mov ecx, TOK_RBRACE
+    call expect_tok
+    mov rcx, RT_MAP_NEW
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_MAP
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.lit_str:
+    mov rsi, [rax + TOK.ptr]
+    mov rcx, [rax + TOK.len]
+    call advance_tok
+    call rdata_add_cstr
+    mov cl, REG_RAX
+    mov rdx, rax
+    call emit_lea_rdata
+    mov dword [last_expr_type], VAL_STR
+    jmp .done
+
+.paren:
+    call advance_tok
+    call parse_expr
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    jmp .done
+
+.ident_expr:
+    mov r12, [rax + TOK.ptr]
+    mov r13, [rax + TOK.len]
+    mov r14d, [rax + TOK.src_off]
+    call advance_tok
+
+    ; Check if followed by '(' -> builtin or user function call!
+    call peek_type
+    cmp eax, TOK_LPAREN
+    je .call_ident
+
+    ; Check if followed by '.' -> Math.random, Date.now, ctrl.prop, or var.length!
+    cmp eax, TOK_DOT
+    jne .plain_var
+
+    ; Check Math.random(max)
+    ident_is r12, r13, js_Math
+    jz .chk_Date
+    call advance_tok            ; consume '.'
+    call peek_tok
+    cmp edx, TOK_IDENT
+    jne .bad_syntax
+    mov r12, [rax + TOK.ptr]
+    mov r13, [rax + TOK.len]
+    mov r14d, [rax + TOK.src_off]
+    call advance_tok
+    ident_is r12, r13, js_random
+    jnz .bi_random
+    call emit_err_bad_member
+    jmp .done
+
+.chk_Date:
+    ident_is r12, r13, js_Date
+    jz .chk_mem_mod
+    call advance_tok
+    call peek_tok
+    cmp edx, TOK_IDENT
+    jne .bad_syntax
+    mov r12, [rax + TOK.ptr]
+    mov r13, [rax + TOK.len]
+    mov r14d, [rax + TOK.src_off]
+    call advance_tok
+    ident_is r12, r13, js_now
+    jnz .bi_ticks
+    call emit_err_bad_member
+    jmp .done
+
+; Memory Module: mem.alloc(n), mem.free(p), mem.copy(d,s,n), mem.read8/write8/read64/write64, mem.allocs()
+.chk_mem_mod:
+    ident_is r12, r13, js_mem
+    jz .chk_ctrl_read
+    call advance_tok            ; consume '.'
+    call peek_tok
+    cmp edx, TOK_IDENT
+    jne .bad_syntax
+    mov r12, [rax + TOK.ptr]
+    mov r13, [rax + TOK.len]
+    mov r14d, [rax + TOK.src_off]
+    call advance_tok
+
+    ident_is r12, r13, js_alloc
+    jnz .mem_alloc
+    ident_is r12, r13, js_free
+    jnz .mem_free
+    ident_is r12, r13, js_copy
+    jnz .mem_copy
+    ident_is r12, r13, js_read8
+    jnz .mem_read8
+    ident_is r12, r13, js_write8
+    jnz .mem_write8
+    ident_is r12, r13, js_read64
+    jnz .mem_read64
+    ident_is r12, r13, js_write64
+    jnz .mem_write64
+    ident_is r12, r13, js_allocs
+    jnz .mem_allocs
+    call emit_err_bad_member
+    jmp .done
+
+.mem_alloc:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_MEM_ALLOC
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_PTR
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.mem_free:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_MEM_FREE
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.mem_copy:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    call emit_save_rax_temp
+    mov r12d, eax               ; dst
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call emit_save_rax_temp
+    mov r13d, eax               ; src
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RDX
+    mov edx, r13d
+    call emit_mov_reg_rbp
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    call pop_temp
+    mov rcx, RT_MEM_COPY
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.mem_read8:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    call emit_save_rax_temp
+    mov r12d, eax
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    mov rcx, RT_MEM_READ8
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.mem_write8:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    call emit_save_rax_temp
+    mov r12d, eax
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    mov r13d, eax
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RDX
+    mov edx, r13d
+    call emit_mov_reg_rbp
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    call pop_temp
+    mov rcx, RT_MEM_WRITE8
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.mem_read64:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    call emit_save_rax_temp
+    mov r12d, eax
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    mov rcx, RT_MEM_READ64
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.mem_write64:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    call emit_save_rax_temp
+    mov r12d, eax
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    mov r13d, eax
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RDX
+    mov edx, r13d
+    call emit_mov_reg_rbp
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    call pop_temp
+    mov rcx, RT_MEM_WRITE64
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.mem_allocs:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RAX
+    mov rdx, G_MEM_ALLOCS
+    call emit_mov_reg_data
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.chk_ctrl_read:
+    ; Check if ident is a registered HTML control id!
+    mov rsi, r12
+    mov rcx, r13
+    call find_ctrl
+    test rax, rax
+    jz .plain_var               ; not a control -> load var and let parse_postfix handle .length!
+    mov rbx, rax                ; CTRL*
+    call advance_tok            ; consume '.'
+    call peek_tok
+    cmp edx, TOK_IDENT
+    jne .bad_syntax
+    mov r12, [rax + TOK.ptr]
+    mov r13, [rax + TOK.len]
+    mov r14d, [rax + TOK.src_off]
+    call advance_tok
+
+    ident_is r12, r13, js_checked
+    jnz .cr_chk
+    ident_is r12, r13, js_index
+    jnz .cr_sel
+    ident_is r12, r13, js_selected
+    jnz .cr_sel
+    ident_is r12, r13, js_selectedIndex
+    jnz .cr_sel
+    ident_is r12, r13, ha_text
+    jnz .cr_val
+    ident_is r12, r13, ha_value
+    jnz .cr_val
+    ; E0305: Unknown property on control!
+    call emit_err_bad_member
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+.cr_val:
+    xor eax, eax
+    call emit_ctrl_get_prop
+    jmp .done
+.cr_chk:
+    mov eax, 1
+    call emit_ctrl_get_prop
+    jmp .done
+.cr_sel:
+    mov eax, 2
+    call emit_ctrl_get_prop
+    jmp .done
+
+.plain_var:
+    mov rsi, r12
+    mov rcx, r13
+    call find_sym
+    test rax, rax
+    jz .undef_var
+    mov rbx, rax
+    call emit_load_sym
+    jmp .done
+
+.undef_var:
+    call emit_err_undef_var
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+
+; --- Built-in & User Function Calls ---
+.call_ident:
+    ; Check JS built-in global functions
+    ident_is r12, r13, js_alert
+    jnz .bi_alert
+    ident_is r12, r13, js_confirm
+    jnz .bi_confirm
+    ident_is r12, r13, js_print
+    jnz .bi_print
+    ident_is r12, r13, js_openFile
+    jnz .bi_openfile
+    ident_is r12, r13, js_saveFile
+    jnz .bi_savefile
+    ident_is r12, r13, js_pickColor
+    jnz .bi_pickcolor
+    ident_is r12, r13, js_readFile
+    jnz .bi_readfile
+    ident_is r12, r13, js_writeFile
+    jnz .bi_writefile
+    ident_is r12, r13, js_openUrl
+    jnz .bi_openurl
+    ident_is r12, r13, js_openPath
+    jnz .bi_openurl
+    ident_is r12, r13, js_beep
+    jnz .bi_beep
+    ident_is r12, r13, js_close
+    jnz .bi_close
+    ident_is r12, r13, js_exit
+    jnz .bi_exit
+    ident_is r12, r13, js_stopTimer
+    jnz .bi_stoptimer
+    ident_is r12, r13, js_Number
+    jnz .bi_number
+    ident_is r12, r13, js_parseInt
+    jnz .bi_number
+    ident_is r12, r13, js_String
+    jnz .bi_string
+    ident_is r12, r13, js_len
+    jnz .bi_len
+    ident_is r12, r13, js_random
+    jnz .bi_random
+    ident_is r12, r13, js_ticks
+    jnz .bi_ticks
+
+    ; User function call
+    call advance_tok            ; consume '('
+    mov rsi, r12
+    mov rcx, r13
+    call find_or_add_fn
+    mov rbx, rax                ; fn_idx
+    ; Record call_count++ and first call site offset if forward ref
+    imul r15, rbx, FN_SIZE
+    add r15, [fn_table]
+    inc dword [r15 + FN.call_count]
+    cmp dword [r15 + FN.defined], 0
+    jne .fn_has_off
+    cmp dword [r15 + FN.decl_off], 0
+    jne .fn_has_off
+    mov [r15 + FN.decl_off], r14d
+.fn_has_off:
+    xor r12d, r12d
+    sub rsp, 64
+    call peek_type
+    cmp eax, TOK_RPAREN
+    je .args_done
+.arg_loop:
+    cmp r12d, 8
+    jae .too_many_args
+    call parse_expr
+    mov eax, [last_expr_type]
+    mov byte [rsp + 32 + r12], al
+    mov eax, [last_expr_nullable]
+    mov byte [rsp + 40 + r12], al
+    call emit_save_rax_temp
+    mov [rsp + r12*4], eax
+    inc r12d
+    call peek_type
+    cmp eax, TOK_COMMA
+    jne .args_done
+    call advance_tok
+    jmp .arg_loop
+.args_done:
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    ; Compile-time arity check (E0304) & parameter type/null-safety check (E0313/E0315/E0316)!
+    cmp dword [r15 + FN.defined], 0
+    je .arity_ok
+    cmp r12d, [r15 + FN.param_count]
+    je .chk_arg_types
+    call diag_reset_req
+    mov dword [diag_req_sev], 1
+    lea rax, [ec_E0304]
+    mov [diag_req_code], rax
+    lea rax, [em_arg_count]
+    mov [diag_req_msg], rax
+    mov rax, [r15 + FN.name_ptr]
+    mov [diag_req_subj_ptr], rax
+    mov rax, [r15 + FN.name_len]
+    mov [diag_req_subj_len], rax
+    mov [diag_req_off], r14d
+    mov eax, dword [r15 + FN.name_len]
+    mov [diag_req_span], eax
+    lea rax, [el_arg_count]
+    mov [diag_req_label], rax
+    mov ecx, [r15 + FN.decl_off]
+    call offset_to_line
+    mov [diag_req_note_line], eax
+    lea rax, [en_fn_def_at]
+    mov [diag_req_note], rax
+    lea rax, [eh_arg_count]
+    mov [diag_req_help], rax
+    call diag_emit
+    jmp .arity_ok
+.chk_arg_types:
+    xor r13d, r13d
+.cat_lp:
+    cmp r13d, r12d
+    jae .arity_ok
+    movzx ecx, byte [r15 + FN.param_types + r13]
+    cmp ecx, VAL_ANY
+    je .cat_nx
+    movzx edx, byte [rsp + 32 + r13]
+    movzx eax, byte [rsp + 40 + r13]
+    ; Null safety check on parameter
+    test eax, eax
+    jz .cat_type
+    cmp byte [r15 + FN.param_null + r13], 0
+    jne .cat_type
+    cmp edx, VAL_NULL
+    je .cat_e315
+    push r13
+    mov edx, r14d
+    mov ecx, dword [r15 + FN.name_len]
+    call emit_err_null_deref
+    pop r13
+    jmp .cat_nx
+.cat_e315:
+    push r13
+    mov edx, r14d
+    mov ecx, dword [r15 + FN.name_len]
+    call emit_err_null_nonnull
+    pop r13
+    jmp .cat_nx
+.cat_type:
+    call types_compatible
+    test eax, eax
+    jnz .cat_nx
+    push r13
+    mov edx, r14d
+    mov ecx, dword [r15 + FN.name_len]
+    call emit_err_arg_type
+    pop r13
+.cat_nx:
+    inc r13d
+    jmp .cat_lp
+.arity_ok:
+    mov r13d, r12d
+.load_stack_args:
+    cmp r13d, 4
+    jle .load_reg_args
+    dec r13d
+    mov cl, REG_RAX
+    mov edx, [rsp + r13*4]
+    call emit_mov_reg_rbp
+    mov eax, r13d
+    sub eax, 4
+    shl eax, 3
+    add eax, 0x20
+    mov ecx, eax
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg
+    jmp .load_stack_args
+.load_reg_args:
+    cmp r12d, 4
+    jl .chk_a3
+    mov cl, REG_R9
+    mov edx, [rsp + 12]
+    call emit_mov_reg_rbp
+.chk_a3:
+    cmp r12d, 3
+    jl .chk_a2
+    mov cl, REG_R8
+    mov edx, [rsp + 8]
+    call emit_mov_reg_rbp
+.chk_a2:
+    cmp r12d, 2
+    jl .chk_a1
+    mov cl, REG_RDX
+    mov edx, [rsp + 4]
+    call emit_mov_reg_rbp
+.chk_a1:
+    cmp r12d, 1
+    jl .do_ucall
+    mov cl, REG_RCX
+    mov edx, [rsp + 0]
+    call emit_mov_reg_rbp
+.do_ucall:
+    mov ecx, r12d
+.pop_temps:
+    test ecx, ecx
+    jz .emit_ucall
+    push rcx
+    call pop_temp
+    pop rcx
+    dec ecx
+    jmp .pop_temps
+.emit_ucall:
+    add rsp, 64
+    mov rcx, rbx
+    call emit_call_fn
+    imul rax, rbx, FN_SIZE
+    add rax, [fn_table]
+    mov edx, [rax + FN.ret_type]
+    mov [last_expr_type], edx
+    mov edx, [rax + FN.ret_nullable]
+    mov [last_expr_nullable], edx
+    jmp .done
+
+.too_many_args:
+    add rsp, 64
+    mov edx, r14d
+    lea rcx, [err_too_many_args]
+    call fatal_error_line
+
+; --- Builtin implementations ---
+.bi_alert:
+    call advance_tok            ; '('
+    call parse_expr
+    call ensure_str
+    call emit_save_rax_temp
+    mov r12d, eax
+    call peek_type
+    cmp eax, TOK_COMMA
+    jne .al_def
+    call advance_tok
+    call parse_expr
+    call ensure_str
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    jmp .al_go
+.al_def:
+    mov cl, REG_RDX
+    mov rdx, [off_s_app]
+    call emit_lea_rdata
+.al_go:
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    mov rcx, RT_MSG_BOX
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+
+.bi_confirm:
+    call advance_tok            ; '('
+    call parse_expr
+    call ensure_str
+    call emit_save_rax_temp
+    mov r12d, eax
+    call peek_type
+    cmp eax, TOK_COMMA
+    jne .cf_def
+    call advance_tok
+    call parse_expr
+    call ensure_str
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    jmp .cf_go
+.cf_def:
+    mov cl, REG_RDX
+    mov rdx, [off_s_app]
+    call emit_lea_rdata
+.cf_go:
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    mov rcx, RT_ASK_BOX
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+
+.bi_print:
+    call advance_tok
+    call parse_expr
+    call ensure_str
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_PRINT_STR
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+
+.bi_openfile:
+    call advance_tok
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov rcx, RT_OPEN_FILE_DLG
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_STR
+    jmp .done
+
+.bi_savefile:
+    call advance_tok
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov rcx, RT_SAVE_FILE_DLG
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_STR
+    jmp .done
+
+.bi_pickcolor:
+    call advance_tok
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov rcx, RT_PICK_COLOR_DLG
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+
+.bi_readfile:
+    call advance_tok
+    call parse_expr
+    call ensure_str
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_READ_FILE
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_STR
+    jmp .done
+
+.bi_writefile:
+    call advance_tok
+    call parse_expr
+    call ensure_str
+    call emit_save_rax_temp
+    mov r12d, eax
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_str
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    mov rcx, RT_WRITE_FILE
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+
+.bi_openurl:
+    call advance_tok
+    call parse_expr
+    call ensure_str
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_SHELL_OPEN
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+
+.bi_beep:
+    call advance_tok
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_MessageBeep
+    call emit_call_iat
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+
+.bi_close:
+    call advance_tok
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov rdx, G_HWND
+    call emit_mov_reg_data
+    mov rcx, IMP_DestroyWindow
+    call emit_call_iat
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+
+.bi_exit:
+    call advance_tok
+    call peek_type
+    cmp eax, TOK_RPAREN
+    je .ex_0
+    call parse_expr
+    call ensure_int
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    jmp .ex_go
+.ex_0:
+    mov cl, REG_RCX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+.ex_go:
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov rcx, IMP_ExitProcess
+    call emit_call_iat
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+
+.bi_stoptimer:
+    call advance_tok
+    call peek_type
+    cmp eax, TOK_RPAREN
+    je .st_1
+    call parse_expr
+    call ensure_int
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    jmp .st_go
+.st_1:
+    mov cl, REG_RDX
+    mov rdx, 1
+    call emit_mov_reg_imm64
+.st_go:
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov rdx, G_HWND
+    call emit_mov_reg_data
+    mov rcx, IMP_KillTimer
+    call emit_call_iat
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+
+.bi_number:
+    call advance_tok
+    call parse_expr
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    call ensure_int
+    jmp .done
+
+.bi_string:
+    call advance_tok
+    call parse_expr
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    call ensure_str
+    jmp .done
+
+.bi_len:
+    call advance_tok
+    call parse_expr
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    call ensure_str
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, IMP_lstrlenA
+    call emit_call_iat
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+
+.bi_random:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call peek_type
+    cmp eax, TOK_RPAREN
+    je .rnd_def
+    call parse_expr
+    call ensure_int
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    jmp .rnd_go
+.rnd_def:
+    mov cl, REG_RCX
+    mov rdx, 100
+    call emit_mov_reg_imm64
+.rnd_go:
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov rcx, RT_RAND
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+
+.bi_ticks:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov rcx, IMP_GetTickCount64
+    call emit_call_iat
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+
+.bad_syntax:
+    call peek_tok
+    call diag_syntax_fatal
+
+.done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; ----------------------------------------------------------------------------
+; JS Statement & Block Parser
+; ----------------------------------------------------------------------------
+parse_block_or_stmt:
+    call peek_type
+    cmp eax, TOK_LBRACE
+    je parse_block
+    jmp parse_stmt
+
+parse_block:
+    push r12
+    xor r12d, r12d              ; terminated flag (after return) for W0107
+    mov ecx, TOK_LBRACE
+    call expect_tok
+.loop:
+    call skip_semi
+    call peek_type
+    cmp eax, TOK_RBRACE
+    je .done
+    cmp eax, TOK_EOF
+    je .eof_err
+    test r12d, r12d
+    jz .not_unreach
+    ; W0107: Unreachable code after return!
+    call peek_tok
+    push rax
+    call diag_reset_req
+    pop rax
+    mov dword [diag_req_sev], 0
+    lea rcx, [wc_W0107]
+    mov [diag_req_code], rcx
+    lea rcx, [wm_unreachable]
+    mov [diag_req_msg], rcx
+    mov ecx, [rax + TOK.src_off]
+    mov [diag_req_off], ecx
+    mov ecx, [rax + TOK.span]
+    mov [diag_req_span], ecx
+    lea rcx, [el_unreachable]
+    mov [diag_req_label], rcx
+    lea rcx, [wh_unreachable]
+    mov [diag_req_help], rcx
+    call diag_emit
+    xor r12d, r12d              ; warn once per unreachable block
+.not_unreach:
+    call peek_type
+    cmp eax, KW_RETURN
+    jne .do_st
+    mov r12d, 1
+.do_st:
+    call parse_stmt
+    jmp .loop
+.done:
+    call advance_tok
+    pop r12
+    ret
+.eof_err:
+    call peek_tok
+    call diag_syntax_fatal
+    pop r12
+    ret
+
+parse_stmt:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    call skip_semi
+    call peek_tok
+    cmp edx, KW_LET
+    je .stmt_let
+    cmp edx, KW_VAR
+    je .stmt_let
+    cmp edx, KW_CONST
+    je .stmt_let
+    cmp edx, KW_FUNCTION
+    je .stmt_fn
+    cmp edx, KW_IF
+    je .stmt_if
+    cmp edx, KW_WHILE
+    je .stmt_while
+    cmp edx, KW_FOR
+    je .stmt_for
+    cmp edx, KW_RETURN
+    je .stmt_ret
+    cmp edx, KW_IMPORT
+    je .stmt_import
+    cmp edx, TOK_IDENT
+    je .stmt_ident
+
+    call parse_expr
+    call skip_semi
+    jmp .done
+
+; import "module.wt"; (already loaded in Phase 1 before this script!)
+.stmt_import:
+    call advance_tok
+    mov ecx, TOK_STR
+    call expect_tok
+    call skip_semi
+    jmp .done
+
+.stmt_fn:
+    call parse_fn_def
+    jmp .done
+
+; let / var / const name [: type[?]] = expr;
+.stmt_let:
+    xor r15d, r15d
+    cmp edx, KW_CONST
+    jne .let_not_const
+    mov r15d, 1
+.let_not_const:
+    call advance_tok
+    call peek_tok
+    cmp edx, TOK_IDENT
+    jne .err_ident
+    mov r12, [rax + TOK.ptr]
+    mov r13, [rax + TOK.len]
+    mov r14d, [rax + TOK.src_off]
+    call advance_tok
+
+    ; Optional TypeScript-style type annotation (: int | string | bool | array | map | ptr + optional ?)
+    mov dword [cur_decl_has_type], 0
+    mov dword [cur_decl_nullable], 0
+    call peek_type
+    cmp eax, TOK_COLON
+    jne .let_no_type
+    call advance_tok
+    call parse_type_annot       ; eax = VAL_*, edx = is_nullable
+    mov [cur_decl_type], eax
+    mov [cur_decl_nullable], edx
+    mov dword [cur_decl_has_type], 1
+.let_no_type:
+    mov ecx, TOK_ASSIGN
+    call expect_tok
+    push r15
+    push qword [cur_decl_has_type]
+    push qword [cur_decl_type]
+    push qword [cur_decl_nullable]
+    call parse_expr
+    pop qword [cur_decl_nullable]
+    pop qword [cur_decl_type]
+    pop qword [cur_decl_has_type]
+    pop r15
+
+    ; Compile-time Type Safety & Null Safety checks!
+    cmp dword [cur_decl_has_type], 0
+    je .let_inferred
+
+    ; Explicit annotation: check null safety first
+    cmp dword [last_expr_type], VAL_NULL
+    jne .let_chk_nl_var
+    cmp dword [cur_decl_nullable], 0
+    jne .let_type_ok
+    mov edx, r14d
+    mov ecx, r13d
+    call emit_err_null_nonnull
+    jmp .let_type_ok
+.let_chk_nl_var:
+    cmp dword [last_expr_nullable], 0
+    je .let_chk_compat
+    cmp dword [cur_decl_nullable], 0
+    jne .let_chk_compat
+    mov edx, r14d
+    mov ecx, r13d
+    call emit_err_null_deref
+.let_chk_compat:
+    mov ecx, [cur_decl_type]
+    mov edx, [last_expr_type]
+    call types_compatible
+    test eax, eax
+    jnz .let_type_ok
+    mov edx, r14d
+    mov ecx, r13d
+    call emit_err_type_mis
+.let_type_ok:
+    mov edx, [cur_decl_type]
+    jmp .let_do_add
+
+.let_inferred:
+    ; Bare `let x = null;` without `: T?` is a compile-time null-safety error (E0315)!
+    cmp dword [last_expr_type], VAL_NULL
+    jne .let_inf_ok
+    mov edx, r14d
+    mov ecx, r13d
+    call emit_err_null_nonnull
+    mov dword [cur_decl_nullable], 1
+    mov edx, VAL_INT
+    jmp .let_do_add
+.let_inf_ok:
+    mov eax, [last_expr_nullable]
+    mov [cur_decl_nullable], eax
+    mov edx, [last_expr_type]
+
+.let_do_add:
+    push rdx
+    mov rsi, r12
+    mov rcx, r13
+    call find_sym_in_cur_scope
+    pop rdx
+    test rax, rax
+    jnz .let_reuse
+    mov [cur_decl_const], r15d
+    mov [cur_decl_off], r14d
+    mov dword [cur_decl_is_param], 0
+    mov rsi, r12
+    mov rcx, r13
+    call add_sym
+.let_reuse:
+    mov rbx, rax
+    call emit_store_sym
+    call skip_semi
+    jmp .done
+
+; Statement starting with identifier
+.stmt_ident:
+    mov r12, [rax + TOK.ptr]
+    mov r13, [rax + TOK.len]
+    mov r14d, [rax + TOK.src_off]
+
+    call peek_next_type
+    cmp eax, TOK_ASSIGN
+    je .var_assign
+    cmp eax, TOK_PLUSEQ
+    je .var_compound
+    cmp eax, TOK_MINUSEQ
+    je .var_compound
+    cmp eax, TOK_STAREQ
+    je .var_compound
+    cmp eax, TOK_PLUSPLUS
+    je .var_incdec
+    cmp eax, TOK_MINUSMINUS
+    je .var_incdec
+    cmp eax, TOK_DOT
+    je .ident_dot_stmt
+    cmp eax, TOK_LBRACK
+    je .arr_elem_assign
+
+    ; Otherwise parse as expression (e.g. function call)
+    call parse_expr
+    call skip_semi
+    jmp .done
+
+; Array element assignment: arr[idx] = val;
+.arr_elem_assign:
+    mov rsi, r12
+    mov rcx, r13
+    call find_sym
+    test rax, rax
+    jz .undef_v
+    mov rbx, rax
+    cmp dword [rbx + SYM.is_nullable], 0
+    je .aea_nn
+    mov edx, r14d
+    mov ecx, r13d
+    call emit_err_null_deref
+.aea_nn:
+    call advance_tok            ; consume ident
+    call advance_tok            ; consume '['
+    call emit_load_sym          ; RAX = array handle
+    call emit_save_rax_temp
+    mov r12d, eax               ; temp1 = arr
+    call parse_expr
+    call ensure_int
+    mov ecx, TOK_RBRACK
+    call expect_tok
+    mov ecx, TOK_ASSIGN
+    call expect_tok
+    call emit_save_rax_temp
+    mov r13d, eax               ; temp2 = idx
+    call parse_expr
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RDX
+    mov edx, r13d
+    call emit_mov_reg_rbp
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    call pop_temp
+    mov rcx, RT_ARR_SET
+    call emit_call_rt
+    call skip_semi
+    jmp .done
+
+.ident_dot_stmt:
+    ; mem.* statements (mem.free, mem.copy, mem.write8, mem.write64)
+    ident_is r12, r13, js_mem
+    jnz .fb_do_expr
+    ; console.log(...)
+    ident_is r12, r13, js_console
+    jz .chk_win_title
+    call advance_tok            ; consume 'console'
+    call advance_tok            ; consume '.'
+    call peek_tok
+    cmp edx, TOK_IDENT
+    jne .bad_syn
+    mov r12, [rax + TOK.ptr]
+    mov r13, [rax + TOK.len]
+    mov r14d, [rax + TOK.src_off]
+    call advance_tok
+    ident_is r12, r13, js_log
+    jz .bad_mem_stmt
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    call ensure_str
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_PRINT_STR
+    call emit_call_rt
+    call skip_semi
+    jmp .done
+
+.chk_win_title:
+    ; window.title = expr / document.title = expr
+    ident_is r12, r13, js_window
+    jnz .do_win_prop
+    ident_is r12, r13, js_document
+    jz .chk_ctrl_stmt
+.do_win_prop:
+    call advance_tok            ; consume 'window'/'document'
+    call advance_tok            ; consume '.'
+    call peek_tok
+    cmp edx, TOK_IDENT
+    jne .bad_syn
+    mov r12, [rax + TOK.ptr]
+    mov r13, [rax + TOK.len]
+    mov r14d, [rax + TOK.src_off]
+    call advance_tok
+    ident_is r12, r13, ha_title
+    jz .bad_mem_stmt
+    mov ecx, TOK_ASSIGN
+    call expect_tok
+    call parse_expr
+    call ensure_str
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov rdx, G_HWND
+    call emit_mov_reg_data
+    mov rcx, IMP_SetWindowTextA
+    call emit_call_iat
+    call skip_semi
+    jmp .done
+
+.chk_ctrl_stmt:
+    mov rsi, r12
+    mov rcx, r13
+    call find_ctrl
+    test rax, rax
+    jz .fallback_expr
+    mov rbx, rax                ; CTRL*
+    call advance_tok            ; consume ctrl id
+    call advance_tok            ; consume '.'
+    call peek_tok
+    cmp edx, TOK_IDENT
+    jne .bad_syn
+    mov r12, [rax + TOK.ptr]
+    mov r13, [rax + TOK.len]
+    mov r14d, [rax + TOK.src_off]
+    call advance_tok
+
+    ; Method call ctrl.method(...) or property write ctrl.prop = expr?
+    call peek_type
+    cmp eax, TOK_ASSIGN
+    je .ctrl_prop_write
+    cmp eax, TOK_LPAREN
+    jne .bad_mem_stmt
+
+    ; ctrl.add(expr) — check container compatibility (E0306)
+    ident_is r12, r13, js_add
+    jz .cm_rem
+    call advance_tok
+    call parse_expr
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov eax, [rbx + CTRL.kind]
+    cmp eax, CTRL_LIST
+    je .cm_add_ok
+    cmp eax, CTRL_COMBO
+    je .cm_add_ok
+    cmp eax, CTRL_TAB
+    je .cm_add_ok
+    cmp eax, CTRL_TREE
+    je .cm_add_ok
+    cmp eax, CTRL_LVIEW
+    je .cm_add_ok
+    call diag_reset_req
+    mov dword [diag_req_sev], 1
+    lea rcx, [ec_E0306]
+    mov [diag_req_code], rcx
+    lea rcx, [em_bad_ctrl_op]
+    mov [diag_req_msg], rcx
+    mov [diag_req_subj_ptr], r12
+    mov [diag_req_subj_len], r13
+    mov [diag_req_off], r14d
+    mov [diag_req_span], r13d
+    lea rcx, [el_bad_ctrl_op]
+    mov [diag_req_label], rcx
+    lea rcx, [eh_bad_ctrl_op]
+    mov [diag_req_help], rcx
+    call diag_emit
+    call skip_semi
+    jmp .done
+.cm_add_ok:
+    mov ecx, [rbx + CTRL.index]
+    mov edx, [rbx + CTRL.kind]
+    call emit_ctrl_add_str
+    call skip_semi
+    jmp .done
+
+.cm_rem:
+    ; ctrl.remove(idx) / ctrl.del(idx)
+    ident_is r12, r13, js_remove
+    jnz .do_cm_rem
+    ident_is r12, r13, js_del
+    jz .cm_clr
+.do_cm_rem:
+    call advance_tok
+    call parse_expr
+    call ensure_int
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov eax, [rbx + CTRL.kind]
+    mov rdx, 0x0182             ; LB_DELETESTRING
+    cmp eax, CTRL_COMBO
+    jne .rm_tab
+    mov rdx, 0x0144             ; CB_DELETESTRING
+    jmp .rm_go
+.rm_tab:
+    cmp eax, CTRL_TAB
+    jne .rm_lv
+    mov rdx, 0x1308             ; TCM_DELETEITEM
+    jmp .rm_go
+.rm_lv:
+    cmp eax, CTRL_LVIEW
+    jne .rm_go
+    mov rdx, 0x1008             ; LVM_DELETEITEM
+.rm_go:
+    mov cl, REG_RDX
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageA
+    call emit_call_iat
+    call skip_semi
+    jmp .done
+
+.cm_clr:
+    ; ctrl.clear()
+    ident_is r12, r13, js_clear
+    jz .cm_show
+    call advance_tok
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov eax, [rbx + CTRL.kind]
+    cmp eax, CTRL_TREE
+    je .clr_tr
+    mov rdx, 0x0184             ; LB_RESETCONTENT
+    cmp eax, CTRL_COMBO
+    jne .cl_tab
+    mov rdx, 0x014B
+    jmp .cl_go
+.cl_tab:
+    cmp eax, CTRL_TAB
+    jne .cl_lv
+    mov rdx, 0x1309
+    jmp .cl_go
+.cl_lv:
+    cmp eax, CTRL_LVIEW
+    jne .cl_go
+    mov rdx, 0x1009
+.cl_go:
+    mov cl, REG_RDX
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageA
+    call emit_call_iat
+    call skip_semi
+    jmp .done
+.clr_tr:
+    mov cl, REG_RDX
+    mov rdx, 0x1101
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    mov rdx, -65536
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageA
+    call emit_call_iat
+    call skip_semi
+    jmp .done
+
+.cm_show:
+    ident_is r12, r13, js_show
+    jz .cm_hide
+    call advance_tok
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, 5
+    call emit_mov_reg_imm64
+    mov rcx, IMP_ShowWindow
+    call emit_call_iat
+    call skip_semi
+    jmp .done
+
+.cm_hide:
+    ident_is r12, r13, js_hide
+    jz .cm_enable
+    call advance_tok
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_ShowWindow
+    call emit_call_iat
+    call skip_semi
+    jmp .done
+
+.cm_enable:
+    ident_is r12, r13, js_enable
+    jz .cm_disable
+    call advance_tok
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, 1
+    call emit_mov_reg_imm64
+    mov rcx, IMP_EnableWindow
+    call emit_call_iat
+    call skip_semi
+    jmp .done
+
+.cm_disable:
+    ident_is r12, r13, js_disable
+    jz .cm_focus
+    call advance_tok
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_EnableWindow
+    call emit_call_iat
+    call skip_semi
+    jmp .done
+
+.cm_focus:
+    ident_is r12, r13, js_focus
+    jz .cm_tip
+    call advance_tok
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov rcx, IMP_SetFocus
+    call emit_call_iat
+    call skip_semi
+    jmp .done
+
+.cm_tip:
+    ident_is r12, r13, ha_tip
+    jz .bad_mem_stmt
+    call advance_tok
+    call parse_expr
+    call ensure_str
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov rcx, RT_ADD_TIP
+    call emit_call_rt
+    call skip_semi
+    jmp .done
+
+.bad_mem_stmt:
+    call emit_err_bad_member
+    ; Skip optional (...) or = expr to recover cleanly
+    call peek_type
+    cmp eax, TOK_LPAREN
+    je .bm_skip_call
+    cmp eax, TOK_ASSIGN
+    jne .bm_end
+    call advance_tok
+    call parse_expr
+    jmp .bm_end
+.bm_skip_call:
+    call advance_tok
+.bm_lp:
+    call peek_type
+    cmp eax, TOK_RPAREN
+    je .bm_rp
+    cmp eax, TOK_EOF
+    je .bm_end
+    call advance_tok
+    jmp .bm_lp
+.bm_rp:
+    call advance_tok
+.bm_end:
+    call skip_semi
+    jmp .done
+
+.ctrl_prop_write:
+    ; Validate property name is one of text/value/checked/index/selected/selectedIndex
+    ident_is r12, r13, ha_text
+    jnz .cpw_ok
+    ident_is r12, r13, ha_value
+    jnz .cpw_ok
+    ident_is r12, r13, js_checked
+    jnz .cpw_ok
+    ident_is r12, r13, js_index
+    jnz .cpw_ok
+    ident_is r12, r13, js_selected
+    jnz .cpw_ok
+    ident_is r12, r13, js_selectedIndex
+    jnz .cpw_ok
+    call emit_err_bad_member
+.cpw_ok:
+    call advance_tok            ; consume '='
+    call parse_expr
+    mov ecx, [rbx + CTRL.index]
+    mov edx, [rbx + CTRL.kind]
+    call emit_ctrl_set_val
+    call skip_semi
+    jmp .done
+
+.fallback_expr:
+    ; Check if ident.prop = expr where ident is NOT a control and NOT a known var -> helpful E0301!
+    mov rsi, r12
+    mov rcx, r13
+    call find_sym
+    test rax, rax
+    jnz .fb_do_expr
+    call emit_err_undef_var
+    ; Skip to ';' or '}' to recover
+.fb_skip:
+    call peek_type
+    cmp eax, TOK_SEMI
+    je .fb_skip_end
+    cmp eax, TOK_RBRACE
+    je .done
+    cmp eax, TOK_EOF
+    je .done
+    call advance_tok
+    jmp .fb_skip
+.fb_skip_end:
+    call skip_semi
+    jmp .done
+.fb_do_expr:
+    call parse_expr
+    call skip_semi
+    jmp .done
+
+; name = expr;
+.var_assign:
+    call advance_tok
+    call advance_tok
+    call parse_expr
+    mov rsi, r12
+    mov rcx, r13
+    call find_sym
+    test rax, rax
+    jz .undef_v
+    mov rbx, rax
+    mov edx, r14d
+    mov ecx, r13d
+    call check_const_assign
+    ; Compile-time Type Safety & Null Safety check on reassignment!
+    cmp dword [last_expr_type], VAL_NULL
+    jne .va_chk_nl
+    cmp dword [rbx + SYM.is_nullable], 0
+    jne .va_store
+    mov edx, r14d
+    mov ecx, r13d
+    call emit_err_null_nonnull
+    jmp .va_store
+.va_chk_nl:
+    cmp dword [last_expr_nullable], 0
+    je .va_chk_t
+    cmp dword [rbx + SYM.is_nullable], 0
+    jne .va_chk_t
+    mov edx, r14d
+    mov ecx, r13d
+    call emit_err_null_deref
+.va_chk_t:
+    mov ecx, [rbx + SYM.vtype]
+    mov edx, [last_expr_type]
+    call types_compatible
+    test eax, eax
+    jnz .va_store
+    mov edx, r14d
+    mov ecx, r13d
+    call emit_err_type_mis
+.va_store:
+    call emit_store_sym
+    call skip_semi
+    jmp .done
+
+; name += expr / -= expr / *= expr
+.var_compound:
+    call advance_tok
+    call peek_type
+    mov r15d, eax
+    call advance_tok
+    mov rsi, r12
+    mov rcx, r13
+    call find_sym
+    test rax, rax
+    jz .undef_v
+    mov rbx, rax
+    mov edx, r14d
+    mov ecx, r13d
+    call check_const_assign
+    call emit_load_sym
+    call emit_save_rax_temp
+    mov r12d, eax
+    push rbx
+    call parse_expr
+    pop rbx
+    cmp r15d, TOK_PLUSEQ
+    je .vc_add
+    cmp r15d, TOK_MINUSEQ
+    je .vc_sub
+    call ensure_int
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    lea rsi, [blob_mul]
+    mov rcx, blob_mul_end - blob_mul
+    call emit_bytes
+    mov dword [last_expr_type], VAL_INT
+    call emit_store_sym
+    call skip_semi
+    jmp .done
+.vc_sub:
+    call ensure_int
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    lea rsi, [blob_sub]
+    mov rcx, blob_sub_end - blob_sub
+    call emit_bytes
+    mov dword [last_expr_type], VAL_INT
+    call emit_store_sym
+    call skip_semi
+    jmp .done
+.vc_add:
+    cmp dword [rbx + SYM.vtype], VAL_STR
+    je .vc_strcat
+    call ensure_int
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    lea rsi, [blob_add]
+    mov rcx, blob_add_end - blob_add
+    call emit_bytes
+    mov dword [last_expr_type], VAL_INT
+    call emit_store_sym
+    call skip_semi
+    jmp .done
+.vc_strcat:
+    call ensure_str
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_rbp
+    call pop_temp
+    mov rcx, RT_STRCAT
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_STR
+    call emit_store_sym
+    call skip_semi
+    jmp .done
+
+; name++ / name--
+.var_incdec:
+    call advance_tok
+    call peek_type
+    mov r15d, eax
+    call advance_tok
+    mov rsi, r12
+    mov rcx, r13
+    call find_sym
+    test rax, rax
+    jz .undef_v
+    mov rbx, rax
+    mov edx, r14d
+    mov ecx, r13d
+    call check_const_assign
+    call emit_load_sym
+    cmp r15d, TOK_PLUSPLUS
+    je .do_inc
+    lea rsi, [blob_dec_rax]
+    mov rcx, blob_dec_rax_end - blob_dec_rax
+    call emit_bytes
+    jmp .inc_store
+.do_inc:
+    lea rsi, [blob_inc_rax]
+    mov rcx, blob_inc_rax_end - blob_inc_rax
+    call emit_bytes
+.inc_store:
+    mov dword [last_expr_type], VAL_INT
+    call emit_store_sym
+    call skip_semi
+    jmp .done
+
+.undef_v:
+    call emit_err_undef_var
+    call skip_semi
+    jmp .done
+
+; if (cond) { ... } [else if (cond) { ... }]* [else { ... }]
+.stmt_if:
+    call advance_tok
+    sub rsp, 128
+    xor r14d, r14d
+.if_branch:
+    ; Optional '(' around condition
+    call peek_type
+    xor r15d, r15d
+    cmp eax, TOK_LPAREN
+    jne .if_cond
+    mov r15d, 1
+    call advance_tok
+.if_cond:
+    call parse_expr
+    call ensure_int
+    test r15d, r15d
+    jz .if_body
+    mov ecx, TOK_RPAREN
+    call expect_tok
+.if_body:
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r12, rax
+    call parse_block_or_stmt
+    call skip_semi
+    call peek_type
+    cmp eax, KW_ELSE
+    jne .if_no_else
+    call emit_jmp_placeholder
+    mov [rsp + r14*8], rax
+    inc r14d
+    mov rcx, r12
+    call patch_rel32_here
+    call advance_tok            ; consume 'else'
+    call peek_type
+    cmp eax, KW_IF
+    jne .if_else_body
+    call advance_tok            ; consume 'if'
+    jmp .if_branch
+.if_else_body:
+    call parse_block_or_stmt
+    jmp .if_patch_ends
+.if_no_else:
+    mov rcx, r12
+    call patch_rel32_here
+.if_patch_ends:
+    test r14d, r14d
+    jz .if_done
+    dec r14d
+    mov rcx, [rsp + r14*8]
+    call patch_rel32_here
+    jmp .if_patch_ends
+.if_done:
+    add rsp, 128
+    jmp .done
+
+; while (cond) { ... }
+.stmt_while:
+    call advance_tok
+    mov r12, [text_len]
+    call peek_type
+    xor r15d, r15d
+    cmp eax, TOK_LPAREN
+    jne .wh_cond
+    mov r15d, 1
+    call advance_tok
+.wh_cond:
+    call parse_expr
+    call ensure_int
+    test r15d, r15d
+    jz .wh_body
+    mov ecx, TOK_RPAREN
+    call expect_tok
+.wh_body:
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r13, rax
+    call parse_block_or_stmt
+    mov rcx, r12
+    call emit_jmp_to
+    mov rcx, r13
+    call patch_rel32_here
+    jmp .done
+
+; Standard JS for (init; cond; step) { body }
+.stmt_for:
+    call advance_tok
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    ; 1. Init statement (unless empty ';')
+    call peek_type
+    cmp eax, TOK_SEMI
+    je .for_init_empty
+    call parse_stmt             ; consumes trailing ';' via skip_semi
+    jmp .for_cond
+.for_init_empty:
+    call advance_tok
+.for_cond:
+    mov r12, [text_len]         ; cond_label
+    call peek_type
+    cmp eax, TOK_SEMI
+    je .for_cond_true
+    call parse_expr
+    call ensure_int
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r13, rax                ; exit_patch
+    mov ecx, TOK_SEMI
+    call expect_tok
+    jmp .for_scan_step
+.for_cond_true:
+    call advance_tok
+    xor r13, r13                ; no exit patch
+.for_scan_step:
+    ; Save step token start (r14), scan past step to matching ')'
+    mov r14, [tok_cur]
+    xor ebx, ebx                ; paren nesting
+.fs_lp:
+    call peek_type
+    cmp eax, TOK_EOF
+    je .bad_syn
+    cmp eax, TOK_LPAREN
+    je .fs_inc
+    cmp eax, TOK_RPAREN
+    je .fs_dec
+    call advance_tok
+    jmp .fs_lp
+.fs_inc:
+    inc ebx
+    call advance_tok
+    jmp .fs_lp
+.fs_dec:
+    test ebx, ebx
+    jz .fs_found_rp
+    dec ebx
+    call advance_tok
+    jmp .fs_lp
+.fs_found_rp:
+    mov r15, [tok_cur]          ; token index of ')'
+    call advance_tok            ; now at body start!
+    ; Parse body (preserve r12, r13, r14, r15)
+    push r12
+    push r13
+    push r14
+    push r15
+    call parse_block_or_stmt
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    ; Save after-body cursor, jump back to step tokens, emit step, restore cursor!
+    push qword [tok_cur]
+    cmp r14, r15
+    je .for_no_step
+    mov [tok_cur], r14
+    push r12
+    push r13
+    call parse_stmt
+    pop r13
+    pop r12
+.for_no_step:
+    pop qword [tok_cur]
+    mov rcx, r12
+    call emit_jmp_to
+    test r13, r13
+    jz .done
+    mov rcx, r13
+    call patch_rel32_here
+    jmp .done
+
+; return [expr]; (E0307 if used outside function!)
+.stmt_ret:
+    mov r14d, [rax + TOK.src_off]
+    call advance_tok
+    cmp qword [cur_fn_ptr], 0
+    jne .ret_in_fn
+    call diag_reset_req
+    mov dword [diag_req_sev], 1
+    lea rax, [ec_E0307]
+    mov [diag_req_code], rax
+    lea rax, [em_ret_outside]
+    mov [diag_req_msg], rax
+    mov [diag_req_off], r14d
+    mov dword [diag_req_span], 6
+    lea rax, [el_ret_outside]
+    mov [diag_req_label], rax
+    lea rax, [eh_ret_outside]
+    mov [diag_req_help], rax
+    call diag_emit
+.ret_in_fn:
+    call peek_type
+    cmp eax, TOK_SEMI
+    je .ret_void
+    cmp eax, TOK_RBRACE
+    je .ret_void
+    cmp eax, TOK_EOF
+    je .ret_void
+    call parse_expr
+    mov rbx, [cur_fn_ptr]
+    test rbx, rbx
+    jz .ret_emit
+    cmp dword [rbx + FN.has_ret_type], 0
+    je .ret_infer
+    ; Check declared return type & nullability (E0314 / E0315 / E0316)
+    cmp dword [last_expr_type], VAL_NULL
+    jne .ret_chk_nl
+    cmp dword [rbx + FN.ret_nullable], 0
+    jne .ret_emit
+    mov edx, r14d
+    mov ecx, 6
+    call emit_err_null_nonnull
+    jmp .ret_emit
+.ret_chk_nl:
+    cmp dword [last_expr_nullable], 0
+    je .ret_chk_t
+    cmp dword [rbx + FN.ret_nullable], 0
+    jne .ret_chk_t
+    mov edx, r14d
+    mov ecx, 6
+    call emit_err_null_deref
+.ret_chk_t:
+    mov ecx, [rbx + FN.ret_type]
+    mov edx, [last_expr_type]
+    call types_compatible
+    test eax, eax
+    jnz .ret_emit
+    mov edx, r14d
+    mov ecx, 6
+    call emit_err_ret_type
+    jmp .ret_emit
+.ret_infer:
+    mov eax, [last_expr_type]
+    mov [rbx + FN.ret_type], eax
+    mov eax, [last_expr_nullable]
+    mov [rbx + FN.ret_nullable], eax
+    jmp .ret_emit
+.ret_void:
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+.ret_emit:
+    call skip_semi
+    call emit_epilogue
+    jmp .done
+
+.err_ident:
+.bad_syn:
+    call peek_tok
+    call diag_syntax_fatal
+    jmp .done
+.done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; ----------------------------------------------------------------------------
+; function name(p1, p2, ...) { ... }
+; ----------------------------------------------------------------------------
+parse_fn_def:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    call emit_jmp_placeholder
+    mov r15, rax
+
+    call advance_tok            ; consume 'function'
+    call peek_tok
+    cmp edx, TOK_IDENT
+    jne .bad_fn
+    mov rsi, [rax + TOK.ptr]
+    mov rcx, [rax + TOK.len]
+    mov r14d, [rax + TOK.src_off]
+    call advance_tok
+    call find_or_add_fn
+    imul rbx, rax, FN_SIZE
+    add rbx, [fn_table]
+    cmp dword [rbx + FN.defined], 0
+    je .fn_not_dup
+    ; E0311: Duplicate function definition!
+    call diag_reset_req
+    mov dword [diag_req_sev], 1
+    lea rax, [ec_E0311]
+    mov [diag_req_code], rax
+    lea rax, [em_dup_fn]
+    mov [diag_req_msg], rax
+    mov rax, [rbx + FN.name_ptr]
+    mov [diag_req_subj_ptr], rax
+    mov rax, [rbx + FN.name_len]
+    mov [diag_req_subj_len], rax
+    mov [diag_req_off], r14d
+    mov eax, dword [rbx + FN.name_len]
+    mov [diag_req_span], eax
+    lea rax, [el_dup_fn]
+    mov [diag_req_label], rax
+    mov ecx, [rbx + FN.decl_off]
+    call offset_to_line
+    mov [diag_req_note_line], eax
+    lea rax, [en_fn_def_at]
+    mov [diag_req_note], rax
+    lea rax, [eh_dup_fn]
+    mov [diag_req_help], rax
+    call diag_emit
+.fn_not_dup:
+    mov eax, dword [text_len]
+    mov [rbx + FN.text_off], eax
+    mov dword [rbx + FN.defined], 1
+    mov [rbx + FN.decl_off], r14d
+
+    inc dword [next_scope_id]
+    mov eax, [next_scope_id]
+    mov [cur_scope], eax
+    mov dword [cur_local_off], 0
+    mov dword [temp_depth], 0
+    mov [cur_fn_ptr], rbx
+
+    mov ecx, 0x280
+    call emit_prologue
+
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    xor r12d, r12d
+    call peek_type
+    cmp eax, TOK_RPAREN
+    je .params_done
+.param_loop:
+    call peek_tok
+    cmp edx, TOK_IDENT
+    jne .bad_fn
+    mov rsi, [rax + TOK.ptr]
+    mov rcx, [rax + TOK.len]
+    mov edx, [rax + TOK.src_off]
+    mov [cur_decl_off], edx
+    mov dword [cur_decl_const], 0
+    mov dword [cur_decl_nullable], 0
+    mov dword [cur_decl_is_param], 1
+    call advance_tok
+    ; Optional parameter type annotation: p: int | string | bool | array | map | ptr + optional ?
+    mov edx, VAL_INT
+    mov byte [rbx + FN.param_types + r12], VAL_ANY
+    mov byte [rbx + FN.param_null + r12], 0
+    push rsi
+    push rcx
+    call peek_type
+    cmp eax, TOK_COLON
+    jne .p_no_type
+    call advance_tok
+    call parse_type_annot       ; eax = VAL_*, edx = is_nullable
+    mov byte [rbx + FN.param_types + r12], al
+    mov byte [rbx + FN.param_null + r12], dl
+    mov [cur_decl_nullable], edx
+    mov edx, eax
+    jmp .p_do_add
+.p_no_type:
+    mov edx, VAL_INT
+.p_do_add:
+    pop rcx
+    pop rsi
+    call add_sym
+    mov dword [cur_decl_is_param], 0
+    mov r13, rax
+    cmp r12d, 0
+    je .p0
+    cmp r12d, 1
+    je .p1
+    cmp r12d, 2
+    je .p2
+    cmp r12d, 3
+    je .p3
+    mov eax, r12d
+    sub eax, 4
+    shl eax, 3
+    add eax, 0x30
+    mov cl, REG_RAX
+    mov edx, eax
+    call emit_mov_reg_rbp_plus
+    mov ecx, dword [r13 + SYM.offset]
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    jmp .p_next
+.p0:
+    mov ecx, dword [r13 + SYM.offset]
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg
+    jmp .p_next
+.p1:
+    mov ecx, dword [r13 + SYM.offset]
+    mov dl, REG_RDX
+    call emit_mov_rbp_reg
+    jmp .p_next
+.p2:
+    mov ecx, dword [r13 + SYM.offset]
+    mov dl, REG_R8
+    call emit_mov_rbp_reg
+    jmp .p_next
+.p3:
+    mov ecx, dword [r13 + SYM.offset]
+    mov dl, REG_R9
+    call emit_mov_rbp_reg
+.p_next:
+    inc r12d
+    call peek_type
+    cmp eax, TOK_COMMA
+    jne .params_done
+    call advance_tok
+    jmp .param_loop
+.params_done:
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov [rbx + FN.param_count], r12d
+
+    ; Optional return type annotation: ): int | string | ... [?]
+    mov dword [rbx + FN.has_ret_type], 0
+    mov dword [rbx + FN.ret_nullable], 0
+    call peek_type
+    cmp eax, TOK_COLON
+    jne .fn_no_ret_t
+    call advance_tok
+    call parse_type_annot       ; eax = VAL_*, edx = is_nullable
+    mov [rbx + FN.ret_type], eax
+    mov [rbx + FN.ret_nullable], edx
+    mov dword [rbx + FN.has_ret_type], 1
+.fn_no_ret_t:
+
+    call parse_block
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    call emit_epilogue
+
+    mov dword [cur_scope], 0
+    mov qword [cur_fn_ptr], 0
+    mov dword [temp_depth], 0
+
+    mov rcx, r15
+    call patch_rel32_here
+
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.bad_fn:
+    call peek_tok
+    call diag_syntax_fatal
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; ----------------------------------------------------------------------------
+; Compile an inline JS handler slice (rsi=ptr, rcx=len, edx=src_off) -> eax = text_off
+; ----------------------------------------------------------------------------
+compile_inline_handler:
+    push rbx
+    push r12
+    call lex_js_range
+    mov eax, dword [text_len]
+    push rax                    ; save handler start offset
+    inc dword [next_scope_id]
+    mov eax, [next_scope_id]
+    mov [cur_scope], eax
+    mov dword [cur_local_off], 0
+    mov dword [temp_depth], 0
+    mov qword [cur_fn_ptr], 0
+
+    mov ecx, 0x280
+    call emit_prologue
+.h_lp:
+    call skip_semi
+    call peek_type
+    cmp eax, TOK_EOF
+    je .h_done
+    call parse_stmt
+    jmp .h_lp
+.h_done:
+    call emit_epilogue
+    mov dword [cur_scope], 0
+    mov dword [temp_depth], 0
+    pop rax
+    pop r12
+    pop rbx
+    ret
+
+; ----------------------------------------------------------------------------
+; compile_js_and_glue() : Phases 2, 3, and 4
+;   Phase 2: Compile all <script> slices into RT_TOPLEVEL_INIT + functions
+;   Phase 3: Compile all inline HTML event handlers (controls, menus, timers)
+;   Phase 4: Emit RT_CREATE_CONTROLS, RT_CREATE_MENUS, RT_DISPATCH_*, RT_WIN_INIT
+; ----------------------------------------------------------------------------
+compile_js_and_glue:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    mov qword [sym_count], 0
+    mov qword [fn_count], 0
+    mov dword [cur_scope], 0
+    mov dword [next_scope_id], 0
+    mov dword [cur_local_off], 0
+    mov dword [temp_depth], 0
+    mov qword [cur_fn_ptr], 0
+
+    ; === PHASE 2: Compile <script> blocks into RT_TOPLEVEL_INIT ===
+    mov rcx, RT_TOPLEVEL_INIT
+    call set_rt_entry
+    mov ecx, 0x280
+    call emit_prologue
+
+    xor r12, r12
+.scr_lp:
+    cmp r12, [script_count]
+    jae .scr_done
+    imul rbx, r12, SLICE_SIZE
+    add rbx, [script_table]
+    mov rsi, [rbx + SLICE.ptr]
+    mov rcx, [rbx + SLICE.len]
+    mov edx, [rbx + SLICE.src_off]
+    call lex_js_range
+.st_lp:
+    call skip_semi
+    call peek_type
+    cmp eax, TOK_EOF
+    je .scr_next
+    call parse_stmt
+    jmp .st_lp
+.scr_next:
+    inc r12
+    jmp .scr_lp
+.scr_done:
+    call emit_epilogue
+
+    ; === PHASE 3: Compile all inline HTML event handlers ===
+    ; 3a. Control handlers (onclick / onchange / onselect)
+    xor r12, r12
+.ce_lp:
+    cmp r12, [ctrl_count]
+    jae .ce_done
+    imul rbx, r12, CTRL_SIZE
+    add rbx, [ctrl_table]
+    mov rsi, [rbx + CTRL.ev_ptr]
+    mov rcx, [rbx + CTRL.ev_len]
+    test rcx, rcx
+    jz .ce_next
+    mov edx, [rbx + CTRL.ev_src_off]
+    call compile_inline_handler
+    mov [rbx + CTRL.handler_off], eax
+    mov dword [rbx + CTRL.has_handler], 1
+.ce_next:
+    inc r12
+    jmp .ce_lp
+.ce_done:
+
+    ; 3b. Menu item handlers
+    xor r12, r12
+.me_lp:
+    cmp r12, [mitem_count]
+    jae .me_done
+    imul rbx, r12, MITEM_SIZE
+    add rbx, [mitem_table]
+    mov rsi, [rbx + MITEM.ev_ptr]
+    mov rcx, [rbx + MITEM.ev_len]
+    test rcx, rcx
+    jz .me_next
+    mov edx, [rbx + MITEM.ev_src_off]
+    call compile_inline_handler
+    mov [rbx + MITEM.handler_off], eax
+    mov dword [rbx + MITEM.has_handler], 1
+.me_next:
+    inc r12
+    jmp .me_lp
+.me_done:
+
+    ; 3c. Timer handlers
+    xor r12, r12
+.te_lp:
+    cmp r12, [timer_count]
+    jae .te_done
+    imul rbx, r12, TMR_SIZE
+    add rbx, [timer_table]
+    mov rsi, [rbx + TMR.ev_ptr]
+    mov rcx, [rbx + TMR.ev_len]
+    test rcx, rcx
+    jz .te_next
+    mov edx, [rbx + TMR.ev_src_off]
+    call compile_inline_handler
+    mov [rbx + TMR.handler_off], eax
+    mov dword [rbx + TMR.has_handler], 1
+.te_next:
+    inc r12
+    jmp .te_lp
+.te_done:
+
+    ; 3d. <window onload="..."> handler
+    mov dword [win_init_off], 0
+    mov rsi, [win_onload_ptr]
+    mov rcx, [win_onload_len]
+    test rcx, rcx
+    jz .onload_done
+    mov edx, [win_onload_off]
+    call compile_inline_handler
+    mov [win_init_off], eax
+.onload_done:
+
+    ; === PHASE 4: Emit Generated Win32 Glue ===
+    ; 4.1 RT_CREATE_CONTROLS
+    mov rcx, RT_CREATE_CONTROLS
+    call set_rt_entry
+    mov ecx, 0x60
+    call emit_prologue
+    xor r12, r12
+.cc_loop:
+    cmp r12, [ctrl_count]
+    jae .cc_done
+    imul rbx, r12, CTRL_SIZE
+    add rbx, [ctrl_table]
+    mov cl, REG_RCX
+    movsxd rdx, dword [rbx + CTRL.index]
+    call emit_mov_reg_imm64
+    mov cl, REG_RDX
+    movsxd rdx, dword [rbx + CTRL.kind]
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    mov rdx, [rbx + CTRL.text_off]
+    call emit_lea_rdata
+    mov cl, REG_R9
+    movsxd rdx, dword [rbx + CTRL.x]
+    call emit_mov_reg_imm64
+    mov ecx, 0x20
+    mov edx, [rbx + CTRL.y]
+    call emit_mov_rsp_imm32
+    mov ecx, 0x28
+    mov edx, [rbx + CTRL.w]
+    call emit_mov_rsp_imm32
+    mov ecx, 0x30
+    mov edx, [rbx + CTRL.h]
+    call emit_mov_rsp_imm32
+    mov rcx, RT_CREATE_CTRL
+    call emit_call_rt
+    inc r12
+    jmp .cc_loop
+.cc_done:
+    call emit_epilogue
+
+    ; 4.2 RT_DISPATCH_CMD (controls 1000.. + menu items 2000..)
+    mov rcx, RT_DISPATCH_CMD
+    call set_rt_entry
+    mov ecx, 0x40
+    call emit_prologue
+    lea rsi, [blob_split_wparam]
+    mov rcx, blob_split_wparam_end - blob_split_wparam
+    call emit_bytes
+    mov ecx, 8
+    mov dl, REG_R10
+    call emit_mov_rbp_reg
+    mov ecx, 16
+    mov dl, REG_R11
+    call emit_mov_rbp_reg
+    xor r12, r12
+.dc_loop:
+    cmp r12, [ctrl_count]
+    jae .dc_menus
+    imul rbx, r12, CTRL_SIZE
+    add rbx, [ctrl_table]
+    cmp dword [rbx + CTRL.has_handler], 0
+    je .dc_next
+    mov eax, [rbx + CTRL.kind]
+    cmp eax, CTRL_BTN
+    je .dc_ok
+    cmp eax, CTRL_CHK
+    je .dc_ok
+    cmp eax, CTRL_RADIO
+    je .dc_ok
+    cmp eax, CTRL_LIST
+    je .dc_ok
+    cmp eax, CTRL_COMBO
+    jne .dc_next
+.dc_ok:
+    mov cl, REG_RAX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov al, 0x3D
+    call emit_b
+    mov eax, [rbx + CTRL.id]
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r13, rax
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov al, 0x3D
+    call emit_b
+    xor eax, eax
+    cmp dword [rbx + CTRL.kind], CTRL_LIST
+    je .dc_n1
+    cmp dword [rbx + CTRL.kind], CTRL_COMBO
+    jne .dc_ni
+.dc_n1:
+    mov eax, 1
+.dc_ni:
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    push rax
+    mov ecx, [rbx + CTRL.handler_off]
+    call emit_call_text_off
+    pop rcx
+    call patch_rel32_here
+    mov rcx, r13
+    call patch_rel32_here
+.dc_next:
+    inc r12
+    jmp .dc_loop
+
+.dc_menus:
+    xor r12, r12
+.dcm_loop:
+    cmp r12, [mitem_count]
+    jae .dc_done
+    imul rbx, r12, MITEM_SIZE
+    add rbx, [mitem_table]
+    cmp dword [rbx + MITEM.has_handler], 0
+    je .dcm_next
+    mov cl, REG_RAX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov al, 0x3D
+    call emit_b
+    mov eax, [rbx + MITEM.id]
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r13, rax
+    mov ecx, [rbx + MITEM.handler_off]
+    call emit_call_text_off
+    mov rcx, r13
+    call patch_rel32_here
+.dcm_next:
+    inc r12
+    jmp .dcm_loop
+.dc_done:
+    call emit_epilogue
+
+    ; 4.3 RT_CREATE_MENUS()
+    mov rcx, RT_CREATE_MENUS
+    call set_rt_entry
+    mov ecx, 0x50
+    call emit_prologue
+    cmp qword [menu_count], 0
+    je .cm_done
+    mov rcx, IMP_CreateMenu
+    call emit_call_iat
+    mov ecx, 8
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    xor r12, r12
+.cm_m_lp:
+    cmp r12, [menu_count]
+    jae .cm_set
+    imul rbx, r12, MENU_SIZE
+    add rbx, [menu_table]
+    mov rcx, IMP_CreatePopupMenu
+    call emit_call_iat
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov r13d, [rbx + MENU.first_item]
+    mov r14d, [rbx + MENU.item_count]
+.cm_i_lp:
+    test r14d, r14d
+    jz .cm_att
+    imul r15, r13, MITEM_SIZE
+    add r15, [mitem_table]
+    mov cl, REG_RCX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    cmp dword [r15 + MITEM.is_sep], 0
+    jne .cm_sep
+    mov cl, REG_RDX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    movsxd rdx, dword [r15 + MITEM.id]
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    mov rdx, [r15 + MITEM.title_off]
+    call emit_lea_rdata
+    jmp .cm_app
+.cm_sep:
+    mov cl, REG_RDX
+    mov rdx, 0x0800
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+.cm_app:
+    mov rcx, IMP_AppendMenuA
+    call emit_call_iat
+    inc r13d
+    dec r14d
+    jmp .cm_i_lp
+.cm_att:
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov rdx, 0x0010
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov cl, REG_R9
+    mov rdx, [rbx + MENU.title_off]
+    call emit_lea_rdata
+    mov rcx, IMP_AppendMenuA
+    call emit_call_iat
+    inc r12
+    jmp .cm_m_lp
+.cm_set:
+    mov cl, REG_RCX
+    mov rdx, G_HWND
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov rcx, IMP_SetMenu
+    call emit_call_iat
+.cm_done:
+    call emit_epilogue
+
+    ; 4.4 RT_DISPATCH_NOTIFY(rcx = NMHDR*)
+    mov rcx, RT_DISPATCH_NOTIFY
+    call set_rt_entry
+    mov ecx, 0x40
+    call emit_prologue
+    lea rsi, [blob_read_nmhdr]
+    mov rcx, blob_read_nmhdr_end - blob_read_nmhdr
+    call emit_bytes
+    mov ecx, 8
+    mov dl, REG_R10
+    call emit_mov_rbp_reg
+    mov ecx, 16
+    mov dl, REG_R11
+    call emit_mov_rbp_reg
+    xor r12, r12
+.dn_loop:
+    cmp r12, [ctrl_count]
+    jae .dn_done
+    imul rbx, r12, CTRL_SIZE
+    add rbx, [ctrl_table]
+    cmp dword [rbx + CTRL.has_handler], 0
+    je .dn_next
+    mov eax, [rbx + CTRL.kind]
+    cmp eax, CTRL_TAB
+    je .dn_tab
+    cmp eax, CTRL_TREE
+    je .dn_tree
+    cmp eax, CTRL_LVIEW
+    je .dn_lview
+    cmp eax, CTRL_DATE
+    je .dn_date
+    cmp eax, CTRL_CAL
+    je .dn_cal
+    cmp eax, CTRL_LINK
+    je .dn_link
+    jmp .dn_next
+.dn_tab:   mov r14d, -551
+           jmp .dn_emit
+.dn_tree:  mov r14d, -402
+           jmp .dn_emit
+.dn_lview: mov r14d, -101
+           jmp .dn_emit
+.dn_date:  mov r14d, -759
+           jmp .dn_emit
+.dn_cal:   mov r14d, -749
+           jmp .dn_emit
+.dn_link:  mov r14d, -2
+.dn_emit:
+    mov cl, REG_RAX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov al, 0x3D
+    call emit_b
+    mov eax, [rbx + CTRL.id]
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r13, rax
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov al, 0x3D
+    call emit_b
+    mov eax, r14d
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    push rax
+    mov ecx, [rbx + CTRL.handler_off]
+    call emit_call_text_off
+    pop rcx
+    call patch_rel32_here
+    mov rcx, r13
+    call patch_rel32_here
+.dn_next:
+    inc r12
+    jmp .dn_loop
+.dn_done:
+    call emit_epilogue
+
+    ; 4.5 RT_DISPATCH_HSCROLL(rcx = hwndCtrl)
+    mov rcx, RT_DISPATCH_HSCROLL
+    call set_rt_entry
+    mov ecx, 0x40
+    call emit_prologue
+    mov ecx, 8
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg
+    xor r12, r12
+.dh_loop:
+    cmp r12, [ctrl_count]
+    jae .dh_done
+    imul rbx, r12, CTRL_SIZE
+    add rbx, [ctrl_table]
+    cmp dword [rbx + CTRL.has_handler], 0
+    je .dh_next
+    mov eax, [rbx + CTRL.kind]
+    cmp eax, CTRL_SLIDER
+    je .dh_ok
+    cmp eax, CTRL_SCROLL
+    jne .dh_next
+.dh_ok:
+    mov cl, REG_RAX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    call emit_cmp_rcx_rax
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r13, rax
+    mov ecx, [rbx + CTRL.handler_off]
+    call emit_call_text_off
+    mov rcx, r13
+    call patch_rel32_here
+.dh_next:
+    inc r12
+    jmp .dh_loop
+.dh_done:
+    call emit_epilogue
+
+    ; 4.6 RT_START_TIMERS()
+    mov rcx, RT_START_TIMERS
+    call set_rt_entry
+    mov ecx, 0x30
+    call emit_prologue
+    xor r12, r12
+.st_loop:
+    cmp r12, [timer_count]
+    jae .st_done
+    imul rbx, r12, TMR_SIZE
+    add rbx, [timer_table]
+    mov cl, REG_RCX
+    mov rdx, G_HWND
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    movsxd rdx, dword [rbx + TMR.id]
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    movsxd rdx, dword [rbx + TMR.ms]
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SetTimer
+    call emit_call_iat
+    inc r12
+    jmp .st_loop
+.st_done:
+    call emit_epilogue
+
+    ; 4.7 RT_DISPATCH_TIMER(rcx = timerId)
+    mov rcx, RT_DISPATCH_TIMER
+    call set_rt_entry
+    mov ecx, 0x30
+    call emit_prologue
+    mov ecx, 8
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg
+    xor r12, r12
+.dt_loop:
+    cmp r12, [timer_count]
+    jae .dt_done
+    imul rbx, r12, TMR_SIZE
+    add rbx, [timer_table]
+    cmp dword [rbx + TMR.has_handler], 0
+    je .dt_next
+    mov cl, REG_RAX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov al, 0x3D
+    call emit_b
+    mov eax, [rbx + TMR.id]
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r13, rax
+    mov ecx, [rbx + TMR.handler_off]
+    call emit_call_text_off
+    mov rcx, r13
+    call patch_rel32_here
+.dt_next:
+    inc r12
+    jmp .dt_loop
+.dt_done:
+    call emit_epilogue
+
+    ; 4.8 RT_WIN_INIT() : Pass 1 (OPTIONS + TIPS), Pass 2 (INT/IP VALUES), Pass 3 (onload)
+    mov rcx, RT_WIN_INIT
+    call set_rt_entry
+    mov ecx, 0x40
+    call emit_prologue
+
+    ; Pass 1: INIT_OPTION & INIT_TIP
+    xor r12, r12
+.wi_p1:
+    cmp r12, [initop_count]
+    jae .wi_p2_start
+    imul rbx, r12, INITOP_SIZE
+    add rbx, [initop_table]
+    mov eax, [rbx + INITOP.op]
+    cmp eax, INIT_OPTION
+    je .wi_opt
+    cmp eax, INIT_TIP
+    je .wi_tip
+    jmp .wi_p1_next
+.wi_opt:
+    mov cl, REG_RAX
+    mov rdx, [rbx + INITOP.rdata_off]
+    call emit_lea_rdata
+    mov dword [last_expr_type], VAL_STR
+    mov ecx, [rbx + INITOP.ctrl_idx]
+    mov edx, [rbx + INITOP.kind]
+    call emit_ctrl_add_str
+    jmp .wi_p1_next
+.wi_tip:
+    mov cl, REG_RCX
+    mov edx, [rbx + INITOP.ctrl_idx]
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, [rbx + INITOP.rdata_off]
+    call emit_lea_rdata
+    mov rcx, RT_ADD_TIP
+    call emit_call_rt
+.wi_p1_next:
+    inc r12
+    jmp .wi_p1
+
+    ; Pass 2: INIT_INT_VAL & INIT_IP_VAL (runs AFTER options are populated!)
+.wi_p2_start:
+    xor r12, r12
+.wi_p2:
+    cmp r12, [initop_count]
+    jae .wi_onload
+    imul rbx, r12, INITOP_SIZE
+    add rbx, [initop_table]
+    mov eax, [rbx + INITOP.op]
+    cmp eax, INIT_INT_VAL
+    je .wi_int
+    cmp eax, INIT_IP_VAL
+    je .wi_ip
+    jmp .wi_p2_next
+.wi_int:
+    mov cl, REG_RAX
+    mov rdx, [rbx + INITOP.ival]
+    call emit_mov_reg_imm64
+    mov dword [last_expr_type], VAL_INT
+    mov ecx, [rbx + INITOP.ctrl_idx]
+    mov edx, [rbx + INITOP.kind]
+    call emit_ctrl_set_val
+    jmp .wi_p2_next
+.wi_ip:
+    mov cl, REG_RAX
+    mov rdx, [rbx + INITOP.rdata_off]
+    call emit_lea_rdata
+    mov dword [last_expr_type], VAL_STR
+    mov ecx, [rbx + INITOP.ctrl_idx]
+    mov edx, CTRL_IP
+    call emit_ctrl_set_val
+.wi_p2_next:
+    inc r12
+    jmp .wi_p2
+
+.wi_onload:
+    mov ecx, [win_init_off]
+    test ecx, ecx
+    jz .wi_done
+    call emit_call_text_off
+.wi_done:
+    call emit_epilogue
+
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; JS Builtin / Property / Method Identifier Strings
+js_length        db 'length', 0
+js_checked       db 'checked', 0
+js_index         db 'index', 0
+js_selected      db 'selected', 0
+js_selectedIndex db 'selectedIndex', 0
+js_Math          db 'Math', 0
+js_random        db 'random', 0
+js_Date          db 'Date', 0
+js_now           db 'now', 0
+js_console       db 'console', 0
+js_log           db 'log', 0
+js_window        db 'window', 0
+js_document      db 'document', 0
+js_alert         db 'alert', 0
+js_confirm       db 'confirm', 0
+js_print         db 'print', 0
+js_openFile      db 'openFile', 0
+js_saveFile      db 'saveFile', 0
+js_pickColor     db 'pickColor', 0
+js_readFile      db 'readFile', 0
+js_writeFile     db 'writeFile', 0
+js_openUrl       db 'openUrl', 0
+js_openPath      db 'openPath', 0
+js_beep          db 'beep', 0
+js_close         db 'close', 0
+js_exit          db 'exit', 0
+js_stopTimer     db 'stopTimer', 0
+js_Number        db 'Number', 0
+js_parseInt      db 'parseInt', 0
+js_String        db 'String', 0
+js_len           db 'len', 0
+js_ticks         db 'ticks', 0
+js_add           db 'add', 0
+js_remove        db 'remove', 0
+js_del           db 'del', 0
+js_clear         db 'clear', 0
+js_show          db 'show', 0
+js_hide          db 'hide', 0
+js_enable        db 'enable', 0
+js_disable       db 'disable', 0
+js_focus         db 'focus', 0
+js_mem           db 'mem', 0
+js_push          db 'push', 0
+js_pop           db 'pop', 0
+js_set           db 'set', 0
+js_get           db 'get', 0
+js_has           db 'has', 0
+js_delete        db 'delete', 0
+js_size          db 'size', 0
+js_alloc         db 'alloc', 0
+js_free          db 'free', 0
+js_copy          db 'copy', 0
+js_read8         db 'read8', 0
+js_write8        db 'write8', 0
+js_read64        db 'read64', 0
+js_write64       db 'write64', 0
+js_allocs        db 'allocs', 0
+
+ty_int           db 'int', 0
+ty_number        db 'number', 0
+ty_i64           db 'i64', 0
+ty_string        db 'string', 0
+ty_str           db 'str', 0
+ty_bool          db 'bool', 0
+ty_boolean       db 'boolean', 0
+ty_array         db 'array', 0
+ty_arr           db 'arr', 0
+ty_map           db 'map', 0
+ty_dict          db 'dict', 0
+ty_ptr           db 'ptr', 0

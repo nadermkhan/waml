@@ -1,0 +1,2797 @@
+; ============================================================================
+; Wintape Compiler - HTML UI Parser
+; Parses beginner-friendly HTML tags (<window>, <button>, <input>, <select>,
+; <option>, <menu>, <item>, <hr>, <timer>, <script>, etc.) and attributes.
+; ============================================================================
+
+; Case-insensitive ASCII string compare: html_ieq(rsi=p1, rcx=l1, rdi=zstr) -> eax=1 if equal
+html_ieq:
+    push rsi
+    push rdi
+    push rcx
+    push rdx
+.lp:
+    test rcx, rcx
+    jz .chk_end
+    movzx eax, byte [rsi]
+    movzx edx, byte [rdi]
+    test edx, edx
+    jz .ne
+    ; lowercase both
+    cmp al, 'A'
+    jb .no1
+    cmp al, 'Z'
+    ja .no1
+    add al, 32
+.no1:
+    cmp dl, 'A'
+    jb .no2
+    cmp dl, 'Z'
+    ja .no2
+    add dl, 32
+.no2:
+    cmp al, dl
+    jne .ne
+    inc rsi
+    inc rdi
+    dec rcx
+    jmp .lp
+.chk_end:
+    cmp byte [rdi], 0
+    jne .ne
+    mov eax, 1
+    jmp .ret
+.ne:
+    xor eax, eax
+.ret:
+    pop rdx
+    pop rcx
+    pop rdi
+    pop rsi
+    ret
+
+; Helper: parse signed decimal integer from (rsi=ptr, rcx=len) -> rax
+; Sets edx=1 if valid integer, edx=0 if invalid (e.g. "abc" or empty)
+html_parse_int:
+    push rsi
+    push rcx
+    xor rax, rax
+    xor r8d, r8d
+    xor r9d, r9d                ; digit count
+    test rcx, rcx
+    jz .bad
+    cmp byte [rsi], '-'
+    jne .dig
+    mov r8d, 1
+    inc rsi
+    dec rcx
+.dig:
+    test rcx, rcx
+    jz .end_dig
+    movzx edx, byte [rsi]
+    sub edx, '0'
+    cmp edx, 9
+    ja .bad
+    imul rax, rax, 10
+    add rax, rdx
+    inc r9d
+    inc rsi
+    dec rcx
+    jmp .dig
+.end_dig:
+    test r9d, r9d
+    jz .bad
+    test r8d, r8d
+    jz .ok
+    neg rax
+.ok:
+    mov edx, 1
+    pop rcx
+    pop rsi
+    ret
+.bad:
+    xor rax, rax
+    xor edx, edx
+    pop rcx
+    pop rsi
+    ret
+
+; Checked integer parser: emits E0203 on invalid numeric attribute value
+; html_parse_int_checked(r8=val_ptr, r9=val_len) -> rax
+html_parse_int_checked:
+    push rsi
+    push rcx
+    push r8
+    push r9
+    mov rsi, r8
+    mov rcx, r9
+    call html_parse_int
+    pop r9
+    pop r8
+    test edx, edx
+    jnz .ok
+    ; E0203: invalid numeric attribute value
+    push r8
+    push r9
+    call diag_reset_req
+    mov dword [diag_req_sev], 1
+    lea rcx, [ec_E0203]
+    mov [diag_req_code], rcx
+    lea rcx, [em_html_int]
+    mov [diag_req_msg], rcx
+    mov [diag_req_subj_ptr], r8
+    mov [diag_req_subj_len], r9
+    mov ecx, [hp_val_src_off]
+    mov [diag_req_off], ecx
+    mov [diag_req_span], r9d
+    lea rcx, [el_html_int]
+    mov [diag_req_label], rcx
+    lea rcx, [eh_html_int]
+    mov [diag_req_help], rcx
+    call diag_emit
+    pop r9
+    pop r8
+    xor eax, eax
+.ok:
+    pop rcx
+    pop rsi
+    ret
+
+; Skip whitespace & <!-- ... --> HTML comments; updates rsi (r12 = end, r13d = line)
+html_skip_ws:
+.lp:
+    cmp rsi, r12
+    jae .done
+    mov al, [rsi]
+    cmp al, ' '
+    je .adv
+    cmp al, 9
+    je .adv
+    cmp al, 13
+    je .adv
+    cmp al, 10
+    je .nl
+    ; Check <!--
+    cmp al, '<'
+    jne .done
+    lea rdx, [rsi + 3]
+    cmp rdx, r12
+    jae .done
+    cmp byte [rsi + 1], '!'
+    jne .done
+    cmp byte [rsi + 2], '-'
+    jne .done
+    cmp byte [rsi + 3], '-'
+    jne .done
+    add rsi, 4
+.cmt_lp:
+    lea rdx, [rsi + 2]
+    cmp rdx, r12
+    jae .done
+    cmp byte [rsi], 10
+    jne .cmt_not_nl
+    inc r13d
+.cmt_not_nl:
+    cmp byte [rsi], '-'
+    jne .cmt_adv
+    cmp byte [rsi + 1], '-'
+    jne .cmt_adv
+    cmp byte [rsi + 2], '>'
+    jne .cmt_adv
+    add rsi, 3
+    jmp .lp
+.cmt_adv:
+    inc rsi
+    jmp .cmt_lp
+.nl:
+    inc r13d
+.adv:
+    inc rsi
+    jmp .lp
+.done:
+    ret
+
+; Read HTML identifier (tag or attribute name): returns r8=ptr, r9=len
+html_read_ident:
+    mov r8, rsi
+.lp:
+    cmp rsi, r12
+    jae .done
+    mov al, [rsi]
+    cmp al, 'a'
+    jb .u
+    cmp al, 'z'
+    jbe .ok
+.u:
+    cmp al, 'A'
+    jb .d
+    cmp al, 'Z'
+    jbe .ok
+.d:
+    cmp al, '0'
+    jb .sym
+    cmp al, '9'
+    jbe .ok
+.sym:
+    cmp al, '_'
+    je .ok
+    cmp al, '-'
+    je .ok
+    jmp .done
+.ok:
+    inc rsi
+    jmp .lp
+.done:
+    mov r9, rsi
+    sub r9, r8
+    ret
+
+; Read HTML attribute value (quoted "..." / '...' with escapes, or unquoted word)
+; Stores unescaped bytes into str_pool_buf -> returns r8=ptr, r9=len
+html_read_attr_val:
+    push rbx
+    call html_skip_ws
+    mov rax, rsi
+    sub rax, [src_buf]
+    mov [hp_val_src_off], eax
+    mov r8, [str_pool_buf]
+    add r8, [str_pool_len]
+    mov rdi, r8
+    cmp rsi, r12
+    jae .empty
+    mov al, [rsi]
+    cmp al, '"'
+    je .quoted
+    cmp al, "'"
+    je .quoted
+    ; Unquoted value (until space, >, /, or EOF)
+.unq:
+    cmp rsi, r12
+    jae .finish
+    mov al, [rsi]
+    cmp al, ' '
+    je .finish
+    cmp al, 9
+    je .finish
+    cmp al, 10
+    je .finish
+    cmp al, 13
+    je .finish
+    cmp al, '>'
+    je .finish
+    cmp al, '/'
+    je .finish
+    mov [rdi], al
+    inc rdi
+    inc rsi
+    jmp .unq
+
+.quoted:
+    mov bl, al                  ; closing quote char
+    inc rsi
+    mov rax, rsi
+    sub rax, [src_buf]
+    mov [hp_val_src_off], eax   ; offset inside quotes!
+.qlp:
+    cmp rsi, r12
+    jae .finish
+    mov al, [rsi]
+    cmp al, bl
+    je .qend
+    cmp al, 10
+    jne .q_not_nl
+    inc r13d
+.q_not_nl:
+    cmp al, '\'
+    jne .qstore
+    lea rdx, [rsi + 1]
+    cmp rdx, r12
+    jae .qstore
+    mov dl, [rsi + 1]
+    cmp dl, 'n'
+    je .qe_n
+    cmp dl, 'r'
+    je .qe_r
+    cmp dl, 't'
+    je .qe_t
+    cmp dl, '"'
+    je .qe_q
+    cmp dl, "'"
+    je .qe_sq
+    cmp dl, '\'
+    je .qe_bs
+    jmp .qstore
+.qe_n:  mov al, 10
+        inc rsi
+        jmp .qstore
+.qe_r:  mov al, 13
+        inc rsi
+        jmp .qstore
+.qe_t:  mov al, 9
+        inc rsi
+        jmp .qstore
+.qe_q:  mov al, '"'
+        inc rsi
+        jmp .qstore
+.qe_sq: mov al, "'"
+        inc rsi
+        jmp .qstore
+.qe_bs: mov al, '\'
+        inc rsi
+.qstore:
+    mov [rdi], al
+    inc rdi
+    inc rsi
+    jmp .qlp
+.qend:
+    inc rsi
+.finish:
+    mov byte [rdi], 0
+    mov r9, rdi
+    sub r9, r8
+    lea rax, [r9 + 1]
+    add [str_pool_len], rax
+    pop rbx
+    ret
+.empty:
+    xor r9, r9
+    mov byte [rdi], 0
+    pop rbx
+    ret
+
+; Add an INITOP entry: html_add_initop(ecx=op, edx=ctrl_idx, r8d=kind, r9=rdata_off, r10=ival)
+html_add_initop:
+    push rbx
+    mov rbx, [initop_count]
+    cmp rbx, INITOP_CAP - 1
+    jae .done
+    imul rbx, rbx, INITOP_SIZE
+    add rbx, [initop_table]
+    mov [rbx + INITOP.op], ecx
+    mov [rbx + INITOP.ctrl_idx], edx
+    mov [rbx + INITOP.kind], r8d
+    mov [rbx + INITOP.rdata_off], r9
+    mov [rbx + INITOP.ival], r10
+    inc qword [initop_count]
+.done:
+    pop rbx
+    ret
+
+; Helper: match tag name (r8=ptr, r9=len) -> eax = CTRL_* (0..23) or -1
+macro tag_match zname, kind_val {
+    local .next
+    push rsi
+    push rcx
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [zname]
+    call html_ieq
+    pop rcx
+    pop rsi
+    test eax, eax
+    jz .next
+    mov eax, kind_val
+    ret
+.next:
+}
+
+html_lookup_ctrl_tag:
+    tag_match ht_label,      CTRL_LBL
+    tag_match ht_p,          CTRL_LBL
+    tag_match ht_span,       CTRL_LBL
+    tag_match ht_lbl,        CTRL_LBL
+    tag_match ht_button,     CTRL_BTN
+    tag_match ht_btn,        CTRL_BTN
+    tag_match ht_input,      CTRL_IN
+    tag_match ht_password,   CTRL_PASS
+    tag_match ht_pass,       CTRL_PASS
+    tag_match ht_textarea,   CTRL_MEMO
+    tag_match ht_memo,       CTRL_MEMO
+    tag_match ht_checkbox,   CTRL_CHK
+    tag_match ht_chk,        CTRL_CHK
+    tag_match ht_radio,      CTRL_RADIO
+    tag_match ht_progress,   CTRL_BAR
+    tag_match ht_bar,        CTRL_BAR
+    tag_match ht_slider,     CTRL_SLIDER
+    tag_match ht_range,      CTRL_SLIDER
+    tag_match ht_listbox,    CTRL_LIST
+    tag_match ht_list,       CTRL_LIST
+    tag_match ht_select,     CTRL_COMBO
+    tag_match ht_dropdown,   CTRL_COMBO
+    tag_match ht_combo,      CTRL_COMBO
+    tag_match ht_group,      CTRL_BOX
+    tag_match ht_fieldset,   CTRL_BOX
+    tag_match ht_box,        CTRL_BOX
+    tag_match ht_hr,         CTRL_SEP
+    tag_match ht_divider,    CTRL_SEP
+    tag_match ht_sep,        CTRL_SEP
+    tag_match ht_scrollbar,  CTRL_SCROLL
+    tag_match ht_scroll,     CTRL_SCROLL
+    tag_match ht_statusbar,  CTRL_STATUS
+    tag_match ht_status,     CTRL_STATUS
+    tag_match ht_tabs,       CTRL_TAB
+    tag_match ht_tab,        CTRL_TAB
+    tag_match ht_spinner,    CTRL_SPIN
+    tag_match ht_spin,       CTRL_SPIN
+    tag_match ht_datepicker, CTRL_DATE
+    tag_match ht_date,       CTRL_DATE
+    tag_match ht_calendar,   CTRL_CAL
+    tag_match ht_cal,        CTRL_CAL
+    tag_match ht_tree,       CTRL_TREE
+    tag_match ht_treeview,   CTRL_TREE
+    tag_match ht_table,      CTRL_LVIEW
+    tag_match ht_listview,   CTRL_LVIEW
+    tag_match ht_grid,       CTRL_LVIEW
+    tag_match ht_lview,      CTRL_LVIEW
+    tag_match ht_a,          CTRL_LINK
+    tag_match ht_link,       CTRL_LINK
+    tag_match ht_ip,         CTRL_IP
+    tag_match ht_ipinput,    CTRL_IP
+    tag_match ht_hotkey,     CTRL_HOTKEY
+    tag_match ht_shortcut,   CTRL_HOTKEY
+    mov eax, -1
+    ret
+
+; Helper: read inner text until matching </...> closing tag, trimming leading/trailing ws
+; Sets r8=ptr (in str_pool), r9=len; advances rsi past </...>
+html_read_inner_text:
+    push rbx
+    mov r8, [str_pool_buf]
+    add r8, [str_pool_len]
+    mov rdi, r8
+    ; trim leading whitespace
+.lead_ws:
+    cmp rsi, r12
+    jae .end_scan
+    mov al, [rsi]
+    cmp al, ' '
+    je .lw_adv
+    cmp al, 9
+    je .lw_adv
+    cmp al, 13
+    je .lw_adv
+    cmp al, 10
+    jne .body_lp
+    inc r13d
+.lw_adv:
+    inc rsi
+    jmp .lead_ws
+
+.body_lp:
+    cmp rsi, r12
+    jae .end_scan
+    cmp byte [rsi], '<'
+    jne .store_ch
+    lea rdx, [rsi + 1]
+    cmp rdx, r12
+    jae .store_ch
+    cmp byte [rsi + 1], '/'
+    je .found_close
+.store_ch:
+    mov al, [rsi]
+    cmp al, 10
+    jne .not_nl
+    inc r13d
+.not_nl:
+    mov [rdi], al
+    inc rdi
+    inc rsi
+    jmp .body_lp
+
+.found_close:
+    ; Skip closing </tag>
+    add rsi, 2
+.skip_cl:
+    cmp rsi, r12
+    jae .end_scan
+    mov al, [rsi]
+    inc rsi
+    cmp al, '>'
+    jne .skip_cl
+
+.end_scan:
+    ; trim trailing whitespace
+.trail_ws:
+    cmp rdi, r8
+    jbe .done
+    mov al, [rdi - 1]
+    cmp al, ' '
+    je .tw_dec
+    cmp al, 9
+    je .tw_dec
+    cmp al, 13
+    je .tw_dec
+    cmp al, 10
+    jne .done
+.tw_dec:
+    dec rdi
+    jmp .trail_ws
+.done:
+    mov byte [rdi], 0
+    mov r9, rdi
+    sub r9, r8
+    lea rax, [r9 + 1]
+    add [str_pool_len], rax
+    pop rbx
+    ret
+
+; Helper: add SysLink text (wraps in <a href="#">...</a> if it doesn't contain '<a')
+; Input: r8=ptr, r9=len -> returns rax = rdata_off
+html_add_link_rdata:
+    push rsi
+    push rdi
+    push rcx
+    push r8
+    push r9
+    ; Check if "<a" or "<A" already appears in string
+    xor rcx, rcx
+.chk_a:
+    lea rax, [rcx + 1]
+    cmp rax, r9
+    jae .wrap
+    cmp byte [r8 + rcx], '<'
+    jne .chk_next
+    mov al, [r8 + rcx + 1]
+    cmp al, 'a'
+    je .as_is
+    cmp al, 'A'
+    je .as_is
+.chk_next:
+    inc rcx
+    jmp .chk_a
+.as_is:
+    mov rsi, r8
+    mov rcx, r9
+    call rdata_add_cstr
+    jmp .ret
+.wrap:
+    ; Build "<a href=\"#\">" + text + "</a>" in str_pool_buf
+    mov rdi, [str_pool_buf]
+    add rdi, [str_pool_len]
+    push rdi
+    lea rsi, [ht_a_open]
+    mov rcx, 12                 ; '<a href="#">'
+    rep movsb
+    mov rsi, r8
+    mov rcx, r9
+    rep movsb
+    lea rsi, [ht_a_close]
+    mov rcx, 4                  ; '</a>'
+    rep movsb
+    mov byte [rdi], 0
+    pop rsi
+    mov rcx, rdi
+    sub rcx, rsi
+    lea rax, [rcx + 1]
+    add [str_pool_len], rax
+    call rdata_add_cstr
+.ret:
+    pop r9
+    pop r8
+    pop rcx
+    pop rdi
+    pop rsi
+    ret
+
+; Helper: skip until '>' (sets eax=1 if ended with '/>', 0 if '>')
+html_skip_tag_end:
+    xor eax, eax
+.lp:
+    cmp rsi, r12
+    jae .done
+    mov dl, [rsi]
+    inc rsi
+    cmp dl, '/'
+    jne .chk_gt
+    cmp rsi, r12
+    jae .done
+    cmp byte [rsi], '>'
+    jne .lp
+    inc rsi
+    mov eax, 1
+    ret
+.chk_gt:
+    cmp dl, '>'
+    je .done
+    cmp dl, 10
+    jne .lp
+    inc r13d
+    jmp .lp
+.done:
+    ret
+
+; Helper: check if attr name matches zstr (uses attr_ptr, attr_len)
+macro attr_is zname {
+    push rsi
+    push rcx
+    mov rsi, [hp_attr_ptr]
+    mov rcx, [hp_attr_len]
+    lea rdi, [zname]
+    call html_ieq
+    pop rcx
+    pop rsi
+    test eax, eax
+}
+
+; ----------------------------------------------------------------------------
+; Module Loader: load_module_file(rsi=rel_path, rcx=len, edx=src_off)
+; Resolves relative to [in_path_ptr]'s directory (with CWD fallback), deduplicates
+; cycles, reads into mod_buf, and pushes its script slices into script_table!
+; ----------------------------------------------------------------------------
+load_module_file:
+    push rbp
+    mov rbp, rsp
+    push rbx
+    push rsi
+    push rdi
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 16                 ; [rbp-64] = hFile slot
+    and rsp, -16                ; guarantee 16-byte Win64 stack alignment!
+    sub rsp, 0x50               ; shadow space + stack args for CreateFileA/ReadFile
+
+    mov r12, rsi                ; rel_path ptr
+    mov r13, rcx                ; rel_path len
+    mov r14d, edx               ; src_off for E0401
+
+    test r13, r13
+    jz .done
+    cmp r13, 240
+    jae .done
+
+    ; Build path relative to input file's directory in mod_path_tmp
+    lea rdi, [mod_path_tmp]
+    mov rsi, [in_path_ptr]
+    xor rbx, rbx                ; last slash ptr in mod_path_tmp
+.cp_dir:
+    mov al, [rsi]
+    test al, al
+    jz .got_dir
+    mov [rdi], al
+    cmp al, '\'
+    je .mk_sl
+    cmp al, '/'
+    je .mk_sl
+    jmp .nx_dir
+.mk_sl:
+    lea rbx, [rdi + 1]
+.nx_dir:
+    inc rsi
+    inc rdi
+    jmp .cp_dir
+.got_dir:
+    test rbx, rbx
+    jnz .have_dir
+    lea rbx, [mod_path_tmp]
+.have_dir:
+    mov rdi, rbx
+    mov rsi, r12
+    mov rcx, r13
+    rep movsb
+    mov byte [rdi], 0
+
+    ; Check if already loaded in mod_paths[0..mod_count-1]
+    xor r15, r15
+.dup_lp:
+    cmp r15, [mod_count]
+    jae .not_dup
+    imul rax, r15, 256
+    add rax, [mod_paths]
+    lea rsi, [mod_path_tmp]
+    mov rdi, rax
+    call cstr_eq
+    test eax, eax
+    jnz .done                   ; already imported -> skip cleanly (prevents cycles!)
+    inc r15
+    jmp .dup_lp
+.not_dup:
+
+    ; Try opening resolved path
+    invoke CreateFileA, mod_path_tmp, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0
+    cmp rax, INVALID_HANDLE_VALUE
+    jne .opened
+
+    ; Fallback: try raw rel_path relative to current working directory
+    lea rdi, [mod_path_tmp]
+    mov rsi, r12
+    mov rcx, r13
+    rep movsb
+    mov byte [rdi], 0
+    invoke CreateFileA, mod_path_tmp, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0
+    cmp rax, INVALID_HANDLE_VALUE
+    jne .opened
+
+    ; E0401: Cannot find imported module file!
+    call diag_reset_req
+    mov dword [diag_req_sev], 1
+    lea rax, [ec_E0401]
+    mov [diag_req_code], rax
+    lea rax, [em_mod_not_found]
+    mov [diag_req_msg], rax
+    mov [diag_req_subj_ptr], r12
+    mov [diag_req_subj_len], r13
+    mov [diag_req_off], r14d
+    mov [diag_req_span], r13d
+    lea rax, [el_mod_not_found]
+    mov [diag_req_label], rax
+    lea rax, [eh_mod_not_found]
+    mov [diag_req_help], rax
+    call diag_emit
+    jmp .done
+
+.opened:
+    mov [rbp - 64], rax         ; hFile (below 7 saved regs at rbp-8..rbp-56)
+
+    ; Record path in mod_paths
+    mov rbx, [mod_count]
+    cmp rbx, 31
+    jae .close_skip
+    imul rbx, rbx, 256
+    add rbx, [mod_paths]
+    lea rsi, [mod_path_tmp]
+    mov rdi, rbx
+.save_p:
+    mov al, [rsi]
+    mov [rdi], al
+    inc rsi
+    inc rdi
+    test al, al
+    jnz .save_p
+    inc qword [mod_count]
+
+    ; Read module file into mod_buf + mod_buf_len
+    mov rbx, [mod_buf]
+    add rbx, [mod_buf_len]
+    mov r8, 524280
+    sub r8, [mod_buf_len]
+    cmp r8, 16
+    jle .close_skip
+    mov qword [io_bytes], 0
+    invoke ReadFile, qword [rbp - 64], rbx, r8d, io_bytes, 0
+    invoke CloseHandle, qword [rbp - 64]
+    mov r15, [io_bytes]         ; bytes read
+    mov byte [rbx + r15], 0
+    lea rax, [r15 + 1]
+    add [mod_buf_len], rax
+
+    ; Extract <script> blocks if HTML-style module, else register entire module as JS slice
+    mov rsi, rbx
+    lea r12, [rbx + r15]
+    ; skip leading whitespace
+.m_ws:
+    cmp rsi, r12
+    jae .done
+    mov al, [rsi]
+    cmp al, ' '
+    je .m_ws1
+    cmp al, 9
+    je .m_ws1
+    cmp al, 10
+    je .m_ws1
+    cmp al, 13
+    je .m_ws1
+    jmp .m_chk_html
+.m_ws1:
+    inc rsi
+    jmp .m_ws
+.m_chk_html:
+    cmp byte [rsi], '<'
+    je .m_html_scan
+
+    ; Pure JS module: pre-scan nested imports, then append slice!
+    push rsi
+    push r12
+    mov r14, rsi
+    mov r15, r12
+    xor edx, edx
+    call scan_script_imports
+    pop r12
+    pop rsi
+    mov rax, [script_count]
+    cmp rax, SCRIPT_CAP - 1
+    jae .done
+    imul rax, rax, SLICE_SIZE
+    add rax, [script_table]
+    mov [rax + SLICE.ptr], rsi
+    mov rdx, r12
+    sub rdx, rsi
+    mov [rax + SLICE.len], rdx
+    mov dword [rax + SLICE.src_off], 0
+    inc qword [script_count]
+    jmp .done
+
+.m_html_scan:
+    ; Scan module for <script>...</script> blocks
+.mh_lp:
+    cmp rsi, r12
+    jae .done
+    cmp byte [rsi], '<'
+    jne .mh_adv
+    lea rdx, [rsi + 7]
+    cmp rdx, r12
+    jae .done
+    push rsi
+    lea rsi, [rsi + 1]
+    mov rcx, 6
+    lea rdi, [ht_script]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jz .mh_adv
+    ; skip to '>'
+.mh_gt:
+    cmp rsi, r12
+    jae .done
+    mov al, [rsi]
+    inc rsi
+    cmp al, '>'
+    jne .mh_gt
+    mov r14, rsi                ; script start
+.mh_end:
+    cmp rsi, r12
+    jae .done
+    cmp byte [rsi], '<'
+    jne .mh_e1
+    lea rdx, [rsi + 8]
+    cmp rdx, r12
+    jae .mh_e1
+    cmp byte [rsi + 1], '/'
+    jne .mh_e1
+    push rsi
+    lea rsi, [rsi + 2]
+    mov rcx, 6
+    lea rdi, [ht_script]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jz .mh_e1
+    mov r15, rsi
+    add rsi, 9
+    push rsi
+    push r12
+    xor edx, edx
+    call scan_script_imports
+    pop r12
+    pop rsi
+    mov rax, [script_count]
+    cmp rax, SCRIPT_CAP - 1
+    jae .done
+    imul rax, rax, SLICE_SIZE
+    add rax, [script_table]
+    mov [rax + SLICE.ptr], r14
+    mov rdx, r15
+    sub rdx, r14
+    mov [rax + SLICE.len], rdx
+    mov dword [rax + SLICE.src_off], 0
+    inc qword [script_count]
+    jmp .mh_lp
+.mh_e1:
+    inc rsi
+    jmp .mh_end
+.mh_adv:
+    inc rsi
+    jmp .mh_lp
+
+.close_skip:
+    invoke CloseHandle, qword [rbp - 64]
+    jmp .done
+
+.done:
+    lea rsp, [rbp - 56]
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbx
+    mov rsp, rbp
+    pop rbp
+    ret
+
+; ----------------------------------------------------------------------------
+; scan_script_imports(r14 = slice_start, r15 = slice_end, edx = base_src_off)
+; Pre-scans a <script> slice for `import "file.wt";` directives so imported
+; modules are pushed onto script_table BEFORE the importing script!
+; ----------------------------------------------------------------------------
+scan_script_imports:
+    push rbx
+    push rsi
+    push rdi
+    push r12
+    push r13
+    mov rsi, r14
+    mov r12d, edx               ; base_src_off
+.lp:
+    cmp rsi, r15
+    jae .done
+    ; skip leading spaces/tabs/newlines
+    mov al, [rsi]
+    cmp al, ' '
+    je .adv
+    cmp al, 9
+    je .adv
+    cmp al, 10
+    je .adv
+    cmp al, 13
+    je .adv
+    ; skip // line comment
+    cmp al, '/'
+    jne .chk_imp
+    lea rdx, [rsi + 1]
+    cmp rdx, r15
+    jae .adv
+    cmp byte [rsi + 1], '/'
+    jne .skip_line
+.cmt_lp:
+    cmp rsi, r15
+    jae .done
+    mov al, [rsi]
+    inc rsi
+    cmp al, 10
+    jne .cmt_lp
+    jmp .lp
+
+.chk_imp:
+    lea rdx, [rsi + 7]
+    cmp rdx, r15
+    jae .done
+    push rsi
+    mov rcx, 6
+    lea rdi, [ht_import]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jz .skip_line
+    ; must be followed by space/tab/quote
+    mov al, [rsi + 6]
+    cmp al, ' '
+    je .imp_ws
+    cmp al, 9
+    je .imp_ws
+    cmp al, '"'
+    je .imp_ws
+    cmp al, "'"
+    je .imp_ws
+    jmp .skip_line
+.imp_ws:
+    add rsi, 6
+.iw_lp:
+    cmp rsi, r15
+    jae .done
+    mov al, [rsi]
+    cmp al, ' '
+    je .iw1
+    cmp al, 9
+    je .iw1
+    jmp .iw_q
+.iw1:
+    inc rsi
+    jmp .iw_lp
+.iw_q:
+    cmp al, '"'
+    je .got_q
+    cmp al, "'"
+    jne .skip_line
+.got_q:
+    mov bl, al
+    inc rsi
+    mov r8, rsi                 ; path start
+.q_lp:
+    cmp rsi, r15
+    jae .done
+    cmp byte [rsi], bl
+    je .q_end
+    cmp byte [rsi], 10
+    je .lp
+    inc rsi
+    jmp .q_lp
+.q_end:
+    mov r9, rsi
+    sub r9, r8                  ; path len
+    inc rsi
+    ; compute src_off = r12d + (r8 - r14) if r12d or r14 inside src_buf
+    mov rdx, r8
+    sub rdx, r14
+    add edx, r12d
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    call load_module_file
+    pop rsi
+    jmp .skip_line
+
+.adv:
+    inc rsi
+    jmp .lp
+.skip_line:
+    cmp rsi, r15
+    jae .done
+    mov al, [rsi]
+    inc rsi
+    cmp al, 10
+    je .lp
+    cmp al, ';'
+    je .lp
+    jmp .skip_line
+.done:
+    pop r13
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+
+; ----------------------------------------------------------------------------
+; parse_html_document() : Phase 1 of compilation
+; Scans src_buf[0..src_len] for <console>, <window>, <script> (or pure JS!)
+; ----------------------------------------------------------------------------
+parse_html_document:
+    push rbx
+    push rbp
+    push rsi
+    push rdi
+    push r12
+    push r13
+    push r14
+    push r15
+
+    mov qword [ctrl_count], 0
+    mov qword [menu_count], 0
+    mov qword [mitem_count], 0
+    mov qword [timer_count], 0
+    mov qword [initop_count], 0
+    mov qword [script_count], 0
+    mov qword [mod_count], 0
+    mov qword [mod_buf_len], 0
+    mov dword [hp_auto_x], 16
+    mov dword [hp_auto_y], 16
+    mov dword [hp_row_mode], 0
+    mov dword [hp_row_max_h], 0
+    mov dword [has_win], 0
+    mov dword [win_w], 640
+    mov dword [win_h], 420
+    mov rax, [off_s_app]
+    mov [win_title_off], rax
+    mov qword [win_onload_ptr], 0
+    mov qword [win_onload_len], 0
+    mov qword [str_pool_len], 0
+
+    mov rsi, [src_buf]
+    mov r12, rsi
+    add r12, [src_len]
+    mov r13d, 1                 ; line counter
+
+    call html_skip_ws
+    cmp rsi, r12
+    jae .done
+
+    ; If document doesn't start with '<', treat whole file as pure JS script!
+    cmp byte [rsi], '<'
+    je .doc_loop
+    mov r14, rsi
+    mov r15, r12
+    mov rdx, rsi
+    sub rdx, [src_buf]
+    call scan_script_imports
+    mov rax, [script_count]
+    cmp rax, SCRIPT_CAP - 1
+    jae .done
+    imul rax, rax, SLICE_SIZE
+    add rax, [script_table]
+    mov [rax + SLICE.ptr], rsi
+    mov rdx, r12
+    sub rdx, rsi
+    mov [rax + SLICE.len], rdx
+    mov rdx, rsi
+    sub rdx, [src_buf]
+    mov [rax + SLICE.src_off], edx
+    inc qword [script_count]
+    jmp .done
+
+.doc_loop:
+    call html_skip_ws
+    cmp rsi, r12
+    jae .done
+    cmp byte [rsi], '<'
+    jne .doc_skip_ch
+    inc rsi
+    cmp rsi, r12
+    jae .done
+    ; Closing tag or <!DOCTYPE ...> at top level -> skip
+    cmp byte [rsi], '/'
+    je .skip_top_tag
+    cmp byte [rsi], '!'
+    je .skip_top_tag
+
+    call html_read_ident        ; r8=tag_ptr, r9=tag_len
+
+    ; Check <console>
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_console]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .tag_console
+
+    ; Check <script>
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_script]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .tag_script
+
+    ; Check <import src="file.wt" />
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_import]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .tag_import
+
+    ; Check <window>
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_window]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .tag_window
+
+    ; Ignore wrapper tags (<html>, <body>, <head>, etc.)
+.skip_top_tag:
+    call html_skip_tag_end
+    jmp .doc_loop
+
+.doc_skip_ch:
+    inc rsi
+    jmp .doc_loop
+
+.tag_console:
+    mov word [pe_subsystem], PE_SUBSYS_CLI
+    call html_skip_tag_end
+    jmp .doc_loop
+
+; --- <import src="module.wt" /> ---
+.tag_import:
+.imp_attr_lp:
+    call html_skip_ws
+    cmp rsi, r12
+    jae .doc_loop
+    cmp byte [rsi], '>'
+    je .imp_tag_end
+    cmp byte [rsi], '/'
+    je .imp_tag_self
+    call html_read_ident
+    test r9, r9
+    jz .imp_s1
+    mov [hp_attr_ptr], r8
+    mov [hp_attr_len], r9
+    call html_skip_ws
+    cmp byte [rsi], '='
+    jne .imp_attr_lp
+    inc rsi
+    call html_read_attr_val
+    attr_is ha_src
+    jnz .imp_do_load
+    attr_is ha_from
+    jz .imp_attr_lp
+.imp_do_load:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    mov edx, [hp_val_src_off]
+    call load_module_file
+    pop rsi
+    jmp .imp_attr_lp
+.imp_s1:
+    inc rsi
+    jmp .imp_attr_lp
+.imp_tag_self:
+    call html_skip_tag_end
+    jmp .doc_loop
+.imp_tag_end:
+    inc rsi
+    jmp .doc_loop
+
+; --- <script> ... </script> ---
+.tag_script:
+    mov rax, r8
+    sub rax, [src_buf]
+    mov [hp_open_off], eax
+    call html_skip_tag_end
+    test eax, eax
+    jnz .doc_loop
+    mov r14, rsi                ; script start
+.scr_scan:
+    cmp rsi, r12
+    jae .scr_eof
+    cmp byte [rsi], 10
+    jne .scr_chk
+    inc r13d
+.scr_chk:
+    cmp byte [rsi], '<'
+    jne .scr_adv
+    lea rdx, [rsi + 8]
+    cmp rdx, r12
+    jae .scr_adv
+    cmp byte [rsi + 1], '/'
+    jne .scr_adv
+    ; check "script"
+    push rsi
+    lea rsi, [rsi + 2]
+    mov rcx, 6
+    lea rdi, [ht_script]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jz .scr_adv
+    ; Found </script>!
+    mov r15, rsi                ; script end
+    add rsi, 8
+    call html_skip_tag_end
+    jmp .scr_save
+.scr_adv:
+    inc rsi
+    jmp .scr_scan
+.scr_eof:
+    ; E0205: Unclosed <script> tag!
+    call diag_reset_req
+    mov dword [diag_req_sev], 1
+    lea rax, [ec_E0205]
+    mov [diag_req_code], rax
+    lea rax, [em_unclosed]
+    mov [diag_req_msg], rax
+    lea rax, [ht_script]
+    mov [diag_req_subj_ptr], rax
+    mov qword [diag_req_subj_len], 6
+    mov eax, [hp_open_off]
+    mov [diag_req_off], eax
+    mov dword [diag_req_span], 6
+    lea rax, [el_unclosed]
+    mov [diag_req_label], rax
+    lea rax, [eh_unclosed]
+    mov [diag_req_help], rax
+    call diag_emit
+    mov r15, rsi
+.scr_save:
+    mov rdx, r14
+    sub rdx, [src_buf]
+    call scan_script_imports
+    mov rax, [script_count]
+    cmp rax, SCRIPT_CAP - 1
+    jae .doc_loop
+    imul rax, rax, SLICE_SIZE
+    add rax, [script_table]
+    mov [rax + SLICE.ptr], r14
+    mov rdx, r15
+    sub rdx, r14
+    mov [rax + SLICE.len], rdx
+    mov rdx, r14
+    sub rdx, [src_buf]
+    mov [rax + SLICE.src_off], edx
+    inc qword [script_count]
+    jmp .doc_loop
+
+; --- <window title="..." width=... height=... onload="..."> ... </window> ---
+.tag_window:
+    mov rax, r8
+    sub rax, [src_buf]
+    mov [hp_win_open_off], eax
+    cmp dword [has_win], 0
+    je .win_first
+    ; W0109: multiple <window> tags
+    call diag_reset_req
+    mov dword [diag_req_sev], 0
+    lea rax, [wc_W0109]
+    mov [diag_req_code], rax
+    lea rax, [wm_dup_window]
+    mov [diag_req_msg], rax
+    mov eax, [hp_win_open_off]
+    mov [diag_req_off], eax
+    mov dword [diag_req_span], 6
+    lea rax, [el_dup_window]
+    mov [diag_req_label], rax
+    lea rax, [wh_dup_window]
+    mov [diag_req_help], rax
+    call diag_emit
+.win_first:
+    mov dword [has_win], 1
+.win_attr_lp:
+    call html_skip_ws
+    cmp rsi, r12
+    jae .win_unclosed
+    cmp byte [rsi], '>'
+    je .win_body_start
+    cmp byte [rsi], '/'
+    je .win_self_close
+    call html_read_ident
+    test r9, r9
+    jz .win_skip_bad
+    mov [hp_attr_ptr], r8
+    mov [hp_attr_len], r9
+    call html_skip_ws
+    cmp rsi, r12
+    jae .win_unclosed
+    cmp byte [rsi], '='
+    jne .win_attr_lp
+    inc rsi
+    call html_read_attr_val     ; r8=val_ptr, r9=val_len
+
+    attr_is ha_title
+    jz .wa_w
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    call rdata_add_cstr
+    pop rsi
+    mov [win_title_off], rax
+    jmp .win_attr_lp
+.wa_w:
+    attr_is ha_width
+    jnz .wa_set_w
+    attr_is ha_w
+    jz .wa_h
+.wa_set_w:
+    call html_parse_int_checked
+    mov [win_w], eax
+    jmp .win_attr_lp
+.wa_h:
+    attr_is ha_height
+    jnz .wa_set_h
+    attr_is ha_h
+    jz .wa_onload
+.wa_set_h:
+    call html_parse_int_checked
+    mov [win_h], eax
+    jmp .win_attr_lp
+.wa_onload:
+    attr_is ha_onload
+    jz .wa_unknown
+    mov [win_onload_ptr], r8
+    mov [win_onload_len], r9
+    mov eax, [hp_val_src_off]
+    mov [win_onload_off], eax
+    jmp .win_attr_lp
+.wa_unknown:
+    ; E0202: Unknown attribute on <window>
+    call diag_reset_req
+    mov dword [diag_req_sev], 1
+    lea rax, [ec_E0202]
+    mov [diag_req_code], rax
+    lea rax, [em_html_attr]
+    mov [diag_req_msg], rax
+    mov rax, [hp_attr_ptr]
+    mov [diag_req_subj_ptr], rax
+    mov rax, [hp_attr_len]
+    mov [diag_req_subj_len], rax
+    mov rax, [hp_attr_ptr]
+    sub rax, [src_buf]
+    mov [diag_req_off], eax
+    mov eax, dword [hp_attr_len]
+    mov [diag_req_span], eax
+    lea rax, [el_html_attr]
+    mov [diag_req_label], rax
+    push rsi
+    mov rsi, [hp_attr_ptr]
+    mov rcx, [hp_attr_len]
+    call suggest_html_attr
+    pop rsi
+    call diag_emit
+    jmp .win_attr_lp
+.win_skip_bad:
+    inc rsi
+    jmp .win_attr_lp
+.win_self_close:
+    call html_skip_tag_end
+    jmp .doc_loop
+.win_body_start:
+    inc rsi                     ; skip '>'
+    mov dword [hp_auto_x], 16
+    mov dword [hp_auto_y], 16
+    mov dword [hp_row_mode], 0
+    mov dword [hp_row_max_h], 0
+
+; --- Parse child tags inside <window> ... </window> ---
+.win_child_lp:
+    call html_skip_ws
+    cmp rsi, r12
+    jae .win_unclosed
+    cmp byte [rsi], '<'
+    jne .wc_skip_ch
+    inc rsi
+    cmp rsi, r12
+    jae .win_unclosed
+    ; Closing tag?
+    cmp byte [rsi], '/'
+    jne .wc_open_tag
+    inc rsi
+    call html_read_ident
+    ; Check </row> or </hstack> (finish horizontal row!)
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_row]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .wc_end_row
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_hstack]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .wc_end_row
+    ; Check if </window>
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_window]
+    call html_ieq
+    pop rsi
+    push rax
+    call html_skip_tag_end
+    pop rax
+    test eax, eax
+    jnz .doc_loop               ; done with </window>!
+    jmp .win_child_lp
+
+.wc_end_row:
+    call html_skip_tag_end
+    cmp dword [hp_row_mode], 0
+    je .win_child_lp
+    mov eax, [hp_row_max_h]
+    add eax, 8
+    add [hp_auto_y], eax
+    mov dword [hp_auto_x], 16
+    mov dword [hp_row_mode], 0
+    mov dword [hp_row_max_h], 0
+    jmp .win_child_lp
+
+.win_unclosed:
+    call diag_reset_req
+    mov dword [diag_req_sev], 1
+    lea rax, [ec_E0205]
+    mov [diag_req_code], rax
+    lea rax, [em_unclosed]
+    mov [diag_req_msg], rax
+    lea rax, [ht_window]
+    mov [diag_req_subj_ptr], rax
+    mov qword [diag_req_subj_len], 6
+    mov eax, [hp_win_open_off]
+    mov [diag_req_off], eax
+    mov dword [diag_req_span], 6
+    lea rax, [el_unclosed]
+    mov [diag_req_label], rax
+    lea rax, [eh_unclosed]
+    mov [diag_req_help], rax
+    call diag_emit
+    jmp .done
+
+.wc_skip_ch:
+    inc rsi
+    jmp .win_child_lp
+
+.wc_open_tag:
+    call html_read_ident        ; r8=tag_ptr, r9=tag_len
+    mov [hp_tag_ptr], r8
+    mov [hp_tag_len], r9
+
+    ; Check <row> / <hstack> (horizontal auto-layout container)
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_row]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .wc_start_row
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_hstack]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .wc_start_row
+
+    ; Check <col> / <vstack> (vertical auto-layout container)
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_col]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .wc_start_col
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_vstack]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .wc_start_col
+
+    ; Check <menu>
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_menu]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .parse_html_menu
+
+    ; Check <timer>
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_timer]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .parse_html_timer
+
+    ; Check <script> nested inside <window>
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_script]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .parse_nested_script
+
+    ; Lookup one of the 24 UI control tags!
+    call html_lookup_ctrl_tag
+    cmp eax, -1
+    jne .parse_html_ctrl
+
+    ; E0201: Unknown HTML tag with Levenshtein "Did you mean?" & skip tag cleanly!
+    call diag_reset_req
+    mov dword [diag_req_sev], 1
+    lea rax, [ec_E0201]
+    mov [diag_req_code], rax
+    lea rax, [em_html_tag]
+    mov [diag_req_msg], rax
+    mov rax, [hp_tag_ptr]
+    mov [diag_req_subj_ptr], rax
+    mov rax, [hp_tag_len]
+    mov [diag_req_subj_len], rax
+    mov rax, [hp_tag_ptr]
+    sub rax, [src_buf]
+    mov [diag_req_off], eax
+    mov eax, dword [hp_tag_len]
+    mov [diag_req_span], eax
+    lea rax, [el_html_tag]
+    mov [diag_req_label], rax
+    lea rax, [en_html_tag]
+    mov [diag_req_note], rax
+    push rsi
+    mov rsi, [hp_tag_ptr]
+    mov rcx, [hp_tag_len]
+    call suggest_html_tag
+    pop rsi
+    call diag_emit
+    call html_skip_tag_end
+    jmp .win_child_lp
+
+; --- Auto-layout containers: <row>/<hstack> and <col>/<vstack> ---
+.wc_start_row:
+    call html_skip_tag_end
+    mov dword [hp_row_mode], 1
+    mov dword [hp_row_max_h], 0
+    mov dword [hp_auto_x], 16
+    jmp .win_child_lp
+
+.wc_start_col:
+    call html_skip_tag_end
+    mov dword [hp_row_mode], 0
+    mov dword [hp_auto_x], 16
+    jmp .win_child_lp
+
+; --- Nested <script> inside <window> ---
+.parse_nested_script:
+    call html_skip_tag_end
+    test eax, eax
+    jnz .win_child_lp
+    mov r14, rsi
+.ns_scan:
+    cmp rsi, r12
+    jae .ns_eof
+    cmp byte [rsi], 10
+    jne .ns_chk
+    inc r13d
+.ns_chk:
+    cmp byte [rsi], '<'
+    jne .ns_adv
+    lea rdx, [rsi + 8]
+    cmp rdx, r12
+    jae .ns_adv
+    cmp byte [rsi + 1], '/'
+    jne .ns_adv
+    push rsi
+    lea rsi, [rsi + 2]
+    mov rcx, 6
+    lea rdi, [ht_script]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jz .ns_adv
+    mov r15, rsi
+    add rsi, 8
+    call html_skip_tag_end
+    jmp .ns_save
+.ns_adv:
+    inc rsi
+    jmp .ns_scan
+.ns_eof:
+    mov r15, rsi
+.ns_save:
+    mov rdx, r14
+    sub rdx, [src_buf]
+    call scan_script_imports
+    mov rax, [script_count]
+    cmp rax, SCRIPT_CAP - 1
+    jae .win_child_lp
+    imul rax, rax, SLICE_SIZE
+    add rax, [script_table]
+    mov [rax + SLICE.ptr], r14
+    mov rdx, r15
+    sub rdx, r14
+    mov [rax + SLICE.len], rdx
+    mov rdx, r14
+    sub rdx, [src_buf]
+    mov [rax + SLICE.src_off], edx
+    inc qword [script_count]
+    jmp .win_child_lp
+
+; --- <menu title="&File"> <item ... /> <hr /> </menu> ---
+.parse_html_menu:
+    mov rbx, [menu_count]
+    cmp rbx, MENU_CAP - 1
+    jae .win_child_lp
+    imul rbx, rbx, MENU_SIZE
+    add rbx, [menu_table]
+    mov rax, [off_s_empty]
+    mov [rbx + MENU.title_off], rax
+    mov eax, dword [mitem_count]
+    mov [rbx + MENU.first_item], eax
+    mov dword [rbx + MENU.item_count], 0
+    inc qword [menu_count]
+
+.ma_lp:
+    call html_skip_ws
+    cmp rsi, r12
+    jae .done
+    cmp byte [rsi], '>'
+    je .m_body
+    cmp byte [rsi], '/'
+    je .m_self
+    call html_read_ident
+    test r9, r9
+    jz .m_skip1
+    mov [hp_attr_ptr], r8
+    mov [hp_attr_len], r9
+    call html_skip_ws
+    cmp byte [rsi], '='
+    jne .ma_lp
+    inc rsi
+    call html_read_attr_val
+    attr_is ha_title
+    jnz .ma_set_t
+    attr_is ha_text
+    jnz .ma_set_t
+    attr_is ha_label
+    jz .ma_lp
+.ma_set_t:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    call rdata_add_cstr
+    pop rsi
+    mov [rbx + MENU.title_off], rax
+    jmp .ma_lp
+.m_skip1:
+    inc rsi
+    jmp .ma_lp
+.m_self:
+    call html_skip_tag_end
+    jmp .win_child_lp
+.m_body:
+    inc rsi                     ; skip '>'
+.m_child_lp:
+    call html_skip_ws
+    cmp rsi, r12
+    jae .done
+    cmp byte [rsi], '<'
+    jne .mc_skip1
+    inc rsi
+    cmp byte [rsi], '/'
+    jne .mc_open
+    inc rsi
+    call html_read_ident
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_menu]
+    call html_ieq
+    pop rsi
+    push rax
+    call html_skip_tag_end
+    pop rax
+    test eax, eax
+    jnz .win_child_lp           ; </menu>
+    jmp .m_child_lp
+.mc_skip1:
+    inc rsi
+    jmp .m_child_lp
+.mc_open:
+    call html_read_ident
+    ; <hr> or <sep> or <divider>
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_hr]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .mi_sep
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_sep]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .mi_sep
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_divider]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .mi_sep
+
+    ; <item title="..." onclick="..." /> or <item onclick="...">Title</item>
+    mov r14, [mitem_count]
+    cmp r14, MITEM_CAP - 1
+    jae .mi_skip_rest
+    imul r14, r14, MITEM_SIZE
+    add r14, [mitem_table]
+    mov rax, [off_s_empty]
+    mov [r14 + MITEM.title_off], rax
+    mov eax, dword [mitem_count]
+    add eax, 2000
+    mov [r14 + MITEM.id], eax
+    mov dword [r14 + MITEM.is_sep], 0
+    mov dword [r14 + MITEM.has_handler], 0
+    mov qword [r14 + MITEM.ev_ptr], 0
+    mov qword [r14 + MITEM.ev_len], 0
+    inc qword [mitem_count]
+    inc dword [rbx + MENU.item_count]
+
+.mia_lp:
+    call html_skip_ws
+    cmp rsi, r12
+    jae .done
+    cmp byte [rsi], '>'
+    je .mi_inner
+    cmp byte [rsi], '/'
+    je .mi_self
+    call html_read_ident
+    test r9, r9
+    jz .mia_skip1
+    mov [hp_attr_ptr], r8
+    mov [hp_attr_len], r9
+    call html_skip_ws
+    cmp byte [rsi], '='
+    jne .mia_lp
+    inc rsi
+    call html_read_attr_val
+    attr_is ha_title
+    jnz .mia_t
+    attr_is ha_text
+    jnz .mia_t
+    attr_is ha_label
+    jnz .mia_t
+    attr_is ha_onclick
+    jz .mia_lp
+    mov [r14 + MITEM.ev_ptr], r8
+    mov [r14 + MITEM.ev_len], r9
+    mov eax, [hp_val_src_off]
+    mov [r14 + MITEM.ev_src_off], eax
+    jmp .mia_lp
+.mia_t:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    call rdata_add_cstr
+    pop rsi
+    mov [r14 + MITEM.title_off], rax
+    jmp .mia_lp
+.mia_skip1:
+    inc rsi
+    jmp .mia_lp
+.mi_self:
+    call html_skip_tag_end
+    jmp .m_child_lp
+.mi_inner:
+    inc rsi
+    call html_read_inner_text
+    test r9, r9
+    jz .m_child_lp
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    call rdata_add_cstr
+    pop rsi
+    mov [r14 + MITEM.title_off], rax
+    jmp .m_child_lp
+
+.mi_sep:
+    call html_skip_tag_end
+    mov r14, [mitem_count]
+    cmp r14, MITEM_CAP - 1
+    jae .m_child_lp
+    imul r14, r14, MITEM_SIZE
+    add r14, [mitem_table]
+    mov dword [r14 + MITEM.is_sep], 1
+    mov dword [r14 + MITEM.has_handler], 0
+    mov qword [r14 + MITEM.ev_ptr], 0
+    mov qword [r14 + MITEM.ev_len], 0
+    inc qword [mitem_count]
+    inc dword [rbx + MENU.item_count]
+    jmp .m_child_lp
+
+.mi_skip_rest:
+    call html_skip_tag_end
+    jmp .m_child_lp
+
+; --- <timer ms=1000 ontick="tick()" /> ---
+.parse_html_timer:
+    mov rbx, [timer_count]
+    cmp rbx, TIMER_CAP - 1
+    jae .tmr_skip
+    imul rbx, rbx, TMR_SIZE
+    add rbx, [timer_table]
+    mov eax, dword [timer_count]
+    inc eax
+    mov [rbx + TMR.id], eax
+    mov dword [rbx + TMR.ms], 1000
+    mov dword [rbx + TMR.has_handler], 0
+    mov qword [rbx + TMR.ev_ptr], 0
+    mov qword [rbx + TMR.ev_len], 0
+    inc qword [timer_count]
+
+.ta_lp:
+    call html_skip_ws
+    cmp rsi, r12
+    jae .done
+    cmp byte [rsi], '>'
+    je .tmr_end
+    cmp byte [rsi], '/'
+    je .tmr_self
+    call html_read_ident
+    test r9, r9
+    jz .ta_s1
+    mov [hp_attr_ptr], r8
+    mov [hp_attr_len], r9
+    call html_skip_ws
+    cmp byte [rsi], '='
+    jne .ta_lp
+    inc rsi
+    call html_read_attr_val
+    attr_is ha_ms
+    jnz .ta_ms
+    attr_is ha_interval
+    jnz .ta_ms
+    attr_is ha_ontick
+    jnz .ta_ev
+    attr_is ha_onclick
+    jnz .ta_ev
+    attr_is ha_onchange
+    jz .ta_lp
+.ta_ev:
+    mov [rbx + TMR.ev_ptr], r8
+    mov [rbx + TMR.ev_len], r9
+    mov eax, [hp_val_src_off]
+    mov [rbx + TMR.ev_src_off], eax
+    jmp .ta_lp
+.ta_ms:
+    call html_parse_int_checked
+    mov [rbx + TMR.ms], eax
+    jmp .ta_lp
+.ta_s1:
+    inc rsi
+    jmp .ta_lp
+.tmr_self:
+    call html_skip_tag_end
+    jmp .win_child_lp
+.tmr_end:
+    inc rsi
+    jmp .win_child_lp
+.tmr_skip:
+    call html_skip_tag_end
+    jmp .win_child_lp
+
+; --- Parse UI Control Tag (eax = initial CTRL_* kind 0..23) ---
+.parse_html_ctrl:
+    mov r14d, eax               ; kind
+    mov rbx, [ctrl_count]
+    cmp rbx, CTRL_CAP - 1
+    jae .ctrl_ovf
+    mov r15d, ebx               ; ctrl_idx
+    imul rbx, rbx, CTRL_SIZE
+    add rbx, [ctrl_table]
+    inc qword [ctrl_count]
+
+    ; Initialize defaults
+    mov qword [rbx + CTRL.name_ptr], 0
+    mov qword [rbx + CTRL.name_len], 0
+    mov [rbx + CTRL.kind], r14d
+    mov [rbx + CTRL.index], r15d
+    lea eax, [r15d + 1000]
+    mov [rbx + CTRL.id], eax
+    mov rax, [hp_tag_ptr]
+    sub rax, [src_buf]
+    mov [rbx + CTRL.src_off], eax
+    mov eax, dword [hp_tag_len]
+    mov [rbx + CTRL.src_span], eax
+    mov dword [rbx + CTRL.x], 16
+    mov dword [rbx + CTRL.y], 16
+    mov dword [rbx + CTRL.w], 180
+    mov dword [rbx + CTRL.h], 26
+    mov rax, [off_s_empty]
+    mov [rbx + CTRL.text_off], rax
+    mov dword [rbx + CTRL.has_handler], 0
+    mov qword [rbx + CTRL.ev_ptr], 0
+    mov qword [rbx + CTRL.ev_len], 0
+    mov dword [rbx + CTRL.ev_src_off], 0
+
+    ; Per-kind smart default sizes
+    cmp r14d, CTRL_STATUS
+    jne .def_spin
+    mov dword [rbx + CTRL.x], 0
+    mov dword [rbx + CTRL.y], 0
+    mov dword [rbx + CTRL.w], 0
+    mov dword [rbx + CTRL.h], 0
+    jmp .def_done
+.def_spin:
+    cmp r14d, CTRL_SPIN
+    jne .def_sep
+    mov dword [rbx + CTRL.x], 0
+    mov dword [rbx + CTRL.y], 0
+    mov dword [rbx + CTRL.w], 0
+    mov dword [rbx + CTRL.h], 0
+    jmp .def_done
+.def_sep:
+    cmp r14d, CTRL_SEP
+    jne .def_btn
+    mov dword [rbx + CTRL.h], 2
+    jmp .def_done
+.def_btn:
+    cmp r14d, CTRL_BTN
+    jne .def_memo
+    mov dword [rbx + CTRL.w], 110
+    mov dword [rbx + CTRL.h], 30
+    jmp .def_done
+.def_memo:
+    cmp r14d, CTRL_MEMO
+    jne .def_done
+    mov dword [rbx + CTRL.w], 280
+    mov dword [rbx + CTRL.h], 140
+.def_done:
+
+    ; Temporary state for deferred value/checked/tip attributes (resolved after 'type' is known!)
+    mov qword [hp_val_ptr], 0
+    mov qword [hp_val_len], 0
+    mov qword [hp_tip_ptr], 0
+    mov qword [hp_tip_len], 0
+    mov dword [hp_checked], 0
+    mov dword [hp_has_text], 0
+    mov dword [hp_has_x], 0
+    mov dword [hp_has_y], 0
+    mov dword [hp_has_w], 0
+    mov dword [hp_has_h], 0
+
+.ca_lp:
+    call html_skip_ws
+    cmp rsi, r12
+    jae .ca_finalize
+    cmp byte [rsi], '>'
+    je .ca_gt
+    cmp byte [rsi], '/'
+    je .ca_self
+    call html_read_ident
+    test r9, r9
+    jz .ca_s1
+    mov [hp_attr_ptr], r8
+    mov [hp_attr_len], r9
+    call html_skip_ws
+    cmp rsi, r12
+    jae .ca_finalize
+    cmp byte [rsi], '='
+    jne .ca_bool_attr
+    inc rsi
+    call html_read_attr_val     ; r8=val_ptr, r9=val_len
+
+    ; id="..." (check for duplicate control id -> E0204!)
+    attr_is ha_id
+    jz .ca_type
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    call find_ctrl
+    pop rsi
+    test rax, rax
+    jz .id_unique
+    ; E0204: Duplicate HTML control id!
+    push rax
+    call diag_reset_req
+    mov dword [diag_req_sev], 1
+    lea rcx, [ec_E0204]
+    mov [diag_req_code], rcx
+    lea rcx, [em_dup_id]
+    mov [diag_req_msg], rcx
+    mov [diag_req_subj_ptr], r8
+    mov [diag_req_subj_len], r9
+    mov ecx, [hp_val_src_off]
+    mov [diag_req_off], ecx
+    mov [diag_req_span], r9d
+    lea rcx, [el_dup_id]
+    mov [diag_req_label], rcx
+    pop rax
+    mov ecx, [rax + CTRL.src_off]
+    call offset_to_line
+    mov [diag_req_note_line], eax
+    lea rcx, [en_dup_id]
+    mov [diag_req_note], rcx
+    lea rcx, [eh_dup_id]
+    mov [diag_req_help], rcx
+    call diag_emit
+.id_unique:
+    mov [rbx + CTRL.name_ptr], r8
+    mov [rbx + CTRL.name_len], r9
+    jmp .ca_lp
+
+    ; type="..." (for <input type="text|password|checkbox|radio|range|date|button">)
+.ca_type:
+    attr_is ha_type
+    jz .ca_x
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ha_text]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .ca_lp
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_password]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jz .ty_chk
+    mov dword [rbx + CTRL.kind], CTRL_PASS
+    jmp .ca_lp
+.ty_chk:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_checkbox]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jz .ty_rad
+    mov dword [rbx + CTRL.kind], CTRL_CHK
+    jmp .ca_lp
+.ty_rad:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_radio]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jz .ty_rng
+    mov dword [rbx + CTRL.kind], CTRL_RADIO
+    jmp .ca_lp
+.ty_rng:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_range]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jz .ty_dt
+    mov dword [rbx + CTRL.kind], CTRL_SLIDER
+    jmp .ca_lp
+.ty_dt:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_date]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jz .ty_btn
+    mov dword [rbx + CTRL.kind], CTRL_DATE
+    jmp .ca_lp
+.ty_btn:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_button]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jz .ty_bad
+    mov dword [rbx + CTRL.kind], CTRL_BTN
+    jmp .ca_lp
+.ty_bad:
+    ; E0206: Unsupported <input type="...">
+    call diag_reset_req
+    mov dword [diag_req_sev], 1
+    lea rax, [ec_E0206]
+    mov [diag_req_code], rax
+    lea rax, [em_bad_type]
+    mov [diag_req_msg], rax
+    mov [diag_req_subj_ptr], r8
+    mov [diag_req_subj_len], r9
+    mov eax, [hp_val_src_off]
+    mov [diag_req_off], eax
+    mov [diag_req_span], r9d
+    lea rax, [el_bad_type]
+    mov [diag_req_label], rax
+    lea rax, [en_bad_type]
+    mov [diag_req_note], rax
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    call suggest_input_type
+    pop rsi
+    call diag_emit
+    jmp .ca_lp
+
+.ca_x:
+    attr_is ha_x
+    jnz .set_x
+    attr_is ha_left
+    jz .ca_y
+.set_x:
+    call html_parse_int_checked
+    mov [rbx + CTRL.x], eax
+    mov dword [hp_has_x], 1
+    jmp .ca_lp
+
+.ca_y:
+    attr_is ha_y
+    jnz .set_y
+    attr_is ha_top
+    jz .ca_w
+.set_y:
+    call html_parse_int_checked
+    mov [rbx + CTRL.y], eax
+    mov dword [hp_has_y], 1
+    jmp .ca_lp
+
+.ca_w:
+    attr_is ha_w
+    jnz .set_w
+    attr_is ha_width
+    jz .ca_h
+.set_w:
+    call html_parse_int_checked
+    mov [rbx + CTRL.w], eax
+    mov dword [hp_has_w], 1
+    jmp .ca_lp
+
+.ca_h:
+    attr_is ha_h
+    jnz .set_h
+    attr_is ha_height
+    jz .ca_text
+.set_h:
+    call html_parse_int_checked
+    mov [rbx + CTRL.h], eax
+    mov dword [hp_has_h], 1
+    jmp .ca_lp
+
+.ca_text:
+    attr_is ha_text
+    jnz .set_text
+    attr_is ha_title
+    jnz .set_text
+    attr_is ha_label
+    jz .ca_val
+.set_text:
+    mov dword [hp_has_text], 1
+    cmp dword [rbx + CTRL.kind], CTRL_LINK
+    je .set_link_txt
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    call rdata_add_cstr
+    pop rsi
+    mov [rbx + CTRL.text_off], rax
+    jmp .ca_lp
+.set_link_txt:
+    call html_add_link_rdata
+    mov [rbx + CTRL.text_off], rax
+    jmp .ca_lp
+
+.ca_val:
+    attr_is ha_value
+    jz .ca_chk
+    mov [hp_val_ptr], r8
+    mov [hp_val_len], r9
+    jmp .ca_lp
+
+.ca_chk:
+    attr_is ha_checked
+    jz .ca_tip
+    ; check if not "false" and not "0"
+    cmp r9, 1
+    jne .chk_t
+    cmp byte [r8], '0'
+    je .ca_lp
+.chk_t:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ha_false]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .ca_lp
+    mov dword [hp_checked], 1
+    jmp .ca_lp
+
+.ca_tip:
+    attr_is ha_tip
+    jnz .set_tip
+    attr_is ha_tooltip
+    jz .ca_ev
+.set_tip:
+    mov [hp_tip_ptr], r8
+    mov [hp_tip_len], r9
+    jmp .ca_lp
+
+.ca_ev:
+    attr_is ha_onclick
+    jnz .set_ev
+    attr_is ha_onchange
+    jnz .set_ev
+    attr_is ha_onselect
+    jz .ca_unknown
+.set_ev:
+    mov [rbx + CTRL.ev_ptr], r8
+    mov [rbx + CTRL.ev_len], r9
+    mov eax, [hp_val_src_off]
+    mov [rbx + CTRL.ev_src_off], eax
+    jmp .ca_lp
+
+.ca_unknown:
+    ; E0202: Unknown HTML attribute with Levenshtein "Did you mean?"
+    call diag_reset_req
+    mov dword [diag_req_sev], 1
+    lea rax, [ec_E0202]
+    mov [diag_req_code], rax
+    lea rax, [em_html_attr]
+    mov [diag_req_msg], rax
+    mov rax, [hp_attr_ptr]
+    mov [diag_req_subj_ptr], rax
+    mov rax, [hp_attr_len]
+    mov [diag_req_subj_len], rax
+    mov rax, [hp_attr_ptr]
+    sub rax, [src_buf]
+    mov [diag_req_off], eax
+    mov eax, dword [hp_attr_len]
+    mov [diag_req_span], eax
+    lea rax, [el_html_attr]
+    mov [diag_req_label], rax
+    lea rax, [en_html_attr]
+    mov [diag_req_note], rax
+    push rsi
+    mov rsi, [hp_attr_ptr]
+    mov rcx, [hp_attr_len]
+    call suggest_html_attr
+    pop rsi
+    call diag_emit
+    jmp .ca_lp
+
+.ca_bool_attr:
+    attr_is ha_checked
+    jz .ca_lp
+    mov dword [hp_checked], 1
+    jmp .ca_lp
+
+.ca_s1:
+    inc rsi
+    jmp .ca_lp
+
+.ca_self:
+    call html_skip_tag_end
+    mov r14d, 1                 ; self_closed = 1
+    jmp .ca_finalize
+.ca_gt:
+    inc rsi
+    xor r14d, r14d              ; self_closed = 0
+
+.ca_finalize:
+    ; Optional Auto-Layout: if user omitted x and y, automatically place control!
+    mov eax, [rbx + CTRL.kind]
+    cmp eax, CTRL_STATUS
+    je .al_done
+    cmp eax, CTRL_SPIN
+    je .al_done
+    cmp dword [hp_has_x], 0
+    jne .al_done
+    cmp dword [hp_has_y], 0
+    jne .al_done
+
+    mov ecx, [hp_auto_x]
+    mov [rbx + CTRL.x], ecx
+    mov ecx, [hp_auto_y]
+    mov [rbx + CTRL.y], ecx
+
+    ; Smart auto-height for taller widgets when h omitted
+    cmp dword [hp_has_h], 0
+    jne .al_chk_w
+    cmp eax, CTRL_LIST
+    je .al_h100
+    cmp eax, CTRL_TREE
+    je .al_h100
+    cmp eax, CTRL_LVIEW
+    je .al_h100
+    cmp eax, CTRL_TAB
+    je .al_h100
+    cmp eax, CTRL_COMBO
+    jne .al_chk_w
+    mov dword [rbx + CTRL.h], 120
+    jmp .al_chk_w
+.al_h100:
+    mov dword [rbx + CTRL.h], 100
+
+.al_chk_w:
+    ; Smart full-width in vertical stack mode when w omitted (except buttons/checkboxes/radios)
+    cmp dword [hp_has_w], 0
+    jne .al_advance
+    cmp dword [hp_row_mode], 0
+    jne .al_advance
+    cmp eax, CTRL_BTN
+    je .al_advance
+    cmp eax, CTRL_CHK
+    je .al_advance
+    cmp eax, CTRL_RADIO
+    je .al_advance
+    mov ecx, [win_w]
+    sub ecx, 32
+    cmp ecx, 100
+    jge .al_setw
+    mov ecx, 100
+.al_setw:
+    mov [rbx + CTRL.w], ecx
+
+.al_advance:
+    ; Effective layout height (ComboBox visible bar is 28px even though dropdown h=120)
+    mov ecx, [rbx + CTRL.h]
+    cmp eax, CTRL_COMBO
+    jne .al_eff_ok
+    mov ecx, 28
+.al_eff_ok:
+    cmp dword [hp_row_mode], 0
+    je .al_vstack
+    ; Horizontal <row> advance
+    mov edx, [rbx + CTRL.w]
+    add edx, 8
+    add [hp_auto_x], edx
+    cmp ecx, [hp_row_max_h]
+    jle .al_done
+    mov [hp_row_max_h], ecx
+    jmp .al_done
+.al_vstack:
+    add ecx, 8
+    add [hp_auto_y], ecx
+.al_done:
+
+    ; Apply deferred value/checked/tip attributes now that CTRL.kind is final!
+    mov eax, [rbx + CTRL.kind]
+
+    ; Tip attribute -> INIT_TIP
+    cmp qword [hp_tip_ptr], 0
+    je .fin_chk
+    push rax
+    push rsi
+    mov rsi, [hp_tip_ptr]
+    mov rcx, [hp_tip_len]
+    call rdata_add_cstr
+    pop rsi
+    mov ecx, INIT_TIP
+    mov edx, [rbx + CTRL.index]
+    mov r8d, [rbx + CTRL.kind]
+    mov r9, rax
+    xor r10, r10
+    call html_add_initop
+    pop rax
+
+.fin_chk:
+    cmp dword [hp_checked], 0
+    je .fin_val
+    push rax
+    mov ecx, INIT_INT_VAL
+    mov edx, [rbx + CTRL.index]
+    mov r8d, [rbx + CTRL.kind]
+    xor r9, r9
+    mov r10, 1
+    call html_add_initop
+    pop rax
+
+.fin_val:
+    cmp qword [hp_val_ptr], 0
+    je .fin_body
+    ; For IP -> INIT_IP_VAL
+    cmp eax, CTRL_IP
+    je .fv_ip
+    ; For numeric controls -> INIT_INT_VAL
+    cmp eax, CTRL_BAR
+    je .fv_int
+    cmp eax, CTRL_SLIDER
+    je .fv_int
+    cmp eax, CTRL_SCROLL
+    je .fv_int
+    cmp eax, CTRL_SPIN
+    je .fv_int
+    cmp eax, CTRL_HOTKEY
+    je .fv_int
+    cmp eax, CTRL_COMBO
+    je .fv_int
+    cmp eax, CTRL_LIST
+    je .fv_int
+    cmp eax, CTRL_TAB
+    je .fv_int
+    ; Otherwise (in, pass, memo, lbl, btn, status, etc.) -> set initial text!
+    push rsi
+    mov rsi, [hp_val_ptr]
+    mov rcx, [hp_val_len]
+    call rdata_add_cstr
+    pop rsi
+    mov [rbx + CTRL.text_off], rax
+    jmp .fin_body
+
+.fv_ip:
+    push rsi
+    mov rsi, [hp_val_ptr]
+    mov rcx, [hp_val_len]
+    call rdata_add_cstr
+    pop rsi
+    mov ecx, INIT_IP_VAL
+    mov edx, [rbx + CTRL.index]
+    mov r8d, CTRL_IP
+    mov r9, rax
+    xor r10, r10
+    call html_add_initop
+    jmp .fin_body
+
+.fv_int:
+    mov r8, [hp_val_ptr]
+    mov r9, [hp_val_len]
+    call html_parse_int_checked
+    mov ecx, INIT_INT_VAL
+    mov edx, [rbx + CTRL.index]
+    mov r8d, [rbx + CTRL.kind]
+    xor r9, r9
+    mov r10, rax
+    call html_add_initop
+
+.fin_body:
+    test r14d, r14d
+    jnz .win_child_lp           ; self-closed via '/>'
+
+    mov eax, [rbx + CTRL.kind]
+    ; Option-container controls: select/combo, list, tab, tree, lview
+    cmp eax, CTRL_COMBO
+    je .parse_options
+    cmp eax, CTRL_LIST
+    je .parse_options
+    cmp eax, CTRL_TAB
+    je .parse_options
+    cmp eax, CTRL_TREE
+    je .parse_options
+    cmp eax, CTRL_LVIEW
+    je .parse_options
+
+    ; Text-body controls: lbl, btn, chk, radio, memo, box, link
+    cmp eax, CTRL_LBL
+    je .read_txt_body
+    cmp eax, CTRL_BTN
+    je .read_txt_body
+    cmp eax, CTRL_CHK
+    je .read_txt_body
+    cmp eax, CTRL_RADIO
+    je .read_txt_body
+    cmp eax, CTRL_MEMO
+    je .read_txt_body
+    cmp eax, CTRL_BOX
+    je .read_txt_body
+    cmp eax, CTRL_LINK
+    je .read_txt_body
+    ; Void controls (input, progress, slider, hr, statusbar, spin, date, cal, ip, hotkey)
+    jmp .win_child_lp
+
+.read_txt_body:
+    ; Only read inner text if NOT already given text="..." and next chars aren't another child tag?
+    ; Wait: for <label x=10 y=10>Hello</label>, read until </...>!
+    ; But if user wrote <group title="X" x=10 y=10> without '/>' followed immediately by <label>, don't eat siblings!
+    cmp dword [hp_has_text], 0
+    je .do_read_txt
+    ; Check if immediately followed by </...> -> consume closing tag; else leave siblings!
+    call html_skip_ws
+    cmp rsi, r12
+    jae .win_child_lp
+    cmp byte [rsi], '<'
+    jne .win_child_lp
+    lea rdx, [rsi + 1]
+    cmp rdx, r12
+    jae .win_child_lp
+    cmp byte [rsi + 1], '/'
+    jne .win_child_lp
+    call html_skip_tag_end
+    jmp .win_child_lp
+
+.do_read_txt:
+    call html_read_inner_text
+    test r9, r9
+    jz .win_child_lp
+    cmp dword [rbx + CTRL.kind], CTRL_LINK
+    je .body_link
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    call rdata_add_cstr
+    pop rsi
+    mov [rbx + CTRL.text_off], rax
+    jmp .win_child_lp
+.body_link:
+    call html_add_link_rdata
+    mov [rbx + CTRL.text_off], rax
+    jmp .win_child_lp
+
+; --- Parse <option>Text</option> or <option text="Text" /> children inside container ---
+.parse_options:
+    call html_skip_ws
+    cmp rsi, r12
+    jae .win_child_lp
+    cmp byte [rsi], '<'
+    jne .win_child_lp
+    lea rdx, [rsi + 1]
+    cmp rdx, r12
+    jae .win_child_lp
+    ; Closing tag </select> etc.?
+    cmp byte [rsi + 1], '/'
+    je .opt_close_parent
+    ; Peek if next tag is <option> or <item>
+    push rsi
+    inc rsi
+    call html_read_ident        ; r8, r9
+    pop rsi
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_option]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .opt_take
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_item]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jz .win_child_lp            ; not an <option> -> treat parent as empty void tag!
+
+.opt_take:
+    inc rsi                     ; skip '<'
+    call html_read_ident        ; consume 'option'/'item'
+    mov qword [hp_val_ptr], 0
+    mov qword [hp_val_len], 0
+.oa_lp:
+    call html_skip_ws
+    cmp rsi, r12
+    jae .win_child_lp
+    cmp byte [rsi], '>'
+    je .oa_inner
+    cmp byte [rsi], '/'
+    je .oa_self
+    call html_read_ident
+    test r9, r9
+    jz .oa_s1
+    mov [hp_attr_ptr], r8
+    mov [hp_attr_len], r9
+    call html_skip_ws
+    cmp byte [rsi], '='
+    jne .oa_lp
+    inc rsi
+    call html_read_attr_val
+    attr_is ha_text
+    jnz .oa_t
+    attr_is ha_title
+    jnz .oa_t
+    attr_is ha_value
+    jnz .oa_t
+    attr_is ha_label
+    jz .oa_lp
+.oa_t:
+    mov [hp_val_ptr], r8
+    mov [hp_val_len], r9
+    jmp .oa_lp
+.oa_s1:
+    inc rsi
+    jmp .oa_lp
+.oa_self:
+    call html_skip_tag_end
+    cmp qword [hp_val_ptr], 0
+    je .parse_options
+    mov r8, [hp_val_ptr]
+    mov r9, [hp_val_len]
+    jmp .oa_emit
+.oa_inner:
+    inc rsi
+    call html_read_inner_text
+    test r9, r9
+    jnz .oa_emit
+    cmp qword [hp_val_ptr], 0
+    je .parse_options
+    mov r8, [hp_val_ptr]
+    mov r9, [hp_val_len]
+.oa_emit:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    call rdata_add_cstr
+    pop rsi
+    mov ecx, INIT_OPTION
+    mov edx, [rbx + CTRL.index]
+    mov r8d, [rbx + CTRL.kind]
+    mov r9, rax
+    xor r10, r10
+    call html_add_initop
+    jmp .parse_options
+
+.opt_close_parent:
+    call html_skip_tag_end
+    jmp .win_child_lp
+
+.ctrl_ovf:
+    lea rcx, [err_ctrl_full]
+    call fatal_error
+
+.done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbp
+    pop rbx
+    ret
+
+; HTML Tag & Attribute Name Strings
+ht_window       db 'window', 0
+ht_script       db 'script', 0
+ht_console      db 'console', 0
+ht_import       db 'import', 0
+ht_row          db 'row', 0
+ht_hstack       db 'hstack', 0
+ht_col          db 'col', 0
+ht_vstack       db 'vstack', 0
+ht_menu         db 'menu', 0
+ht_item         db 'item', 0
+ht_option       db 'option', 0
+ht_timer        db 'timer', 0
+
+ht_label        db 'label', 0
+ht_p            db 'p', 0
+ht_span         db 'span', 0
+ht_lbl          db 'lbl', 0
+ht_button       db 'button', 0
+ht_btn          db 'btn', 0
+ht_input        db 'input', 0
+ht_password     db 'password', 0
+ht_pass         db 'pass', 0
+ht_textarea     db 'textarea', 0
+ht_memo         db 'memo', 0
+ht_checkbox     db 'checkbox', 0
+ht_chk          db 'chk', 0
+ht_radio        db 'radio', 0
+ht_progress     db 'progress', 0
+ht_bar          db 'bar', 0
+ht_slider       db 'slider', 0
+ht_range        db 'range', 0
+ht_listbox      db 'listbox', 0
+ht_list         db 'list', 0
+ht_select       db 'select', 0
+ht_dropdown     db 'dropdown', 0
+ht_combo        db 'combo', 0
+ht_group        db 'group', 0
+ht_fieldset     db 'fieldset', 0
+ht_box          db 'box', 0
+ht_hr           db 'hr', 0
+ht_divider      db 'divider', 0
+ht_sep          db 'sep', 0
+ht_scrollbar    db 'scrollbar', 0
+ht_scroll       db 'scroll', 0
+ht_statusbar    db 'statusbar', 0
+ht_status       db 'status', 0
+ht_tabs         db 'tabs', 0
+ht_tab          db 'tab', 0
+ht_spinner      db 'spinner', 0
+ht_spin         db 'spin', 0
+ht_datepicker   db 'datepicker', 0
+ht_date         db 'date', 0
+ht_calendar     db 'calendar', 0
+ht_cal          db 'cal', 0
+ht_tree         db 'tree', 0
+ht_treeview     db 'treeview', 0
+ht_table        db 'table', 0
+ht_listview     db 'listview', 0
+ht_grid         db 'grid', 0
+ht_lview        db 'lview', 0
+ht_a            db 'a', 0
+ht_link         db 'link', 0
+ht_ip           db 'ip', 0
+ht_ipinput      db 'ipinput', 0
+ht_hotkey       db 'hotkey', 0
+ht_shortcut     db 'shortcut', 0
+
+ha_id           db 'id', 0
+ha_type         db 'type', 0
+ha_x            db 'x', 0
+ha_left         db 'left', 0
+ha_y            db 'y', 0
+ha_top          db 'top', 0
+ha_w            db 'w', 0
+ha_width        db 'width', 0
+ha_h            db 'h', 0
+ha_height       db 'height', 0
+ha_text         db 'text', 0
+ha_title        db 'title', 0
+ha_label        db 'label', 0
+ha_value        db 'value', 0
+ha_checked      db 'checked', 0
+ha_false        db 'false', 0
+ha_tip          db 'tip', 0
+ha_tooltip      db 'tooltip', 0
+ha_onclick      db 'onclick', 0
+ha_onchange     db 'onchange', 0
+ha_onselect     db 'onselect', 0
+ha_onload       db 'onload', 0
+ha_ms           db 'ms', 0
+ha_interval     db 'interval', 0
+ha_ontick       db 'ontick', 0
+ha_src          db 'src', 0
+ha_from         db 'from', 0
+
+ht_a_open       db '<a href="#">'
+ht_a_close      db '</a>'
