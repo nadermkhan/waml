@@ -1,9 +1,9 @@
 <!-- Native Windows Service (SCM StartServiceCtrlDispatcherA + Standalone Dev Fallback) -->
-<service name="WintapeDemoSvc"
+<service name="WumlDemoSvc"
          interval=100
          ontick="onServiceTick()"
-         icon="wintape.ico"
-         app="Wintape Windows Service"
+         icon="wuml.ico"
+         app="wuml Windows Service"
          version="2.5.0.0"
          author="Nader Mahbub Khan"
          description="Native Win32 SCM Service" />
@@ -14,7 +14,7 @@ let beats: int = 0;
 function onServiceTick() {
     beats++;
     let underScm: bool = daemon.isService();
-    daemon.log("_wintape_service.log", "svc_beat=" + beats + " scm=" + underScm);
+    daemon.log("_wuml_service.log", "svc_beat=" + beats + " scm=" + underScm);
     if (beats >= 2) {
         daemon.stop();
     }

@@ -1,5 +1,5 @@
 ; ============================================================================
-; Wintape Compiler - Production-Grade Native Windows PE64 Binary Emitter
+; wuml Compiler - Production-Grade Native Windows PE64 Binary Emitter
 ; Created by Nader Mahbub Khan
 ; Emits standalone x86-64 PE32+ executable with:
 ;   - .text  (native x86-64 RIP-relative PIC code)
@@ -11,16 +11,16 @@
 ;   - Valid PE32+ CheckSum & real Unix TimeDateStamp
 ; ============================================================================
 
-; Import table descriptor data for 8 system DLLs (85 total Win32 APIs)
+; Import table descriptor data for 8 system DLLs (90 total Win32 APIs, Unicode *W GUI)
 pe_import_spec:
-    ; DLL 0: kernel32.dll (24 APIs: 0..23)
+    ; DLL 0: kernel32.dll (29 APIs: 0..28)
     db 'kernel32.dll', 0
-    dd 24
+    dd 29
     db 'ExitProcess', 0
     db 'GetModuleHandleA', 0
     db 'GetProcAddress', 0
     db 'GetTickCount64', 0
-    db 'CreateFileA', 0
+    db 'CreateFileW', 0
     db 'ReadFile', 0
     db 'WriteFile', 0
     db 'CloseHandle', 0
@@ -40,24 +40,29 @@ pe_import_spec:
     db 'CreateMutexA', 0
     db 'GetLastError', 0
     db 'GetCurrentProcess', 0
+    db 'MultiByteToWideChar', 0
+    db 'WideCharToMultiByte', 0
+    db 'SetConsoleOutputCP', 0
+    db 'AddVectoredExceptionHandler', 0
+    db 'GetFileSizeEx', 0
 
-    ; DLL 1: user32.dll (34 APIs: 20..53)
+    ; DLL 1: user32.dll (34 APIs: 29..62 — Unicode *W!)
     db 'user32.dll', 0
     dd 34
-    db 'RegisterClassExA', 0
-    db 'CreateWindowExA', 0
+    db 'RegisterClassExW', 0
+    db 'CreateWindowExW', 0
     db 'ShowWindow', 0
     db 'UpdateWindow', 0
-    db 'GetMessageA', 0
+    db 'GetMessageW', 0
     db 'TranslateMessage', 0
-    db 'DispatchMessageA', 0
-    db 'DefWindowProcA', 0
+    db 'DispatchMessageW', 0
+    db 'DefWindowProcW', 0
     db 'PostQuitMessage', 0
     db 'DestroyWindow', 0
-    db 'MessageBoxA', 0
-    db 'SetWindowTextA', 0
-    db 'GetWindowTextA', 0
-    db 'SendMessageA', 0
+    db 'MessageBoxW', 0
+    db 'SetWindowTextW', 0
+    db 'GetWindowTextW', 0
+    db 'SendMessageW', 0
     db 'EnableWindow', 0
     db 'SetFocus', 0
     db 'SetTimer', 0
@@ -73,7 +78,7 @@ pe_import_spec:
     db 'InvalidateRect', 0
     db 'CreateMenu', 0
     db 'CreatePopupMenu', 0
-    db 'AppendMenuA', 0
+    db 'AppendMenuW', 0
     db 'SetMenu', 0
     db 'GetScrollPos', 0
     db 'SetScrollPos', 0
@@ -93,13 +98,13 @@ pe_import_spec:
     dd 1
     db 'InitCommonControlsEx', 0
 
-    ; DLL 4: shell32.dll (5 APIs: 64..68)
+    ; DLL 4: shell32.dll (5 APIs: 69..73)
     db 'shell32.dll', 0
     dd 5
-    db 'ShellExecuteA', 0
+    db 'ShellExecuteW', 0
     db 'SHBrowseForFolderA', 0
     db 'SHGetPathFromIDListA', 0
-    db 'ShellAboutA', 0
+    db 'ShellAboutW', 0
     db 'Shell_NotifyIconA', 0
 
     ; DLL 5: comdlg32.dll (5 APIs: 69..73)
@@ -223,7 +228,7 @@ load_icon_file:
     cmp r13, 240
     jae .done
 
-    ; Resolve relative to input .wt file directory first
+    ; Resolve relative to input .wuml file directory first
     lea rdi, [mod_path_tmp]
     mov rsi, [in_path_ptr]
     test rsi, rsi
@@ -1371,8 +1376,8 @@ build_pe64:
 
     ; --- Optional Header (PE32+) at 0x98 ---
     mov word  [rdi + 0x98], 0x020B      ; Magic = PE32+
-    mov byte  [rdi + 0x9A], 2           ; MajorLinkerVersion (Wintape 2.5)
-    mov byte  [rdi + 0x9B], 5           ; MinorLinkerVersion
+    mov byte  [rdi + 0x9A], 3           ; MajorLinkerVersion (wuml 3.0)
+    mov byte  [rdi + 0x9B], 0           ; MinorLinkerVersion
     mov eax, dword [pe_rsz_text]
     mov dword [rdi + 0x9C], eax         ; SizeOfCode
     mov eax, dword [pe_rsz_rdata]

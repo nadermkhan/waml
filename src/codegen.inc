@@ -1,5 +1,5 @@
 ; ============================================================================
-; Wintape Compiler - x86-64 Machine Code & Section Emitter
+; wuml Compiler - x86-64 Machine Code & Section Emitter
 ; ============================================================================
 
 ; Register numbers

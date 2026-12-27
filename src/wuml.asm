@@ -1,13 +1,13 @@
 ; ============================================================================
-; Wintape Programming Language Compiler (v2.0)
+; wuml Programming Language Compiler (v2.0)
 ; Created by Nader Mahbub Khan
 ; Written in FASM x86-64 Assembly
-; Compiles HTML+JS .wt source (with Static Types, Null Safety, Modules,
+; Compiles HTML+JS .wuml source (with Static Types, Null Safety, Modules,
 ; Arrays, Maps, Memory Module, and Optional Auto-Layout) directly to native
 ; Windows x86-64 PE64 binaries with Common Controls v6 + Per-Monitor DPI v2.
 ;
-; Build: fasm src/wintape.asm wintape.exe
-; Usage: wintape.exe [options] <input.wt> [-o <output.exe>]
+; Build: fasm src/wuml.asm wuml.exe
+; Usage: wuml.exe [options] <input.wuml> [-o <output.exe>]
 ; ============================================================================
 
 format PE64 console 5.0
@@ -232,7 +232,7 @@ cstr_eq:
     ret
 
 ; derive_default_out(rsi = input_path, rdi = out_buf)
-; Replaces trailing .wt (or last extension after last slash) with .exe
+; Replaces trailing .wuml (or last extension after last slash) with .exe
 derive_default_out:
     push rsi
     push rdi
@@ -284,7 +284,7 @@ main:
     cmp dword [argc_val], 2
     jb .show_usage
 
-    ; Parse flags & paths: wintape.exe [flags] <in.wt> [-o <out.exe> | <out.exe>]
+    ; Parse flags & paths: wuml.exe [flags] <in.wuml> [-o <out.exe> | <out.exe>]
     mov qword [in_path_ptr], 0
     mov qword [out_path_ptr], 0
     mov word [pe_subsystem], PE_SUBSYS_GUI
@@ -623,7 +623,7 @@ main:
     call alloc_mem
     mov [ico_buf], rax
 
-    ; Read input .wt source file
+    ; Read input .wuml source file
     invoke CreateFileA, [in_path_ptr], GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0
     cmp rax, INVALID_HANDLE_VALUE
     je .err_open_in
@@ -880,21 +880,21 @@ flag_s_desc         db '--desc', 0
 flag_s_uac          db '--uac', 0
 flag_s_daemon       db '--daemon', 0
 
-def_app_name        db 'WintapeApp', 0
+def_app_name        db 'WumlApp', 0
 def_app_ver         db '1.0.0.0', 0
 def_app_author      db 'Nader Mahbub Khan', 0
-def_app_desc        db 'Wintape Native Win32 Application', 0
+def_app_desc        db 'wuml Native Win32 Application', 0
 
-msg_about           db 'Wintape Compiler v2.5 (Production x86-64 PE64 Native Emitter)', 13, 10
+msg_about           db 'wuml Compiler v3.0 (Production Unicode x86-64 PE64 Native Emitter)', 13, 10
                     db 'Created by Nader Mahbub Khan', 13, 10
                     db 'Written in pure FASM x86-64 Assembly (zero external linker or runtime DLLs).', 13, 10
-                    db 'Features: Coordinate-Free HTML+JS Syntax, Static Types & Null Safety (T?, ??),', 13, 10
-                    db '          Native C FFI (extern + ffi.*), Full Win32 Dialog Suite, Custom Icons & Version Info,', 13, 10
-                    db '          Modules, Dynamic Arrays, Maps, Memory Module, 24 Win32/ComCtl6 Widgets,', 13, 10
-                    db '          ASLR + High-Entropy VA + NX + Valid PE CheckSum, Per-Monitor DPI v2.', 13, 10, 0
+                    db 'Features: Coordinate-Free HTML+JS Syntax, Full UTF-16LE Unicode (*W) Win32 GUI/CLI,', 13, 10
+                    db '          Static Types & Null Safety (T?, ??), Namespaced Modules, Native C FFI,', 13, 10
+                    db '          Full Win32 Dialog Suite, Daemons & SCM Services, Least-Privilege UAC,', 13, 10
+                    db '          Custom Icons, Version Info, Crash Handler, ASLR+NX+CheckSum, DPI v2.', 13, 10, 0
 
-msg_usage           db 'Wintape 2.5 - HTML+JS Native Win32 Compiler by Nader Mahbub Khan', 13, 10
-                    db 'Usage: wintape.exe [options] <source.wt> [-o <output.exe>]', 13, 10
+msg_usage           db 'wuml 3.0 - Unicode HTML+JS Native Win32 Compiler by Nader Mahbub Khan', 13, 10
+                    db 'Usage: wuml.exe [options] <source.wuml> [-o <output.exe>]', 13, 10
                     db 'Options:', 13, 10
                     db '  -o <file>       Output PE64 executable path', 13, 10
                     db '  --cli           Emit Console subsystem executable (default: GUI)', 13, 10
@@ -917,19 +917,19 @@ msg_usage           db 'Wintape 2.5 - HTML+JS Native Win32 Compiler by Nader Mah
 msg_chk_ok          db ': check passed (0 errors, ', 0
 msg_chk_end         db ' warning(s))', 13, 10, 0
 
-msg_ok_1            db '[wintape] ', 0
+msg_ok_1            db '[wuml] ', 0
 msg_ok_2            db ' -> ', 0
 msg_ok_3            db ' (', 0
 msg_ok_gui          db ' bytes, PE64 GUI, ComCtl v6 + DPI v2)', 13, 10, 0
 msg_ok_cli          db ' bytes, PE64 CLI, ComCtl v6 + DPI v2)', 13, 10, 0
 
-msg_err_prefix      db '[wintape error] ', 0
-msg_err_line_pre    db '[wintape error] line ', 0
+msg_err_prefix      db '[wuml error] ', 0
+msg_err_line_pre    db '[wuml error] line ', 0
 msg_err_line_sep    db ': ', 0
 msg_crlf            db 13, 10, 0
 
 err_oom             db 'Out of memory', 0
-err_read_file       db 'Could not open input .wt file', 0
+err_read_file       db 'Could not open input .wuml file', 0
 err_write_file      db 'Could not create output .exe file', 0
 err_too_many_toks   db 'Too many tokens', 0
 err_lex_char        db 'Unexpected character', 0
@@ -1187,6 +1187,12 @@ off_s_folder_title  dq 0
 off_s_runas         dq 0
 off_s_daemon_cls    dq 0
 off_s_svc_default   dq 0
+off_s_crash_pre     dq 0
+off_s_crash_title   dq 0
+cur_ns_ptr          dq 0
+cur_ns_len          dq 0
+imp_ns_ptr          dq 0
+imp_ns_len          dq 0
 
 ; PE64 Emitter state
 pe_iat_off          dq 0

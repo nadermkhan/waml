@@ -1,5 +1,5 @@
 ; ============================================================================
-; Wintape Compiler - Compile-Time Diagnostic, Static Safety & Debug Engine
+; wuml Compiler - Compile-Time Diagnostic, Static Safety & Debug Engine
 ;
 ; Grounded in compiler usability & diagnostics research:
 ;   - Barik et al. (ESEC/FSE 2018): Toulmin-structured explanations (Claim,
@@ -439,7 +439,7 @@ diag_emit:
     lea rcx, [msg_crlf]
     call print_zstr
 
-    ; === 2. LOCATION:   --> file.wt:line:col ===
+    ; === 2. LOCATION:   --> file.wuml:line:col ===
     mov cl, ' '
     mov edx, r12d
     call print_repeat_ch
@@ -1703,7 +1703,7 @@ el_html_tag     db 'unrecognized tag inside <window>', 0
 en_html_tag     db 'valid tags include <label>, <button>, <input>, <textarea>, <checkbox>, <radio>, <select>, <listbox>, <progress>, <slider>, <tabs>, <tree>, <table>, <statusbar>, <menu>, <timer>.', 0
 
 em_html_attr    db 'unknown HTML attribute', 0
-el_html_attr    db 'not a recognized attribute for Wintape controls', 0
+el_html_attr    db 'not a recognized attribute for wuml controls', 0
 en_html_attr    db 'supported attributes: id, type, x, y, w/width, h/height, text/title/label, value, checked, tip/tooltip, onclick/onchange/onselect.', 0
 
 em_html_int     db 'invalid numeric attribute value', 0
@@ -1829,7 +1829,7 @@ wh_rename_var   db 'rename the JS variable or the HTML id="..." to avoid confusi
 
 wm_dup_window   db 'multiple <window> tags declared', 0
 el_dup_window   db 'second <window> overrides the previous window geometry', 0
-wh_dup_window   db 'keep a single <window> root element per Wintape application.', 0
+wh_dup_window   db 'keep a single <window> root element per wuml application.', 0
 
 wm_uac_admin    db 'static UAC requireAdministrator violates Principle of Least Privilege', 0
 el_uac_admin    db 'forces full-process elevation on every launch', 0
@@ -1879,7 +1879,7 @@ sugg_list_members:
     db 'title',0,'log',0,'random',0,'now',0,0
 
 ; Debug Report Strings
-dbg_banner      db '=== Wintape Compile-Time Debug Report ===', 13, 10, 0
+dbg_banner      db '=== wuml Compile-Time Debug Report ===', 13, 10, 0
 dbg_src         db 'Source bytes: ', 0
 dbg_ctrls       db ' | Controls: ', 0
 dbg_syms        db ' | Symbols: ', 0

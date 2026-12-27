@@ -1,0 +1,27 @@
+<!-- Pure Coordinate-Free Unicode (*W) Win32 GUI Demo -->
+<window title="wuml v3.0 — বাংলা & 日本語"
+        icon="wuml.ico"
+        app="wuml Unicode Demo"
+        version="3.0.0.0"
+        author="Nader Mahbub Khan">
+  <div>
+    <label id="lblTitle">হ্যালো wuml — Native UTF-16LE Win32 GUI (日本語 / Café)</label>
+    <hr />
+    <input id="uniInput" value="বাংলা টেক্সট" />
+    <row>
+      <button id="btnGo" onclick="onEcho()">Echo + Math</button>
+      <button onclick="close()">Quit</button>
+    </row>
+    <label id="lblOut">Ready</label>
+  </div>
+  <statusbar id="sb">UTF-16LE *W Win32 + DPI v2 + ComCtl v6</statusbar>
+</window>
+
+<script>
+import "math_mod.wuml" as math;
+
+function onEcho() {
+    let txt: string = uniInput.value;
+    lblOut.text = math.greet(txt) + " — sq(9)=" + math.square(9);
+}
+</script>

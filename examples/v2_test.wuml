@@ -1,6 +1,6 @@
 <console />
 <script>
-import "math_mod.wt";
+import "math_mod.wuml";
 
 let passed: int = 0;
 let failed: int = 0;
@@ -17,7 +17,7 @@ function check(ok: bool, name: string) {
 
 // 1. Module import + typed functions
 check(square(9) == 81, "module square(9) == 81");
-check(greet("Wintape") == "Hello, Wintape!", "module greet(string): string");
+check(greet("wuml") == "Hello, wuml!", "module greet(string): string");
 
 // 2. Null safety (T?, null, ==, !=, ??)
 let nick: string? = null;

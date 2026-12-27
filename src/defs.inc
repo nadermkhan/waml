@@ -1,5 +1,5 @@
 ; ============================================================================
-; Wintape Compiler - Constants, Limits, and Structure Offsets (HTML + JS Syntax)
+; wuml Compiler - Constants, Limits, and Structure Offsets (HTML + JS Syntax)
 ; Target: Native Windows x86-64 PE64 (Common Controls v6 + Per-Monitor DPI v2)
 ; ============================================================================
 
@@ -94,6 +94,8 @@ FN.has_ret_type = 40            ; dd (1 if explicit `: type` annotation)
 FN.ret_nullable = 44            ; dd (1 if return type is nullable `T?`)
 FN.param_types  = 48            ; 8 * db (VAL_* or 0xFF if untyped)
 FN.param_null   = 56            ; 8 * db (0 or 1 if param is nullable)
+FN.ns_ptr       = 64            ; dq (module namespace alias ptr, or 0 for global)
+FN.ns_len       = 72            ; dq (module namespace alias len)
 
 ; Timer structure (40 bytes)
 TMR_SIZE        = 40
@@ -141,11 +143,13 @@ UAC_AS_INVOKER  = 0             ; asInvoker (default, least privilege)
 UAC_HIGHEST     = 1             ; highestAvailable
 UAC_ADMIN       = 2             ; requireAdministrator
 
-; Script slice (24 bytes)
-SLICE_SIZE      = 24
+; Script slice (40 bytes — supports module namespaces `import "m.wuml" as ns;`)
+SLICE_SIZE      = 40
 SLICE.ptr       = 0             ; dq
 SLICE.len       = 8             ; dq
 SLICE.src_off   = 16            ; dd (byte offset in src_buf)
+SLICE.ns_ptr    = 24            ; dq (optional namespace alias ptr, 0 if global)
+SLICE.ns_len    = 32            ; dq (optional namespace alias len)
 
 ; Value types
 VAL_INT         = 0
@@ -243,111 +247,116 @@ KW_IMPORT       = 62
 KW_EXTERN       = 63
 KW_AS           = 64
 
-; Target PE Import indices (85 APIs across 8 DLLs)
-; kernel32.dll (0..23)
-IMP_ExitProcess          = 0
-IMP_GetModuleHandleA     = 1
-IMP_GetProcAddress       = 2
-IMP_GetTickCount64       = 3
-IMP_CreateFileA          = 4
-IMP_ReadFile             = 5
-IMP_WriteFile            = 6
-IMP_CloseHandle          = 7
-IMP_lstrlenA             = 8
-IMP_lstrcpynA            = 9
-IMP_lstrcatA             = 10
-IMP_lstrcmpA             = 11
-IMP_MulDiv               = 12
-IMP_GetStdHandle         = 13
-IMP_Sleep                = 14
-IMP_GetProcessHeap       = 15
-IMP_HeapAlloc            = 16
-IMP_HeapFree             = 17
-IMP_LoadLibraryA         = 18
-IMP_FreeLibrary          = 19
-IMP_GetModuleFileNameA   = 20
-IMP_CreateMutexA         = 21
-IMP_GetLastError         = 22
-IMP_GetCurrentProcess    = 23
+; Target PE Import indices (90 APIs across 8 DLLs — Full UTF-16LE Unicode *W GUI + Crash Filter!)
+; kernel32.dll (0..28)
+IMP_ExitProcess                 = 0
+IMP_GetModuleHandleA            = 1
+IMP_GetProcAddress              = 2
+IMP_GetTickCount64              = 3
+IMP_CreateFileW                 = 4
+IMP_ReadFile                    = 5
+IMP_WriteFile                   = 6
+IMP_CloseHandle                 = 7
+IMP_lstrlenA                    = 8
+IMP_lstrcpynA                   = 9
+IMP_lstrcatA                    = 10
+IMP_lstrcmpA                    = 11
+IMP_MulDiv                      = 12
+IMP_GetStdHandle                = 13
+IMP_Sleep                       = 14
+IMP_GetProcessHeap              = 15
+IMP_HeapAlloc                   = 16
+IMP_HeapFree                    = 17
+IMP_LoadLibraryA                = 18
+IMP_FreeLibrary                 = 19
+IMP_GetModuleFileNameA          = 20
+IMP_CreateMutexA                = 21
+IMP_GetLastError                = 22
+IMP_GetCurrentProcess           = 23
+IMP_MultiByteToWideChar         = 24
+IMP_WideCharToMultiByte         = 25
+IMP_SetConsoleOutputCP          = 26
+IMP_AddVectoredExceptionHandler = 27
+IMP_GetFileSizeEx               = 28
 
-; user32.dll (24..57)
-IMP_RegisterClassExA     = 24
-IMP_CreateWindowExA      = 25
-IMP_ShowWindow           = 26
-IMP_UpdateWindow         = 27
-IMP_GetMessageA          = 28
-IMP_TranslateMessage     = 29
-IMP_DispatchMessageA     = 30
-IMP_DefWindowProcA       = 31
-IMP_PostQuitMessage      = 32
-IMP_DestroyWindow        = 33
-IMP_MessageBoxA          = 34
-IMP_SetWindowTextA       = 35
-IMP_GetWindowTextA       = 36
-IMP_SendMessageA         = 37
-IMP_EnableWindow         = 38
-IMP_SetFocus             = 39
-IMP_SetTimer             = 40
-IMP_KillTimer            = 41
-IMP_MessageBeep          = 42
-IMP_LoadCursorA          = 43
-IMP_LoadIconA            = 44
-IMP_GetSystemMetrics     = 45
-IMP_AdjustWindowRectEx   = 46
-IMP_SetWindowPos         = 47
-IMP_GetDC                = 48
-IMP_ReleaseDC            = 49
-IMP_InvalidateRect       = 50
-IMP_CreateMenu           = 51
-IMP_CreatePopupMenu      = 52
-IMP_AppendMenuA          = 53
-IMP_SetMenu              = 54
-IMP_GetScrollPos         = 55
-IMP_SetScrollPos         = 56
-IMP_SetScrollRange       = 57
+; user32.dll (29..62)
+IMP_RegisterClassExW     = 29
+IMP_CreateWindowExW      = 30
+IMP_ShowWindow           = 31
+IMP_UpdateWindow         = 32
+IMP_GetMessageW          = 33
+IMP_TranslateMessage     = 34
+IMP_DispatchMessageW     = 35
+IMP_DefWindowProcW       = 36
+IMP_PostQuitMessage      = 37
+IMP_DestroyWindow        = 38
+IMP_MessageBoxW          = 39
+IMP_SetWindowTextW       = 40
+IMP_GetWindowTextW       = 41
+IMP_SendMessageW         = 42
+IMP_EnableWindow         = 43
+IMP_SetFocus             = 44
+IMP_SetTimer             = 45
+IMP_KillTimer            = 46
+IMP_MessageBeep          = 47
+IMP_LoadCursorA          = 48
+IMP_LoadIconA            = 49
+IMP_GetSystemMetrics     = 50
+IMP_AdjustWindowRectEx   = 51
+IMP_SetWindowPos         = 52
+IMP_GetDC                = 53
+IMP_ReleaseDC            = 54
+IMP_InvalidateRect       = 55
+IMP_CreateMenu           = 56
+IMP_CreatePopupMenu      = 57
+IMP_AppendMenuW          = 58
+IMP_SetMenu              = 59
+IMP_GetScrollPos         = 60
+IMP_SetScrollPos         = 61
+IMP_SetScrollRange       = 62
 
-; gdi32.dll (58..62)
-IMP_CreateFontA          = 58
-IMP_DeleteObject         = 59
-IMP_GetDeviceCaps        = 60
-IMP_SetBkMode            = 61
-IMP_GetStockObject       = 62
+; gdi32.dll (63..67)
+IMP_CreateFontA          = 63
+IMP_DeleteObject         = 64
+IMP_GetDeviceCaps        = 65
+IMP_SetBkMode            = 66
+IMP_GetStockObject       = 67
 
-; comctl32.dll (63)
-IMP_InitCommonControlsEx = 63
+; comctl32.dll (68)
+IMP_InitCommonControlsEx = 68
 
-; shell32.dll (64..68)
-IMP_ShellExecuteA        = 64
-IMP_SHBrowseForFolderA   = 65
-IMP_SHGetPathFromIDListA = 66
-IMP_ShellAboutA          = 67
-IMP_Shell_NotifyIconA    = 68
+; shell32.dll (69..73)
+IMP_ShellExecuteW        = 69
+IMP_SHBrowseForFolderA   = 70
+IMP_SHGetPathFromIDListA = 71
+IMP_ShellAboutW          = 72
+IMP_Shell_NotifyIconA    = 73
 
-; comdlg32.dll (69..73)
-IMP_GetOpenFileNameA     = 69
-IMP_GetSaveFileNameA     = 70
-IMP_ChooseColorA         = 71
-IMP_ChooseFontA          = 72
-IMP_PrintDlgA            = 73
+; comdlg32.dll (74..78)
+IMP_GetOpenFileNameA     = 74
+IMP_GetSaveFileNameA     = 75
+IMP_ChooseColorA         = 76
+IMP_ChooseFontA          = 77
+IMP_PrintDlgA            = 78
 
-; ole32.dll (74)
-IMP_CoTaskMemFree        = 74
+; ole32.dll (79)
+IMP_CoTaskMemFree        = 79
 
-; advapi32.dll (75..84) - UAC Token Inspection & Windows Service Control Manager (SCM)
-IMP_OpenProcessToken            = 75
-IMP_GetTokenInformation         = 76
-IMP_StartServiceCtrlDispatcherA = 77
-IMP_RegisterServiceCtrlHandlerA = 78
-IMP_SetServiceStatus            = 79
-IMP_OpenSCManagerA              = 80
-IMP_CreateServiceA              = 81
-IMP_OpenServiceA                = 82
-IMP_DeleteService               = 83
-IMP_CloseServiceHandle          = 84
+; advapi32.dll (80..89) - UAC Token Inspection & Windows Service Control Manager (SCM)
+IMP_OpenProcessToken            = 80
+IMP_GetTokenInformation         = 81
+IMP_StartServiceCtrlDispatcherA = 82
+IMP_RegisterServiceCtrlHandlerA = 83
+IMP_SetServiceStatus            = 84
+IMP_OpenSCManagerA              = 85
+IMP_CreateServiceA              = 86
+IMP_OpenServiceA                = 87
+IMP_DeleteService               = 88
+IMP_CloseServiceHandle          = 89
 
-IMP_COUNT                = 85
+IMP_COUNT                = 90
 PE_DLL_COUNT             = 8
-PE_IAT_QWORDS            = IMP_COUNT + PE_DLL_COUNT  ; 93 qwords = 744 bytes
+PE_IAT_QWORDS            = IMP_COUNT + PE_DLL_COUNT  ; 98 qwords = 784 bytes
 
 ; Runtime helper table indices (RT_*)
 RT_START                 = 0
@@ -432,6 +441,10 @@ RT_SVC_ENTRY             = 78
 RT_SVC_MAIN              = 79
 RT_SVC_CTRL_HANDLER      = 80
 RT_DAEMON_TICK           = 81
+RT_UTF8_TO_WIDE          = 82
+RT_WIDE_TO_UTF8          = 83
+RT_CRASH_HANDLER         = 84
+RT_STR_DUP               = 85
 
 ; Target .data fixed layout
 G_HINST                  = 0
@@ -460,10 +473,12 @@ G_DAEMON_IS_SVC          = 176          ; 1 when running under Windows SCM
 G_SVC_STATUS_HANDLE      = 184          ; SERVICE_STATUS_HANDLE from SCM
 G_DAEMON_HWND            = 192          ; Message-only window HWND for tray/daemon
 G_TRAY_ACTIVE            = 200          ; 1 when system tray icon is registered
-G_CUST_COLORS            = 208          ; 16 * 4 = 64 bytes (208..271)
-G_CTRL_TABLE             = 272          ; 256 * 32 = 8192 bytes (272..8464)
-G_SCRATCH_BASE           = 8464         ; 8 * 4096 = 32768 bytes (8464..41232)
-G_VARS_BASE              = 41232        ; dynamic user globals start here
+G_WIDE_IDX               = 208          ; UTF-16LE scratch ring index (0..3)
+G_CUST_COLORS            = 216          ; 16 * 4 = 64 bytes (216..279)
+G_CTRL_TABLE             = 280          ; 256 * 32 = 8192 bytes (280..8472)
+G_SCRATCH_BASE           = 8472         ; 8 * 4096 = 32768 bytes (8472..41240)
+G_WIDE_BASE              = 41240        ; 4 * 8192 = 32768 bytes (41240..74008)
+G_VARS_BASE              = 74008        ; dynamic user globals start here
 
 ; Target ControlMeta entry (32 bytes each in G_CTRL_TABLE)
 CMETA_SIZE               = 32

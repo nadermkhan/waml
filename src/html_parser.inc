@@ -1,5 +1,5 @@
 ; ============================================================================
-; Wintape Compiler - HTML UI Parser
+; wuml Compiler - HTML UI Parser
 ; Parses beginner-friendly HTML tags (<window>, <button>, <input>, <select>,
 ; <option>, <menu>, <item>, <hr>, <timer>, <script>, etc.) and attributes.
 ; ============================================================================
@@ -799,6 +799,10 @@ load_module_file:
     sub rdx, rsi
     mov [rax + SLICE.len], rdx
     mov dword [rax + SLICE.src_off], 0
+    mov rdx, [imp_ns_ptr]
+    mov [rax + SLICE.ns_ptr], rdx
+    mov rdx, [imp_ns_len]
+    mov [rax + SLICE.ns_len], rdx
     inc qword [script_count]
     jmp .done
 
@@ -865,6 +869,10 @@ load_module_file:
     sub rdx, r14
     mov [rax + SLICE.len], rdx
     mov dword [rax + SLICE.src_off], 0
+    mov rdx, [imp_ns_ptr]
+    mov [rax + SLICE.ns_ptr], rdx
+    mov rdx, [imp_ns_len]
+    mov [rax + SLICE.ns_len], rdx
     inc qword [script_count]
     jmp .mh_lp
 .mh_e1:
@@ -893,7 +901,7 @@ load_module_file:
 
 ; ----------------------------------------------------------------------------
 ; scan_script_imports(r14 = slice_start, r15 = slice_end, edx = base_src_off)
-; Pre-scans a <script> slice for `import "file.wt";` directives so imported
+; Pre-scans a <script> slice for `import "file.wuml";` directives so imported
 ; modules are pushed onto script_table BEFORE the importing script!
 ; ----------------------------------------------------------------------------
 scan_script_imports:
@@ -992,6 +1000,79 @@ scan_script_imports:
     mov r9, rsi
     sub r9, r8                  ; path len
     inc rsi
+    ; Check optional `as <namespace>` after closing quote!
+    mov qword [imp_ns_ptr], 0
+    mov qword [imp_ns_len], 0
+.as_ws1:
+    cmp rsi, r15
+    jae .do_imp_call
+    mov al, [rsi]
+    cmp al, ' '
+    je .as_w1
+    cmp al, 9
+    jne .as_chk
+.as_w1:
+    inc rsi
+    jmp .as_ws1
+.as_chk:
+    lea rdx, [rsi + 3]
+    cmp rdx, r15
+    jae .do_imp_call
+    cmp byte [rsi], 'a'
+    jne .do_imp_call
+    cmp byte [rsi + 1], 's'
+    jne .do_imp_call
+    mov al, [rsi + 2]
+    cmp al, ' '
+    je .as_ws2
+    cmp al, 9
+    jne .do_imp_call
+.as_ws2:
+    add rsi, 2
+.as_w2:
+    cmp rsi, r15
+    jae .do_imp_call
+    mov al, [rsi]
+    cmp al, ' '
+    je .as_w2n
+    cmp al, 9
+    jne .as_id
+.as_w2n:
+    inc rsi
+    jmp .as_w2
+.as_id:
+    mov r10, rsi
+.as_id_lp:
+    cmp rsi, r15
+    jae .as_id_end
+    mov al, [rsi]
+    cmp al, '_'
+    je .as_id_ok
+    cmp al, 'a'
+    jb .as_u
+    cmp al, 'z'
+    jbe .as_id_ok
+.as_u:
+    cmp al, 'A'
+    jb .as_d
+    cmp al, 'Z'
+    jbe .as_id_ok
+.as_d:
+    cmp al, '0'
+    jb .as_id_end
+    cmp al, '9'
+    ja .as_id_end
+.as_id_ok:
+    inc rsi
+    jmp .as_id_lp
+.as_id_end:
+    mov r11, rsi
+    sub r11, r10
+    test r11, r11
+    jz .do_imp_call
+    mov [imp_ns_ptr], r10
+    mov [imp_ns_len], r11
+.do_imp_call:
     ; compute src_off = r12d + (r8 - r14) if r12d or r14 inside src_buf
     mov rdx, r8
     sub rdx, r14
@@ -1001,6 +1082,8 @@ scan_script_imports:
     mov rcx, r9
     call load_module_file
     pop rsi
+    mov qword [imp_ns_ptr], 0
+    mov qword [imp_ns_len], 0
     jmp .skip_line
 
 .adv:
@@ -1143,6 +1226,8 @@ parse_html_document:
     mov rdx, rsi
     sub rdx, [src_buf]
     mov [rax + SLICE.src_off], edx
+    mov qword [rax + SLICE.ns_ptr], 0
+    mov qword [rax + SLICE.ns_len], 0
     inc qword [script_count]
     jmp .done
 
@@ -1183,7 +1268,7 @@ parse_html_document:
     test eax, eax
     jnz .tag_script
 
-    ; Check <import src="file.wt" />
+    ; Check <import src="file.wuml" />
     push rsi
     mov rsi, r8
     mov rcx, r9
@@ -1392,12 +1477,16 @@ parse_html_document:
     inc rsi
     jmp .doc_loop
 
-; --- <import src="module.wt" /> ---
+; --- <import src="module.wuml" [as="ns"] /> ---
 .tag_import:
+    mov qword [hp_val_ptr], 0
+    mov qword [hp_val_len], 0
+    mov qword [imp_ns_ptr], 0
+    mov qword [imp_ns_len], 0
 .imp_attr_lp:
     call html_skip_ws
     cmp rsi, r12
-    jae .doc_loop
+    jae .imp_do_fin
     cmp byte [rsi], '>'
     je .imp_tag_end
     cmp byte [rsi], '/'
@@ -1413,25 +1502,39 @@ parse_html_document:
     inc rsi
     call html_read_attr_val
     attr_is ha_src
-    jnz .imp_do_load
+    jnz .imp_save_src
     attr_is ha_from
+    jnz .imp_save_src
+    attr_is ha_as
     jz .imp_attr_lp
-.imp_do_load:
-    push rsi
-    mov rsi, r8
-    mov rcx, r9
-    mov edx, [hp_val_src_off]
-    call load_module_file
-    pop rsi
+    mov [imp_ns_ptr], r8
+    mov [imp_ns_len], r9
+    jmp .imp_attr_lp
+.imp_save_src:
+    mov [hp_val_ptr], r8
+    mov [hp_val_len], r9
+    mov eax, [hp_val_src_off]
+    mov [hp_open_off], eax
     jmp .imp_attr_lp
 .imp_s1:
     inc rsi
     jmp .imp_attr_lp
 .imp_tag_self:
     call html_skip_tag_end
-    jmp .doc_loop
+    jmp .imp_do_fin
 .imp_tag_end:
     inc rsi
+.imp_do_fin:
+    cmp qword [hp_val_ptr], 0
+    je .doc_loop
+    push rsi
+    mov rsi, [hp_val_ptr]
+    mov rcx, [hp_val_len]
+    mov edx, [hp_open_off]
+    call load_module_file
+    pop rsi
+    mov qword [imp_ns_ptr], 0
+    mov qword [imp_ns_len], 0
     jmp .doc_loop
 
 ; --- <script> ... </script> ---
@@ -1510,6 +1613,8 @@ parse_html_document:
     mov rdx, r14
     sub rdx, [src_buf]
     mov [rax + SLICE.src_off], edx
+    mov qword [rax + SLICE.ns_ptr], 0
+    mov qword [rax + SLICE.ns_len], 0
     inc qword [script_count]
     jmp .doc_loop
 
@@ -2151,6 +2256,8 @@ parse_html_document:
     mov rdx, r14
     sub rdx, [src_buf]
     mov [rax + SLICE.src_off], edx
+    mov qword [rax + SLICE.ns_ptr], 0
+    mov qword [rax + SLICE.ns_len], 0
     inc qword [script_count]
     jmp .win_child_lp
 
@@ -3362,6 +3469,7 @@ ha_interval     db 'interval', 0
 ha_ontick       db 'ontick', 0
 ha_src          db 'src', 0
 ha_from         db 'from', 0
+ha_as           db 'as', 0
 
 ht_a_open       db '<a href="#">'
 ht_a_close      db '</a>'

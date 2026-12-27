@@ -28,7 +28,7 @@ let pid2: int = GetCurrentProcessId();
 check(pid1 > 0 && pid1 == pid2, "extern kernel32::GetCurrentProcessId (PID=" + pid1 + ")");
 
 check(MulDiv(100, 144, 96) == 150, "extern kernel32::MulDiv(100, 144, 96) == 150");
-check(c_strlen("Wintape C FFI") == 13, "extern msvcrt::strlen via `as` alias");
+check(c_strlen("wuml C FFI") == 10, "extern msvcrt::strlen via `as` alias");
 check(c_abs(-2026) == 2026 && c_abs(42) == 42, "extern msvcrt::abs cached fast path");
 check(c_strcmp("alpha", "alpha") == 0 && c_strcmp("a", "b") != 0, "extern msvcrt::strcmp");
 

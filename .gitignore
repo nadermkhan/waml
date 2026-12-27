@@ -1,7 +1,7 @@
 # Build artifacts & temporary test files
-wintape.exe
+wuml.exe
 build/
 *.old
 *.old.*
-_wintape_tmp_test.txt
-_neg_*.wt
+_wuml_tmp_test.txt
+_neg_*.wuml

@@ -1,5 +1,5 @@
 ; ============================================================================
-; Wintape Compiler - JavaScript Parser, DOM Control Codegen & Win32 Glue
+; wuml Compiler - JavaScript Parser, DOM Control Codegen & Win32 Glue
 ; Compiles <script> blocks, inline HTML event handlers, and declarative HTML
 ; init operations directly into native x86-64 machine code.
 ; ============================================================================
@@ -626,19 +626,7 @@ add_sym:
     mov [rbx + SYM.is_nullable], eax
     mov qword [rbx + SYM.str_buf_off], 0
 
-    cmp edx, VAL_STR
-    jne .alloc_val64
-    ; String parameter (cur_decl_is_param=1) uses 8-byte local pointer slot directly
-    cmp dword [cur_decl_is_param], 0
-    jne .alloc_val64
-    ; Nullable string? uses 8-byte ptr slot (SYM.offset) + 4KB backing buffer (SYM.str_buf_off)
-    cmp dword [rbx + SYM.is_nullable], 0
-    je .alloc_str
-    push rcx
-    mov rcx, STR_BUF_SIZE
-    call data_alloc
-    pop rcx
-    mov [rbx + SYM.str_buf_off], rax
+    ; All variables (including dynamic heap strings!) use a clean 8-byte slot (local stack or .data)
 .alloc_val64:
     cmp dword [cur_scope], 0
     je .alloc_glob_int
@@ -654,14 +642,6 @@ add_sym:
     mov dword [rbx + SYM.is_local], 0
     push rcx
     mov rcx, 8
-    call data_alloc
-    pop rcx
-    mov [rbx + SYM.offset], rax
-    jmp .done
-.alloc_str:
-    mov dword [rbx + SYM.is_local], 0
-    push rcx
-    mov rcx, STR_BUF_SIZE
     call data_alloc
     pop rcx
     mov [rbx + SYM.offset], rax
@@ -702,54 +682,19 @@ emit_store_sym:
     call emit_mov_data_reg
     ret
 .store_str:
-    ; Local string parameter -> store pointer directly
-    cmp dword [rbx + SYM.is_local], 0
-    je .s_str_not_param
-    cmp qword [rbx + SYM.str_buf_off], 0
-    je .store_raw64
-.s_str_not_param:
-    cmp dword [rbx + SYM.is_nullable], 0
-    je .store_str_nonnull
-    ; Nullable string?: if null store 0, else copy into str_buf_off & store buffer ptr
+    ; Dynamic heap-backed string (unlimited length, safe recursion, native null support!)
     cmp dword [last_expr_type], VAL_NULL
     je .store_raw64
-    push r12
-    call emit_test_rax_rax
-    mov cl, CC_E
-    call emit_jcc_placeholder
-    mov r12, rax
-    mov cl, REG_RDX
-    mov dl, REG_RAX
-    call emit_mov_reg_reg
-    mov cl, REG_RCX
-    mov rdx, [rbx + SYM.str_buf_off]
-    call emit_lea_data
-    mov cl, REG_R8
-    mov rdx, STR_BUF_SIZE
-    call emit_mov_reg_imm64
-    mov rcx, IMP_lstrcpynA
-    call emit_call_iat
-    mov cl, REG_RAX
-    mov rdx, [rbx + SYM.str_buf_off]
-    call emit_lea_data
-    mov rcx, r12
-    call patch_rel32_here
-    pop r12
-    jmp .store_raw64
-.store_str_nonnull:
+    cmp dword [rbx + SYM.is_nullable], 0
+    jne .ss_dup
     call ensure_str
-    mov cl, REG_RDX
+.ss_dup:
+    mov cl, REG_RCX
     mov dl, REG_RAX
     call emit_mov_reg_reg
-    mov cl, REG_RCX
-    mov rdx, [rbx + SYM.offset]
-    call emit_lea_data
-    mov cl, REG_R8
-    mov rdx, STR_BUF_SIZE
-    call emit_mov_reg_imm64
-    mov rcx, IMP_lstrcpynA
-    call emit_call_iat
-    ret
+    mov rcx, RT_STR_DUP
+    call emit_call_rt
+    jmp .store_raw64
 
 emit_load_sym:
     inc dword [rbx + SYM.read_count]
@@ -757,16 +702,6 @@ emit_load_sym:
     mov [last_expr_type], eax
     mov eax, [rbx + SYM.is_nullable]
     mov [last_expr_nullable], eax
-    cmp dword [rbx + SYM.vtype], VAL_STR
-    jne .load_raw64
-    cmp dword [rbx + SYM.is_local], 0
-    jne .load_raw64             ; local string param or local string? -> pointer in [rbp-off]
-    cmp dword [rbx + SYM.is_nullable], 0
-    jne .load_raw64             ; global string? -> pointer in .data
-    mov cl, REG_RAX
-    mov rdx, [rbx + SYM.offset]
-    call emit_lea_data
-    ret
 .load_raw64:
     cmp dword [rbx + SYM.is_local], 0
     je .load_glob_int
@@ -927,11 +862,33 @@ find_or_add_fn:
     jae .add_new
     imul rbx, r12, FN_SIZE
     add rbx, [fn_table]
+    ; Match namespace (both 0 or equal strings)
+    cmp qword [cur_ns_len], 0
+    jne .chk_ns_eq
+    cmp qword [rbx + FN.ns_len], 0
+    jne .next_fn
+    jmp .chk_name
+.chk_ns_eq:
+    cmp qword [rbx + FN.ns_len], 0
+    je .next_fn
+    push rsi
+    push rcx
+    mov rsi, [cur_ns_ptr]
+    mov rcx, [cur_ns_len]
+    mov rdi, [rbx + FN.ns_ptr]
+    mov rdx, [rbx + FN.ns_len]
+    call str_eq
+    pop rcx
+    pop rsi
+    test eax, eax
+    jz .next_fn
+.chk_name:
     mov rdi, [rbx + FN.name_ptr]
     mov rdx, [rbx + FN.name_len]
     call str_eq
     test eax, eax
     jnz .found
+.next_fn:
     inc r12
     jmp .loop
 .found:
@@ -956,6 +913,10 @@ find_or_add_fn:
     mov dword [rbx + FN.ret_nullable], 0
     mov qword [rbx + FN.param_types], 0xFFFFFFFFFFFFFFFF
     mov qword [rbx + FN.param_null], 0
+    mov rax, [cur_ns_ptr]
+    mov [rbx + FN.ns_ptr], rax
+    mov rax, [cur_ns_len]
+    mov [rbx + FN.ns_len], rax
     inc qword [fn_count]
     mov rax, r12
     pop r12
@@ -964,6 +925,79 @@ find_or_add_fn:
 .overflow:
     lea rcx, [err_fn_full]
     call fatal_error
+
+; has_namespace(rsi=ns_ptr, rcx=ns_len) -> eax=1 if any FN belongs to this namespace
+has_namespace:
+    push rbx
+    push r12
+    xor r12, r12
+.lp:
+    cmp r12, [fn_count]
+    jae .no
+    imul rbx, r12, FN_SIZE
+    add rbx, [fn_table]
+    cmp qword [rbx + FN.ns_len], 0
+    je .nx
+    mov rdi, [rbx + FN.ns_ptr]
+    mov rdx, [rbx + FN.ns_len]
+    call str_eq
+    test eax, eax
+    jnz .yes
+.nx:
+    inc r12
+    jmp .lp
+.yes:
+    mov eax, 1
+    pop r12
+    pop rbx
+    ret
+.no:
+    xor eax, eax
+    pop r12
+    pop rbx
+    ret
+
+; find_fn_in_ns(rsi=ns_ptr, rcx=ns_len, r8=fn_ptr, r9=fn_len) -> rax = fn_idx or -1
+find_fn_in_ns:
+    push rbx
+    push r12
+    xor r12, r12
+.lp:
+    cmp r12, [fn_count]
+    jae .no
+    imul rbx, r12, FN_SIZE
+    add rbx, [fn_table]
+    cmp qword [rbx + FN.ns_len], 0
+    je .nx
+    mov rdi, [rbx + FN.ns_ptr]
+    mov rdx, [rbx + FN.ns_len]
+    call str_eq
+    test eax, eax
+    jz .nx
+    push rsi
+    push rcx
+    mov rsi, r8
+    mov rcx, r9
+    mov rdi, [rbx + FN.name_ptr]
+    mov rdx, [rbx + FN.name_len]
+    call str_eq
+    pop rcx
+    pop rsi
+    test eax, eax
+    jnz .hit
+.nx:
+    inc r12
+    jmp .lp
+.hit:
+    mov rax, r12
+    pop r12
+    pop rbx
+    ret
+.no:
+    mov rax, -1
+    pop r12
+    pop rbx
+    ret
 
 ; ----------------------------------------------------------------------------
 ; Reusable Control Getter & Setter Emitters (rbx = CTRL*)
@@ -1030,7 +1064,7 @@ emit_ctrl_get_prop:
     mov cl, REG_R9
     xor rdx, rdx
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     mov dword [last_expr_type], VAL_INT
     ret
@@ -1047,7 +1081,7 @@ emit_ctrl_get_prop:
     mov cl, REG_R9
     xor rdx, rdx
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     mov dword [last_expr_type], VAL_INT
     ret
@@ -1064,7 +1098,7 @@ emit_ctrl_get_prop:
     mov cl, REG_R9
     xor rdx, rdx
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     mov dword [last_expr_type], VAL_INT
     ret
@@ -1092,7 +1126,7 @@ emit_ctrl_get_prop:
     mov cl, REG_R9
     xor rdx, rdx
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     lea rsi, [blob_sxd_eax]
     mov rcx, blob_sxd_eax_end - blob_sxd_eax
@@ -1112,7 +1146,7 @@ emit_ctrl_get_prop:
     mov cl, REG_R9
     xor rdx, rdx
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     mov dword [last_expr_type], VAL_INT
     ret
@@ -1137,7 +1171,7 @@ emit_ctrl_get_prop:
     mov cl, REG_R9
     xor rdx, rdx
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     lea rsi, [blob_sxd_eax]
     mov rcx, blob_sxd_eax_end - blob_sxd_eax
@@ -1157,7 +1191,7 @@ emit_ctrl_get_prop:
     mov cl, REG_R9
     xor rdx, rdx
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     lea rsi, [blob_sxd_eax]
     mov rcx, blob_sxd_eax_end - blob_sxd_eax
@@ -1177,7 +1211,7 @@ emit_ctrl_get_prop:
     mov cl, REG_R9
     mov rdx, 2
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     lea rsi, [blob_sxd_eax]
     mov rcx, blob_sxd_eax_end - blob_sxd_eax
@@ -1197,7 +1231,7 @@ emit_ctrl_get_prop:
     mov cl, REG_R9
     xor rdx, rdx
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     lea rsi, [blob_sxd_eax]
     mov rcx, blob_sxd_eax_end - blob_sxd_eax
@@ -1258,7 +1292,7 @@ emit_ctrl_set_val:
     mov cl, REG_R9
     xor rdx, rdx
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     jmp .s_done
 .s_chk:
@@ -1275,7 +1309,7 @@ emit_ctrl_set_val:
     mov cl, REG_R9
     xor rdx, rdx
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     jmp .s_done
 .s_slider:
@@ -1292,7 +1326,7 @@ emit_ctrl_set_val:
     mov cl, REG_R8
     mov rdx, 1
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     jmp .s_done
 .s_scroll:
@@ -1326,7 +1360,7 @@ emit_ctrl_set_val:
     mov cl, REG_R9
     xor rdx, rdx
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     jmp .s_done
 .s_list:
@@ -1343,7 +1377,7 @@ emit_ctrl_set_val:
     mov cl, REG_R9
     xor rdx, rdx
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     jmp .s_done
 .s_tab:
@@ -1360,7 +1394,7 @@ emit_ctrl_set_val:
     mov cl, REG_R9
     xor rdx, rdx
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     jmp .s_done
 .s_spin:
@@ -1377,7 +1411,7 @@ emit_ctrl_set_val:
     mov cl, REG_R8
     xor rdx, rdx
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     jmp .s_done
 .s_hotkey:
@@ -1394,7 +1428,7 @@ emit_ctrl_set_val:
     mov cl, REG_R9
     xor rdx, rdx
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     jmp .s_done
 .s_ip:
@@ -1427,7 +1461,12 @@ emit_ctrl_add_str:
     je .a_tree
     cmp r13d, CTRL_LVIEW
     je .a_lview
-    ; LISTBOX
+    ; LISTBOX (UTF-8 -> UTF-16LE via SendMessageW!)
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
     mov cl, REG_R9
     mov dl, REG_RAX
     call emit_mov_reg_reg
@@ -1440,10 +1479,15 @@ emit_ctrl_add_str:
     mov cl, REG_R8
     xor rdx, rdx
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     jmp .a_done
 .a_combo:
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
     mov cl, REG_R9
     mov dl, REG_RAX
     call emit_mov_reg_reg
@@ -1456,7 +1500,7 @@ emit_ctrl_add_str:
     mov cl, REG_R8
     xor rdx, rdx
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     jmp .a_done
 .a_tab:
@@ -3013,7 +3057,7 @@ parse_primary:
 ;   daemon.removeTray(), daemon.log(path, line), daemon.install(name, disp), daemon.uninstall(name)
 .chk_daemon_mod:
     ident_is r12, r13, js_daemon
-    jz .chk_ctrl_read
+    jz .chk_ns_call
     call advance_tok            ; consume '.'
     call peek_tok
     cmp edx, TOK_IDENT
@@ -3243,6 +3287,51 @@ parse_primary:
     mov dword [last_expr_nullable], 0
     jmp .done
 
+; Namespaced Module Function Call: ns.fnName(args...)
+.chk_ns_call:
+    mov rsi, r12
+    mov rcx, r13
+    call has_namespace
+    test eax, eax
+    jz .chk_ctrl_read
+    ; Save ns (r12, r13) and parse .fnName(args...)
+    push r12
+    push r13
+    call advance_tok            ; consume '.'
+    call peek_tok
+    cmp edx, TOK_IDENT
+    jne .ns_bad_pop
+    mov r8, [rax + TOK.ptr]
+    mov r9, [rax + TOK.len]
+    mov r14d, [rax + TOK.src_off]
+    call advance_tok
+    pop rcx                     ; ns_len
+    pop rsi                     ; ns_ptr
+    push r8
+    push r9
+    call find_fn_in_ns
+    pop r9
+    pop r8
+    cmp rax, -1
+    je .ns_not_found
+    mov rbx, rax                ; fn_idx
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    jmp .ucall_with_idx
+.ns_bad_pop:
+    add rsp, 16
+    jmp .bad_syntax
+.ns_not_found:
+    mov r12, r8
+    mov r13, r9
+    call emit_err_bad_member
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
 .chk_ctrl_read:
     ; Check if ident is a registered HTML control id!
     mov rsi, r12
@@ -3384,6 +3473,7 @@ parse_primary:
     mov rcx, r13
     call find_or_add_fn
     mov rbx, rax                ; fn_idx
+.ucall_with_idx:
     ; Record call_count++ and first call site offset if forward ref
     imul r15, rbx, FN_SIZE
     add r15, [fn_table]
@@ -4309,11 +4399,18 @@ parse_stmt:
     call parse_extern_fn
     jmp .done
 
-; import "module.wt"; (already loaded in Phase 1 before this script!)
+; import "module.wuml" [as ns]; (already loaded in Phase 1 before this script!)
 .stmt_import:
     call advance_tok
     mov ecx, TOK_STR
     call expect_tok
+    call peek_type
+    cmp eax, KW_AS
+    jne .si_done
+    call advance_tok
+    mov ecx, TOK_IDENT
+    call expect_tok
+.si_done:
     call skip_semi
     jmp .done
 
@@ -4513,6 +4610,12 @@ parse_stmt:
     jnz .fb_do_expr
     ident_is r12, r13, js_daemon
     jnz .fb_do_expr
+    ; Namespaced module statement call (e.g. math.logIt(...))
+    mov rsi, r12
+    mov rcx, r13
+    call has_namespace
+    test eax, eax
+    jnz .fb_do_expr
     ; console.log(...)
     ident_is r12, r13, js_console
     jz .chk_win_title
@@ -4563,13 +4666,18 @@ parse_stmt:
     call expect_tok
     call parse_expr
     call ensure_str
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
     mov cl, REG_RDX
     mov dl, REG_RAX
     call emit_mov_reg_reg
     mov cl, REG_RCX
     mov rdx, G_HWND
     call emit_mov_reg_data
-    mov rcx, IMP_SetWindowTextA
+    mov rcx, IMP_SetWindowTextW
     call emit_call_iat
     call skip_semi
     jmp .done
@@ -4679,7 +4787,7 @@ parse_stmt:
     mov cl, REG_R9
     xor rdx, rdx
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     call skip_semi
     jmp .done
@@ -4720,7 +4828,7 @@ parse_stmt:
     mov cl, REG_R9
     xor rdx, rdx
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     call skip_semi
     jmp .done
@@ -4734,7 +4842,7 @@ parse_stmt:
     mov cl, REG_R9
     mov rdx, -65536
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     call skip_semi
     jmp .done
@@ -5817,6 +5925,10 @@ compile_js_and_glue:
     mov rsi, [rbx + SLICE.ptr]
     mov rcx, [rbx + SLICE.len]
     mov edx, [rbx + SLICE.src_off]
+    mov rax, [rbx + SLICE.ns_ptr]
+    mov [cur_ns_ptr], rax
+    mov rax, [rbx + SLICE.ns_len]
+    mov [cur_ns_len], rax
     call lex_js_range
 .st_lp:
     call skip_semi
@@ -5826,6 +5938,8 @@ compile_js_and_glue:
     call parse_stmt
     jmp .st_lp
 .scr_next:
+    mov qword [cur_ns_ptr], 0
+    mov qword [cur_ns_len], 0
     inc r12
     jmp .scr_lp
 .scr_done:
@@ -6099,17 +6213,28 @@ compile_js_and_glue:
     call emit_mov_reg_rbp
     cmp dword [r15 + MITEM.is_sep], 0
     jne .cm_sep
+    mov cl, REG_RCX
+    mov rdx, [r15 + MITEM.title_off]
+    call emit_lea_rdata
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov cl, REG_R9
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, 16
+    call emit_mov_reg_rbp
     mov cl, REG_RDX
     xor rdx, rdx
     call emit_mov_reg_imm64
     mov cl, REG_R8
     movsxd rdx, dword [r15 + MITEM.id]
     call emit_mov_reg_imm64
-    mov cl, REG_R9
-    mov rdx, [r15 + MITEM.title_off]
-    call emit_lea_rdata
     jmp .cm_app
 .cm_sep:
+    mov cl, REG_RCX
+    mov edx, 16
+    call emit_mov_reg_rbp
     mov cl, REG_RDX
     mov rdx, 0x0800
     call emit_mov_reg_imm64
@@ -6120,12 +6245,20 @@ compile_js_and_glue:
     xor rdx, rdx
     call emit_mov_reg_imm64
 .cm_app:
-    mov rcx, IMP_AppendMenuA
+    mov rcx, IMP_AppendMenuW
     call emit_call_iat
     inc r13d
     dec r14d
     jmp .cm_i_lp
 .cm_att:
+    mov cl, REG_RCX
+    mov rdx, [rbx + MENU.title_off]
+    call emit_lea_rdata
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov cl, REG_R9
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
     mov cl, REG_RCX
     mov edx, 8
     call emit_mov_reg_rbp
@@ -6135,10 +6268,7 @@ compile_js_and_glue:
     mov cl, REG_R8
     mov edx, 16
     call emit_mov_reg_rbp
-    mov cl, REG_R9
-    mov rdx, [rbx + MENU.title_off]
-    call emit_lea_rdata
-    mov rcx, IMP_AppendMenuA
+    mov rcx, IMP_AppendMenuW
     call emit_call_iat
     inc r12
     jmp .cm_m_lp
@@ -6376,7 +6506,7 @@ compile_js_and_glue:
     mov cl, REG_R9
     mov rdx, 1
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     jmp .wi_p1_next
 .wi_opt:

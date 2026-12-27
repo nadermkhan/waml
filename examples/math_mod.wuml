@@ -1,4 +1,4 @@
-// Reusable Wintape v2.0 Module (imported via `import "math_mod.wt";`)
+// Reusable wuml v2.0 Module (imported via `import "math_mod.wuml";`)
 
 function square(n: int): int {
     return n * n;

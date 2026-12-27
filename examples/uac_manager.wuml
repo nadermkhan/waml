@@ -1,7 +1,7 @@
 <!-- Least-Privilege UAC & Service Manager Demo (Saltzer & Schroeder 1975 / SOUPS 2010) -->
-<window title="Wintape UAC & Service Manager"
-        icon="wintape.ico"
-        app="Wintape UAC Manager"
+<window title="wuml UAC & Service Manager"
+        icon="wuml.ico"
+        app="wuml UAC Manager"
         version="2.5.0.0"
         author="Nader Mahbub Khan"
         description="Least-Privilege UAC & Daemon Controller"
@@ -57,7 +57,7 @@ function doElevate() {
 }
 
 function doRunAdmin() {
-    let ok: bool = uac.runAs("cmd.exe", "/k echo Elevated from Wintape!");
+    let ok: bool = uac.runAs("cmd.exe", "/k echo Elevated from wuml!");
     if (!ok) {
         sb.text = "Elevated launch cancelled";
     }
@@ -68,7 +68,7 @@ function doInstall() {
         warn("Installing a Windows Service requires Administrator privileges. Click 'Restart as Admin' first.", "Elevation Required");
         return;
     }
-    let ok: bool = daemon.install("WintapeDemoSvc", "Wintape Demo Service");
+    let ok: bool = daemon.install("WumlDemoSvc", "wuml Demo Service");
     if (ok) { info("Service installed in Windows SCM.", "Service"); }
     else { error("Could not install service.", "Service Error"); }
 }
@@ -78,13 +78,13 @@ function doUninstall() {
         warn("Uninstalling a Windows Service requires Administrator privileges.", "Elevation Required");
         return;
     }
-    let ok: bool = daemon.uninstall("WintapeDemoSvc");
+    let ok: bool = daemon.uninstall("WumlDemoSvc");
     if (ok) { info("Service removed from Windows SCM.", "Service"); }
     else { error("Could not remove service (not installed or access denied).", "Service Error"); }
 }
 
 function doNotify() {
-    daemon.notify("Wintape UAC Manager", "Least-privilege notification delivered from native Win32!");
+    daemon.notify("wuml UAC Manager", "Least-privilege notification delivered from native Win32!");
     sb.text = "Tray notification sent";
 }
 </script>

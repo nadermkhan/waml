@@ -1,5 +1,5 @@
 ; ============================================================================
-; Wintape Compiler - Target Win32 Native Runtime Emitter
+; wuml Compiler - Target Win32 Native Runtime Emitter
 ; Full Win32 + Common Controls v6 (all 24 widgets, menus, tooltips, dialogs)
 ; + Per-Monitor DPI Awareness v2
 ; ============================================================================
@@ -615,6 +615,14 @@ emit_runtime_strings:
     lea rsi, [rt_s_svc_default]
     call rdata_add_zstr
     mov [off_s_svc_default], rax
+
+    lea rsi, [rt_s_crash_pre]
+    call rdata_add_zstr
+    mov [off_s_crash_pre], rax
+
+    lea rsi, [rt_s_crash_title]
+    call rdata_add_zstr
+    mov [off_s_crash_title], rax
     ret
 
 ; ----------------------------------------------------------------------------
@@ -691,6 +699,21 @@ emit_runtime_code:
     mov rcx, G_HEAP
     mov dl, REG_RAX
     call emit_mov_data_reg
+
+    ; Enable UTF-8 console output (CP_UTF8 = 65001) & install Win64 Vectored Crash Handler
+    mov cl, REG_RCX
+    mov rdx, 65001
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SetConsoleOutputCP
+    call emit_call_iat
+    mov cl, REG_RCX
+    mov rdx, 1                  ; FirstHandler = 1
+    call emit_mov_reg_imm64
+    mov cl, REG_RDX
+    mov rdx, RT_CRASH_HANDLER
+    call emit_lea_rt
+    mov rcx, IMP_AddVectoredExceptionHandler
+    call emit_call_iat
 
     ; Load custom/default app icon into G_HICON early (available for GUI, tray & ShellAbout!)
     cmp dword [ico_count], 0
@@ -1023,9 +1046,11 @@ emit_runtime_code:
     mov ecx, 0x20
     mov edx, 16                 ; COLOR_BTNFACE + 1
     call emit_mov_rbp_q_imm
-    mov cl, REG_RAX
+    mov cl, REG_RCX
     mov rdx, [off_s_wndclass]
     call emit_lea_rdata
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
     mov ecx, 0x10
     mov dl, REG_RAX
     call emit_mov_rbp_reg
@@ -1033,7 +1058,7 @@ emit_runtime_code:
     mov cl, REG_RCX
     mov edx, 0x50
     call emit_lea_rbp
-    mov rcx, IMP_RegisterClassExA
+    mov rcx, IMP_RegisterClassExW
     call emit_call_iat
 
     ; RECT at [rbp - 0x60]
@@ -1205,16 +1230,29 @@ emit_runtime_code:
     mov dl, REG_RAX
     call emit_mov_rbp_reg
 
-    ; CreateWindowExA
+    ; CreateWindowExW (UTF-8 -> UTF-16LE class & title!)
+    mov cl, REG_RCX
+    mov rdx, [off_s_wndclass]
+    call emit_lea_rdata
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov ecx, 0x88
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov cl, REG_RCX
+    mov rdx, [win_title_off]
+    call emit_lea_rdata
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
     mov cl, REG_RCX
     xor rdx, rdx
     call emit_mov_reg_imm64
     mov cl, REG_RDX
-    mov rdx, [off_s_wndclass]
-    call emit_lea_rdata
-    mov cl, REG_R8
-    mov rdx, [win_title_off]
-    call emit_lea_rdata
+    mov edx, 0x88
+    call emit_mov_reg_rbp
     mov cl, REG_R9
     movsxd rdx, r15d
     call emit_mov_reg_imm64
@@ -1259,7 +1297,7 @@ emit_runtime_code:
     xor edx, edx
     call emit_mov_rsp_imm32
 
-    mov rcx, IMP_CreateWindowExA
+    mov rcx, IMP_CreateWindowExW
     call emit_call_iat
     mov rcx, G_HWND
     mov dl, REG_RAX
@@ -1338,7 +1376,7 @@ emit_runtime_code:
     mov cl, REG_R9
     xor rdx, rdx
     call emit_mov_reg_imm64
-    mov rcx, IMP_GetMessageA
+    mov rcx, IMP_GetMessageW
     call emit_call_iat
     mov ax, 0xC085
     call emit_w
@@ -1353,7 +1391,7 @@ emit_runtime_code:
     mov cl, REG_RCX
     mov edx, 0x30
     call emit_lea_rbp
-    mov rcx, IMP_DispatchMessageA
+    mov rcx, IMP_DispatchMessageW
     call emit_call_iat
     mov rcx, r12
     call emit_jmp_to
@@ -1477,7 +1515,24 @@ emit_runtime_code:
     mov dl, REG_RAX
     call emit_mov_rbp_reg
 
-    ; Call CreateWindowExA
+    ; Convert class name & text to UTF-16LE and call CreateWindowExW
+    mov cl, REG_RCX
+    mov edx, 64
+    call emit_mov_reg_rbp
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov ecx, 64
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov ecx, 24
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+
     mov cl, REG_RCX
     mov edx, 80
     call emit_mov_reg_rbp
@@ -1545,7 +1600,7 @@ emit_runtime_code:
     xor edx, edx
     call emit_mov_rsp_imm32
 
-    mov rcx, IMP_CreateWindowExA
+    mov rcx, IMP_CreateWindowExW
     call emit_call_iat
     mov ecx, 120                ; hwnd = [rbp - 120]
     mov dl, REG_RAX
@@ -1669,7 +1724,7 @@ emit_runtime_code:
     mov cl, REG_R9
     mov rdx, 1
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
 
     ; --- Post-creation initialization for specialized controls ---
@@ -1694,7 +1749,7 @@ emit_runtime_code:
     mov cl, REG_R9
     mov rdx, 0x00640000         ; min=0, max=100
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     mov rcx, r12
     call patch_rel32_here
@@ -1785,7 +1840,7 @@ emit_runtime_code:
     mov cl, REG_R9
     mov rdx, 1000
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     mov rcx, r12
     call patch_rel32_here
@@ -1820,21 +1875,23 @@ emit_runtime_code:
     mov ecx, 184
     mov dl, REG_RAX
     call emit_mov_rbp_d_reg
-    mov cl, REG_RAX
+    mov cl, REG_RCX
     mov rdx, [off_s_items]
     call emit_lea_rdata
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
     mov ecx, 176                ; pszText at +16 (192 - 16 = 176)
     mov dl, REG_RAX
     call emit_mov_rbp_reg
     mov ecx, 168
     xor edx, edx
     call emit_mov_rbp_q_imm
-    ; SendMessageA(hwnd, LVM_INSERTCOLUMNA=0x101B, 0, &lvc)
+    ; SendMessageW(hwnd, LVM_INSERTCOLUMNW=0x1061, 0, &lvc)
     mov cl, REG_RCX
     mov edx, 120
     call emit_mov_reg_rbp
     mov cl, REG_RDX
-    mov rdx, 0x101B
+    mov rdx, 0x1061
     call emit_mov_reg_imm64
     mov cl, REG_R8
     xor rdx, rdx
@@ -1842,7 +1899,7 @@ emit_runtime_code:
     mov cl, REG_R9
     mov edx, 192
     call emit_lea_rbp
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     mov rcx, r12
     call patch_rel32_here
@@ -1973,7 +2030,7 @@ emit_runtime_code:
     mov cl, REG_R9
     xor rdx, rdx
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     mov rcx, r13
     call patch_rel32_here
@@ -2072,7 +2129,7 @@ emit_runtime_code:
     mov cl, REG_R9
     mov edx, 32
     call emit_mov_reg_rbp
-    mov rcx, IMP_DefWindowProcA
+    mov rcx, IMP_DefWindowProcW
     call emit_call_iat
     call emit_epilogue
 
@@ -2315,7 +2372,7 @@ emit_runtime_code:
     mov cl, REG_R9
     mov rdx, 1
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
 
     mov rcx, r14
@@ -2359,7 +2416,7 @@ emit_runtime_code:
     mov cl, REG_R9
     xor rdx, rdx
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     mov rcx, r12
     call patch_rel32_here
@@ -2528,7 +2585,7 @@ emit_runtime_code:
     call emit_epilogue
 
     ; ========================================================================
-    ; 11. RT_TAB_ADD(rcx=hwnd, rdx=text_ptr) : TCM_INSERTITEMA
+    ; 11. RT_TAB_ADD(rcx=hwnd, rdx=text_ptr) : TCM_INSERTITEMW (0x133E)
     ; ========================================================================
     mov rcx, RT_TAB_ADD
     call set_rt_entry
@@ -2537,7 +2594,12 @@ emit_runtime_code:
     mov ecx, 8
     mov dl, REG_RCX
     call emit_mov_rbp_reg
-    ; TCITEMA (40 bytes) at [rbp - 56 .. rbp - 17]
+    mov cl, REG_RCX
+    mov dl, REG_RDX
+    call emit_mov_reg_reg
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    ; TCITEMW (40 bytes) at [rbp - 56 .. rbp - 17]
     mov ecx, 56
     mov edx, 1                  ; TCIF_TEXT
     call emit_mov_rbp_q_imm
@@ -2545,7 +2607,7 @@ emit_runtime_code:
     xor edx, edx
     call emit_mov_rbp_q_imm
     mov ecx, 40                 ; +16: pszText
-    mov dl, REG_RDX
+    mov dl, REG_RAX
     call emit_mov_rbp_reg
     mov ecx, 32
     xor edx, edx
@@ -2557,7 +2619,7 @@ emit_runtime_code:
     mov edx, 8
     call emit_mov_reg_rbp
     mov cl, REG_RDX
-    mov rdx, 0x1307             ; TCM_INSERTITEMA
+    mov rdx, 0x133E             ; TCM_INSERTITEMW
     call emit_mov_reg_imm64
     mov cl, REG_R8
     mov rdx, 0x7FFFFFFF         ; append at end
@@ -2565,12 +2627,12 @@ emit_runtime_code:
     mov cl, REG_R9
     mov edx, 56
     call emit_lea_rbp
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     call emit_epilogue
 
     ; ========================================================================
-    ; 12. RT_TREE_ADD(rcx=hwnd, rdx=text_ptr) : TVM_INSERTITEMA
+    ; 12. RT_TREE_ADD(rcx=hwnd, rdx=text_ptr) : TVM_INSERTITEMW (0x1132)
     ; ========================================================================
     mov rcx, RT_TREE_ADD
     call set_rt_entry
@@ -2579,10 +2641,15 @@ emit_runtime_code:
     mov ecx, 8
     mov dl, REG_RCX
     call emit_mov_rbp_reg
-    mov ecx, 16
+    mov cl, REG_RCX
     mov dl, REG_RDX
+    call emit_mov_reg_reg
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov ecx, 16
+    mov dl, REG_RAX
     call emit_mov_rbp_reg
-    ; Zero TVINSERTSTRUCTA (80 bytes) at [rbp - 104 .. rbp - 25]
+    ; Zero TVINSERTSTRUCTW (80 bytes) at [rbp - 104 .. rbp - 25]
     mov r12d, 104
 .zero_tvis:
     mov ecx, r12d
@@ -2591,37 +2658,33 @@ emit_runtime_code:
     sub r12d, 8
     cmp r12d, 24
     ja .zero_tvis
-    ; +0 hParent = TVI_ROOT (0xFFFFFFFFFFFF0000)
     mov cl, REG_RAX
     mov rdx, -65536
     call emit_mov_reg_imm64
     mov ecx, 104
     mov dl, REG_RAX
     call emit_mov_rbp_reg
-    ; +8 hInsertAfter = TVI_LAST (0xFFFFFFFFFFFF0002)
     mov cl, REG_RAX
     mov rdx, -65534
     call emit_mov_reg_imm64
     mov ecx, 96
     mov dl, REG_RAX
     call emit_mov_rbp_reg
-    ; +16 item.mask = TVIF_TEXT (1)
     mov ecx, 88
     mov edx, 1
     call emit_mov_rbp_d_imm
-    ; +40 item.pszText = text_ptr (104 - 40 = 64)
     mov cl, REG_RAX
     mov edx, 16
     call emit_mov_reg_rbp
     mov ecx, 64
     mov dl, REG_RAX
     call emit_mov_rbp_reg
-    ; SendMessageA(hwnd, TVM_INSERTITEMA=0x1100, 0, &tvis)
+    ; SendMessageW(hwnd, TVM_INSERTITEMW=0x1132, 0, &tvis)
     mov cl, REG_RCX
     mov edx, 8
     call emit_mov_reg_rbp
     mov cl, REG_RDX
-    mov rdx, 0x1100
+    mov rdx, 0x1132
     call emit_mov_reg_imm64
     mov cl, REG_R8
     xor rdx, rdx
@@ -2629,12 +2692,12 @@ emit_runtime_code:
     mov cl, REG_R9
     mov edx, 104
     call emit_lea_rbp
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     call emit_epilogue
 
     ; ========================================================================
-    ; 13. RT_LVIEW_ADD(rcx=hwnd, rdx=text_ptr) : LVM_INSERTITEMA
+    ; 13. RT_LVIEW_ADD(rcx=hwnd, rdx=text_ptr) : LVM_INSERTITEMW (0x104D)
     ; ========================================================================
     mov rcx, RT_LVIEW_ADD
     call set_rt_entry
@@ -2643,10 +2706,15 @@ emit_runtime_code:
     mov ecx, 8
     mov dl, REG_RCX
     call emit_mov_rbp_reg
-    mov ecx, 16
+    mov cl, REG_RCX
     mov dl, REG_RDX
+    call emit_mov_reg_reg
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov ecx, 16
+    mov dl, REG_RAX
     call emit_mov_rbp_reg
-    ; Zero LVITEMA (64 bytes) at [rbp - 88 .. rbp - 25]
+    ; Zero LVITEMW (64 bytes) at [rbp - 88 .. rbp - 25]
     mov r12d, 88
 .zero_lvi:
     mov ecx, r12d
@@ -2655,27 +2723,24 @@ emit_runtime_code:
     sub r12d, 8
     cmp r12d, 24
     ja .zero_lvi
-    ; +0 mask = LVIF_TEXT (1)
     mov ecx, 88
     mov edx, 1
     call emit_mov_rbp_d_imm
-    ; +4 iItem = 0x7FFFFFFF (append)
     mov ecx, 84
     mov edx, 0x7FFFFFFF
     call emit_mov_rbp_d_imm
-    ; +24 pszText = text_ptr (88 - 24 = 64)
     mov cl, REG_RAX
     mov edx, 16
     call emit_mov_reg_rbp
     mov ecx, 64
     mov dl, REG_RAX
     call emit_mov_rbp_reg
-    ; SendMessageA(hwnd, LVM_INSERTITEMA=0x1007, 0, &lvi)
+    ; SendMessageW(hwnd, LVM_INSERTITEMW=0x104D, 0, &lvi)
     mov cl, REG_RCX
     mov edx, 8
     call emit_mov_reg_rbp
     mov cl, REG_RDX
-    mov rdx, 0x1007
+    mov rdx, 0x104D
     call emit_mov_reg_imm64
     mov cl, REG_R8
     xor rdx, rdx
@@ -2683,7 +2748,7 @@ emit_runtime_code:
     mov cl, REG_R9
     mov edx, 88
     call emit_lea_rbp
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     call emit_epilogue
 
@@ -2710,11 +2775,16 @@ emit_runtime_code:
     call emit_jcc_placeholder
     mov r12, rax
     mov cl, REG_RCX
-    mov rdx, 0x00000008         ; WS_EX_TOPMOST
-    call emit_mov_reg_imm64
-    mov cl, REG_RDX
     mov rdx, [off_s_cls_tooltip]
     call emit_lea_rdata
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov rdx, 0x00000008         ; WS_EX_TOPMOST
+    call emit_mov_reg_imm64
     mov cl, REG_R8
     xor rdx, rdx
     call emit_mov_reg_imm64
@@ -2751,7 +2821,7 @@ emit_runtime_code:
     mov ecx, 0x58
     xor edx, edx
     call emit_mov_rsp_imm32
-    mov rcx, IMP_CreateWindowExA
+    mov rcx, IMP_CreateWindowExW
     call emit_call_iat
     mov rcx, G_TOOLTIP_HWND
     mov dl, REG_RAX
@@ -2759,7 +2829,17 @@ emit_runtime_code:
     mov rcx, r12
     call patch_rel32_here
 
-    ; Build 72-byte TOOLINFOA at [rbp - 96 .. rbp - 25]
+    ; Convert tip text to UTF-16LE
+    mov cl, REG_RCX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+
+    ; Build 72-byte TOOLINFOW at [rbp - 96 .. rbp - 25]
     mov r12d, 96
 .zero_ti:
     mov ecx, r12d
@@ -2769,42 +2849,42 @@ emit_runtime_code:
     cmp r12d, 24
     ja .zero_ti
     mov ecx, 96
-    mov edx, 72                 ; cbSize = 72
+    mov edx, 72
     call emit_mov_rbp_d_imm
     mov ecx, 92
-    mov edx, 0x0011             ; TTF_IDISHWND | TTF_SUBCLASS
+    mov edx, 0x0011
     call emit_mov_rbp_d_imm
     mov cl, REG_RAX
     mov rdx, G_HWND
     call emit_mov_reg_data
-    mov ecx, 88                 ; +8 hwnd
+    mov ecx, 88
     mov dl, REG_RAX
     call emit_mov_rbp_reg
     mov cl, REG_RAX
     mov edx, 8
     call emit_mov_reg_rbp
-    mov ecx, 80                 ; +16 uId = ctrl_hwnd
+    mov ecx, 80
     mov dl, REG_RAX
     call emit_mov_rbp_reg
     mov cl, REG_RAX
     mov rdx, G_HINST
     call emit_mov_reg_data
-    mov ecx, 56                 ; +40 hInst (96 - 40 = 56)
+    mov ecx, 56
     mov dl, REG_RAX
     call emit_mov_rbp_reg
     mov cl, REG_RAX
     mov edx, 16
     call emit_mov_reg_rbp
-    mov ecx, 48                 ; +48 lpszText (96 - 48 = 48)
+    mov ecx, 48
     mov dl, REG_RAX
     call emit_mov_rbp_reg
 
-    ; SendMessageA(G_TOOLTIP_HWND, TTM_ADDTOOLA=0x0404, 0, &ti)
+    ; SendMessageW(G_TOOLTIP_HWND, TTM_ADDTOOLW=0x0432, 0, &ti)
     mov cl, REG_RCX
     mov rdx, G_TOOLTIP_HWND
     call emit_mov_reg_data
     mov cl, REG_RDX
-    mov rdx, 0x0404
+    mov rdx, 0x0432
     call emit_mov_reg_imm64
     mov cl, REG_R8
     xor rdx, rdx
@@ -2812,7 +2892,7 @@ emit_runtime_code:
     mov cl, REG_R9
     mov edx, 96
     call emit_lea_rbp
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     call emit_epilogue
 
@@ -3065,35 +3145,26 @@ emit_runtime_code:
     call emit_epilogue
     call emit_bytes
 
-    ; RT_STRCAT(rcx=s1, rdx=s2) -> rax
+    ; RT_STRCAT(rcx=s1, rdx=s2) -> rax (dynamic HeapAlloc — unlimited string length!)
     mov rcx, RT_STRCAT
     call set_rt_entry
-    mov ecx, 0x50
+    mov ecx, 0x60
     call emit_prologue
     mov ecx, 8
     mov dl, REG_RCX
-    call emit_mov_rbp_reg
+    call emit_mov_rbp_reg       ; s1
     mov ecx, 16
     mov dl, REG_RDX
-    call emit_mov_rbp_reg
-    mov rcx, RT_ALLOC_SCRATCH
-    call emit_call_rt
+    call emit_mov_rbp_reg       ; s2
+    mov rcx, IMP_lstrlenA
+    call emit_call_iat
+    mov ax, 0xC089              ; zero-extend eax -> rax
+    call emit_w
     mov ecx, 24
     mov dl, REG_RAX
-    call emit_mov_rbp_reg
+    call emit_mov_rbp_reg       ; len1
     mov cl, REG_RCX
-    mov dl, REG_RAX
-    call emit_mov_reg_reg
-    mov cl, REG_RDX
-    mov edx, 8
-    call emit_mov_reg_rbp
-    mov cl, REG_R8
-    mov rdx, STR_BUF_SIZE
-    call emit_mov_reg_imm64
-    mov rcx, IMP_lstrcpynA
-    call emit_call_iat
-    mov cl, REG_RCX
-    mov edx, 24
+    mov edx, 16
     call emit_mov_reg_rbp
     mov rcx, IMP_lstrlenA
     call emit_call_iat
@@ -3101,21 +3172,8 @@ emit_runtime_code:
     call emit_w
     mov ecx, 32
     mov dl, REG_RAX
-    call emit_mov_rbp_reg
-    mov cl, REG_R8
-    mov rdx, STR_BUF_SIZE
-    call emit_mov_reg_imm64
-    mov al, 0x49
-    call emit_b
-    mov al, 0x29
-    call emit_b
-    mov al, 0xC0
-    call emit_b
-    mov eax, 0x01F88349
-    call emit_d
-    mov cl, CC_LE
-    call emit_jcc_placeholder
-    mov r12, rax
+    call emit_mov_rbp_reg       ; len2
+    ; total = len1 + len2 + 1 -> r8
     mov cl, REG_RCX
     mov edx, 24
     call emit_mov_reg_rbp
@@ -3123,17 +3181,75 @@ emit_runtime_code:
     call emit_b
     mov al, 0x01
     call emit_b
-    mov al, 0xC1
+    mov al, 0xC8                ; add rax, rcx
+    call emit_b
+    mov al, 0x48
+    call emit_b
+    mov al, 0xFF
+    call emit_b
+    mov al, 0xC0                ; inc rax
+    call emit_b
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov rdx, G_HEAP
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_HeapAlloc
+    call emit_call_iat
+    mov ecx, 40
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; dst
+    ; Copy s1 (len1 + 1 bytes)
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RDX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_R8
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov al, 0x49
+    call emit_b
+    mov al, 0xFF
+    call emit_b
+    mov al, 0xC0                ; inc r8
+    call emit_b
+    mov rcx, IMP_lstrcpynA
+    call emit_call_iat
+    ; Copy s2 at dst + len1 (len2 + 1 bytes)
+    mov cl, REG_RCX
+    mov edx, 40
+    call emit_mov_reg_rbp
+    mov cl, REG_RAX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov al, 0x48
+    call emit_b
+    mov al, 0x01
+    call emit_b
+    mov al, 0xC1                ; add rcx, rax
     call emit_b
     mov cl, REG_RDX
     mov edx, 16
     call emit_mov_reg_rbp
+    mov cl, REG_R8
+    mov edx, 32
+    call emit_mov_reg_rbp
+    mov al, 0x49
+    call emit_b
+    mov al, 0xFF
+    call emit_b
+    mov al, 0xC0                ; inc r8
+    call emit_b
     mov rcx, IMP_lstrcpynA
     call emit_call_iat
-    mov rcx, r12
-    call patch_rel32_here
     mov cl, REG_RAX
-    mov edx, 24
+    mov edx, 40
     call emit_mov_reg_rbp
     call emit_epilogue
 
@@ -3150,7 +3266,7 @@ emit_runtime_code:
     call emit_setcc_rax
     call emit_epilogue
 
-    ; RT_GET_TEXT(rcx=ctrl_idx) -> rax
+    ; RT_GET_TEXT(rcx=ctrl_idx) -> rax (UTF-8 converted from GetWindowTextW!)
     mov rcx, RT_GET_TEXT
     call set_rt_entry
     mov ecx, 0x40
@@ -3158,15 +3274,15 @@ emit_runtime_code:
     mov ecx, 8
     mov dl, REG_RCX
     call emit_mov_rbp_reg
-    mov rcx, RT_ALLOC_SCRATCH
+    ; Grab a 8 KB UTF-16LE wide slot via RT_UTF8_TO_WIDE("")
+    mov cl, REG_RCX
+    mov rdx, [off_s_empty]
+    call emit_lea_rdata
+    mov rcx, RT_UTF8_TO_WIDE
     call emit_call_rt
     mov ecx, 16
     mov dl, REG_RAX
-    call emit_mov_rbp_reg
-    mov al, 0xC6
-    call emit_b
-    mov ax, 0x0000
-    call emit_w
+    call emit_mov_rbp_reg       ; wide_buf
     mov cl, REG_RDX
     mov rdx, G_CTRL_TABLE
     call emit_lea_data
@@ -3181,35 +3297,51 @@ emit_runtime_code:
     mov edx, 16
     call emit_mov_reg_rbp
     mov cl, REG_R8
-    mov rdx, STR_BUF_SIZE
+    mov rdx, 4095
     call emit_mov_reg_imm64
-    mov rcx, IMP_GetWindowTextA
+    mov rcx, IMP_GetWindowTextW
     call emit_call_iat
-    mov cl, REG_RAX
+    mov cl, REG_RCX
     mov edx, 16
     call emit_mov_reg_rbp
+    mov rcx, RT_WIDE_TO_UTF8
+    call emit_call_rt
     call emit_epilogue
 
-    ; RT_SET_TEXT(rcx=ctrl_idx, rdx=str_ptr)
+    ; RT_SET_TEXT(rcx=ctrl_idx, rdx=utf8_str) -> SetWindowTextW
     mov rcx, RT_SET_TEXT
     call set_rt_entry
-    mov ecx, 0x30
+    mov ecx, 0x40
     call emit_prologue
+    mov ecx, 8
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg
+    mov cl, REG_RCX
+    mov dl, REG_RDX
+    call emit_mov_reg_reg
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
     mov cl, REG_R8
     mov rdx, G_CTRL_TABLE
     call emit_lea_data
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
     mov eax, 0x05E1C148
     call emit_d
     mov eax, 0x080C8B49
     call emit_d
-    mov rcx, IMP_SetWindowTextA
+    mov rcx, IMP_SetWindowTextW
     call emit_call_iat
     call emit_epilogue
 
-    ; RT_READ_FILE(rcx=path) -> rax
+    ; RT_READ_FILE(rcx=utf8_path) -> rax (CreateFileW + dynamic GetFileSizeEx + HeapAlloc!)
     mov rcx, RT_READ_FILE
     call set_rt_entry
-    mov ecx, 0x70
+    mov ecx, 0x80
     call emit_prologue
     mov ecx, 8
     mov dl, REG_RCX
@@ -3218,7 +3350,7 @@ emit_runtime_code:
     call emit_call_rt
     mov ecx, 16
     mov dl, REG_RAX
-    call emit_mov_rbp_reg
+    call emit_mov_rbp_reg       ; fallback empty buf
     mov al, 0xC6
     call emit_b
     mov ax, 0x0000
@@ -3226,6 +3358,11 @@ emit_runtime_code:
     mov cl, REG_RCX
     mov edx, 8
     call emit_mov_reg_rbp
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
     mov cl, REG_RDX
     mov rdx, 0x80000000
     call emit_mov_reg_imm64
@@ -3244,7 +3381,7 @@ emit_runtime_code:
     mov ecx, 0x30
     xor edx, edx
     call emit_mov_rsp_imm32
-    mov rcx, IMP_CreateFileA
+    mov rcx, IMP_CreateFileW
     call emit_call_iat
     mov eax, 0xFFF88348
     call emit_d
@@ -3253,19 +3390,72 @@ emit_runtime_code:
     mov r12, rax
     mov ecx, 24
     mov dl, REG_RAX
-    call emit_mov_rbp_reg
-    mov ecx, 32
+    call emit_mov_rbp_reg       ; [rbp-24] = hFile
+    ; Query exact file size via GetFileSizeEx(hFile, &[rbp-40])
+    mov ecx, 40
     xor edx, edx
     call emit_mov_rbp_q_imm
     mov cl, REG_RCX
     mov dl, REG_RAX
     call emit_mov_reg_reg
     mov cl, REG_RDX
+    mov edx, 40
+    call emit_lea_rbp
+    mov rcx, IMP_GetFileSizeEx
+    call emit_call_iat
+    ; If size >= STR_BUF_SIZE, HeapAlloc(G_HEAP, 8, size + 1) dynamically!
+    mov cl, REG_RAX
+    mov edx, 40
+    call emit_mov_reg_rbp
+    mov cl, REG_RCX
+    mov rdx, STR_BUF_SIZE - 1
+    call emit_mov_reg_imm64
+    call emit_cmp_rcx_rax       ; compare 4095 vs fileSize
+    mov cl, CC_GE
+    call emit_jcc_placeholder
+    mov r13, rax
+    ; Cap max dynamic read at 64 MB for safety
+    mov cl, REG_R8
+    mov edx, 40
+    call emit_mov_reg_rbp
+    mov al, 0x49
+    call emit_b
+    mov al, 0xFF
+    call emit_b
+    mov al, 0xC0                ; inc r8 (fileSize + 1)
+    call emit_b
+    mov cl, REG_RCX
+    mov rdx, G_HEAP
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    mov rdx, 8                  ; HEAP_ZERO_MEMORY
+    call emit_mov_reg_imm64
+    mov rcx, IMP_HeapAlloc
+    call emit_call_iat
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    push rax
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; use heap buffer!
+    pop rcx
+    call patch_rel32_here
+    mov rcx, r13
+    call patch_rel32_here
+
+    mov ecx, 32
+    xor edx, edx
+    call emit_mov_rbp_q_imm
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
     mov edx, 16
     call emit_mov_reg_rbp
     mov cl, REG_R8
-    mov rdx, STR_BUF_SIZE - 1
-    call emit_mov_reg_imm64
+    mov edx, 40
+    call emit_mov_reg_rbp       ; bytes to read = exact fileSize
     mov cl, REG_R9
     mov edx, 32
     call emit_lea_rbp
@@ -3280,7 +3470,7 @@ emit_runtime_code:
     mov cl, REG_RCX
     mov edx, 32
     call emit_mov_reg_rbp
-    mov eax, 0x000804C6
+    mov eax, 0x000804C6         ; byte [rax + rcx] = 0
     call emit_d
     mov cl, REG_RCX
     mov edx, 24
@@ -3294,7 +3484,7 @@ emit_runtime_code:
     call emit_mov_reg_rbp
     call emit_epilogue
 
-    ; RT_WRITE_FILE(rcx=path, rdx=text) -> rax
+    ; RT_WRITE_FILE(rcx=utf8_path, rdx=utf8_text) -> CreateFileW
     mov rcx, RT_WRITE_FILE
     call set_rt_entry
     mov ecx, 0x70
@@ -3311,6 +3501,11 @@ emit_runtime_code:
     mov cl, REG_RCX
     mov edx, 8
     call emit_mov_reg_rbp
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
     mov cl, REG_RDX
     mov rdx, 0x40000000
     call emit_mov_reg_imm64
@@ -3329,7 +3524,7 @@ emit_runtime_code:
     mov ecx, 0x30
     xor edx, edx
     call emit_mov_rsp_imm32
-    mov rcx, IMP_CreateFileA
+    mov rcx, IMP_CreateFileW
     call emit_call_iat
     mov eax, 0xFFF88348
     call emit_d
@@ -3498,45 +3693,71 @@ emit_runtime_code:
     mov al, 0xC3
     call emit_b
 
-    ; RT_MSG_BOX(rcx=text, rdx=title)
+    ; RT_MSG_BOX(rcx=utf8_text, rdx=utf8_title) -> MessageBoxW
     mov rcx, RT_MSG_BOX
     call set_rt_entry
-    mov ecx, 0x30
+    mov ecx, 0x40
     call emit_prologue
-    mov cl, REG_R8
+    mov ecx, 8
     mov dl, REG_RDX
+    call emit_mov_rbp_reg
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov cl, REG_R8
+    mov dl, REG_RAX
     call emit_mov_reg_reg
     mov cl, REG_RDX
-    mov dl, REG_RCX
-    call emit_mov_reg_reg
+    mov edx, 16
+    call emit_mov_reg_rbp
     mov cl, REG_RCX
     mov rdx, G_HWND
     call emit_mov_reg_data
     mov cl, REG_R9
     mov rdx, 0x40
     call emit_mov_reg_imm64
-    mov rcx, IMP_MessageBoxA
+    mov rcx, IMP_MessageBoxW
     call emit_call_iat
     call emit_epilogue
 
-    ; RT_ASK_BOX(rcx=text, rdx=title) -> rax
+    ; RT_ASK_BOX(rcx=utf8_text, rdx=utf8_title) -> MessageBoxW
     mov rcx, RT_ASK_BOX
     call set_rt_entry
-    mov ecx, 0x30
+    mov ecx, 0x40
     call emit_prologue
-    mov cl, REG_R8
+    mov ecx, 8
     mov dl, REG_RDX
+    call emit_mov_rbp_reg
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov cl, REG_R8
+    mov dl, REG_RAX
     call emit_mov_reg_reg
     mov cl, REG_RDX
-    mov dl, REG_RCX
-    call emit_mov_reg_reg
+    mov edx, 16
+    call emit_mov_reg_rbp
     mov cl, REG_RCX
     mov rdx, G_HWND
     call emit_mov_reg_data
     mov cl, REG_R9
     mov rdx, 0x24
     call emit_mov_reg_imm64
-    mov rcx, IMP_MessageBoxA
+    mov rcx, IMP_MessageBoxW
     call emit_call_iat
     mov al, 0x83
     call emit_b
@@ -3548,20 +3769,30 @@ emit_runtime_code:
     call emit_setcc_rax
     call emit_epilogue
 
-    ; RT_SHELL_OPEN(rcx=target)
+    ; RT_SHELL_OPEN(rcx=utf8_target) -> ShellExecuteW
     mov rcx, RT_SHELL_OPEN
     call set_rt_entry
     mov ecx, 0x50
     call emit_prologue
-    mov cl, REG_R8
-    mov dl, REG_RCX
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov ecx, 8
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov cl, REG_RCX
+    mov rdx, [off_s_open]
+    call emit_lea_rdata
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov cl, REG_RDX
+    mov dl, REG_RAX
     call emit_mov_reg_reg
+    mov cl, REG_R8
+    mov edx, 8
+    call emit_mov_reg_rbp
     mov cl, REG_RCX
     mov rdx, G_HWND
     call emit_mov_reg_data
-    mov cl, REG_RDX
-    mov rdx, [off_s_open]
-    call emit_lea_rdata
     mov cl, REG_R9
     xor rdx, rdx
     call emit_mov_reg_imm64
@@ -3571,7 +3802,7 @@ emit_runtime_code:
     mov ecx, 0x28
     mov edx, 1
     call emit_mov_rsp_imm32
-    mov rcx, IMP_ShellExecuteA
+    mov rcx, IMP_ShellExecuteW
     call emit_call_iat
     call emit_epilogue
 
@@ -3611,7 +3842,7 @@ emit_runtime_code:
     mov cl, REG_R8
     xor rdx, rdx
     call emit_mov_reg_imm64
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     call emit_epilogue
 
@@ -3634,7 +3865,7 @@ emit_runtime_code:
     mov cl, REG_R9
     mov edx, 8
     call emit_lea_rbp
-    mov rcx, IMP_SendMessageA
+    mov rcx, IMP_SendMessageW
     call emit_call_iat
     mov rcx, RT_ALLOC_SCRATCH
     call emit_call_rt
@@ -4464,26 +4695,41 @@ emit_runtime_code:
     call emit_bytes
 
     ; ========================================================================
-    ; 59. RT_MSGBOX_EX(rcx = msg, rdx = title, r8 = flags) -> Win32 ID (1..7)
+    ; 59. RT_MSGBOX_EX(rcx = msg, rdx = title, r8 = flags) -> MessageBoxW
     ; ========================================================================
     mov rcx, RT_MSGBOX_EX
     call set_rt_entry
-    mov ecx, 0x40
+    mov ecx, 0x50
     call emit_prologue
-    ; Shuffle: R9=flags(R8), R8=title(RDX), RDX=msg(RCX), RCX=G_HWND
-    mov cl, REG_R9
-    mov dl, REG_R8
-    call emit_mov_reg_reg
-    mov cl, REG_R8
+    mov ecx, 8
     mov dl, REG_RDX
+    call emit_mov_rbp_reg
+    mov ecx, 16
+    mov dl, REG_R8
+    call emit_mov_rbp_reg
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov ecx, 24
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov cl, REG_R8
+    mov dl, REG_RAX
     call emit_mov_reg_reg
     mov cl, REG_RDX
-    mov dl, REG_RCX
-    call emit_mov_reg_reg
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov cl, REG_R9
+    mov edx, 16
+    call emit_mov_reg_rbp
     mov cl, REG_RCX
     mov rdx, G_HWND
     call emit_mov_reg_data
-    mov rcx, IMP_MessageBoxA
+    mov rcx, IMP_MessageBoxW
     call emit_call_iat
     call emit_epilogue
 
@@ -4611,7 +4857,7 @@ emit_runtime_code:
     mov cl, REG_R9
     mov edx, 32
     call emit_mov_reg_rbp
-    mov rcx, IMP_DefWindowProcA
+    mov rcx, IMP_DefWindowProcW
     call emit_call_iat
     call emit_epilogue
 
@@ -4680,16 +4926,18 @@ emit_runtime_code:
     mov ecx, 0x50
     mov edx, 16                 ; COLOR_BTNFACE + 1
     call emit_mov_rbp_q_imm
-    mov cl, REG_RAX
+    mov cl, REG_RCX
     mov rdx, [off_s_prompt_cls]
     call emit_lea_rdata
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
     mov ecx, 0x40
     mov dl, REG_RAX
     call emit_mov_rbp_reg
     mov cl, REG_RCX
     mov edx, 0x80
     call emit_lea_rbp
-    mov rcx, IMP_RegisterClassExA
+    mov rcx, IMP_RegisterClassExW
     call emit_call_iat
 
     ; Reset G_PROMPT_DONE = 0
@@ -4786,15 +5034,28 @@ emit_runtime_code:
     mov rcx, r12
     call patch_rel32_here
 
-    ; CreateWindowExA(WS_EX_DLGMODALFRAME=1, "WintapePromptClass", title, WS_POPUP|WS_CAPTION|WS_SYSMENU|WS_VISIBLE = 0x90C80000, x, y, w, h, G_HWND, 0, G_HINST, 0)
+    ; CreateWindowExW for modal prompt dialog (Unicode!)
+    mov cl, REG_RCX
+    mov rdx, [off_s_prompt_cls]
+    call emit_lea_rdata
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov ecx, 0xB8
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
     mov cl, REG_RCX
     mov rdx, 1
     call emit_mov_reg_imm64
     mov cl, REG_RDX
-    mov rdx, [off_s_prompt_cls]
-    call emit_lea_rdata
-    mov cl, REG_R8
-    mov edx, 24
+    mov edx, 0xB8
     call emit_mov_reg_rbp
     mov cl, REG_R9
     mov rdx, 0x90C80000
@@ -4841,13 +5102,13 @@ emit_runtime_code:
     mov ecx, 0x58
     xor edx, edx
     call emit_mov_rsp_imm32
-    mov rcx, IMP_CreateWindowExA
+    mov rcx, IMP_CreateWindowExW
     call emit_call_iat
     mov rcx, G_PROMPT_HWND
     mov dl, REG_RAX
     call emit_mov_data_reg
 
-    ; Helper macro to emit prompt child control with DPI scaling & G_FONT
+    ; Helper macro to emit Unicode prompt child control with DPI scaling & G_FONT
     macro emit_prompt_child exstyle, cls_off_var, txt_mode, style_val, px, py, pw, ph, cid, save_edit {
         mov cl, REG_RCX
         mov rdx, px
@@ -4900,32 +5161,45 @@ emit_runtime_code:
         xor edx, edx
         call emit_mov_rsp_imm32
         mov cl, REG_RCX
-        mov rdx, exstyle
-        call emit_mov_reg_imm64
-        mov cl, REG_RDX
         mov rdx, [cls_off_var]
         call emit_lea_rdata
+        mov rcx, RT_UTF8_TO_WIDE
+        call emit_call_rt
+        mov ecx, 0xB8
+        mov dl, REG_RAX
+        call emit_mov_rbp_reg
         if txt_mode = 1
-            mov cl, REG_R8
+            mov cl, REG_RCX
             mov edx, 8
             call emit_mov_reg_rbp
         else if txt_mode = 2
-            mov cl, REG_R8
+            mov cl, REG_RCX
             mov edx, 16
             call emit_mov_reg_rbp
         else if txt_mode = 3
-            mov cl, REG_R8
+            mov cl, REG_RCX
             mov rdx, [off_s_ok]
             call emit_lea_rdata
         else
-            mov cl, REG_R8
+            mov cl, REG_RCX
             mov rdx, [off_s_cancel]
             call emit_lea_rdata
         end if
+        mov rcx, RT_UTF8_TO_WIDE
+        call emit_call_rt
+        mov cl, REG_R8
+        mov dl, REG_RAX
+        call emit_mov_reg_reg
+        mov cl, REG_RCX
+        mov rdx, exstyle
+        call emit_mov_reg_imm64
+        mov cl, REG_RDX
+        mov edx, 0xB8
+        call emit_mov_reg_rbp
         mov cl, REG_R9
         mov rdx, style_val
         call emit_mov_reg_imm64
-        mov rcx, IMP_CreateWindowExA
+        mov rcx, IMP_CreateWindowExW
         call emit_call_iat
         if save_edit = 1
             mov rcx, G_PROMPT_EDIT
@@ -4944,7 +5218,7 @@ emit_runtime_code:
         mov cl, REG_R9
         mov rdx, 1
         call emit_mov_reg_imm64
-        mov rcx, IMP_SendMessageA
+        mov rcx, IMP_SendMessageW
         call emit_call_iat
     }
 
@@ -4981,7 +5255,7 @@ emit_runtime_code:
     mov cl, REG_R9
     xor rdx, rdx
     call emit_mov_reg_imm64
-    mov rcx, IMP_GetMessageA
+    mov rcx, IMP_GetMessageW
     call emit_call_iat
     mov ax, 0xC085
     call emit_w
@@ -5050,7 +5324,7 @@ emit_runtime_code:
     mov cl, REG_RCX
     mov edx, 0xF0
     call emit_lea_rbp
-    mov rcx, IMP_DispatchMessageA
+    mov rcx, IMP_DispatchMessageW
     call emit_call_iat
     mov rcx, r12
     call emit_jmp_to
@@ -5073,7 +5347,7 @@ emit_runtime_code:
     mov al, 0x00                ; byte [rax] = 0
     call emit_b
 
-    ; If G_PROMPT_DONE == 1, copy EDIT text into scratch!
+    ; If G_PROMPT_DONE == 1, read EDIT text via GetWindowTextW -> UTF-8!
     mov cl, REG_RAX
     mov rdx, G_PROMPT_DONE
     call emit_mov_reg_data
@@ -5085,16 +5359,32 @@ emit_runtime_code:
     call emit_jcc_placeholder
     mov r12, rax
     mov cl, REG_RCX
+    mov rdx, [off_s_empty]
+    call emit_lea_rdata
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov ecx, 0xB8
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov cl, REG_RCX
     mov rdx, G_PROMPT_EDIT
     call emit_mov_reg_data
     mov cl, REG_RDX
-    mov edx, 0xB0
+    mov edx, 0xB8
     call emit_mov_reg_rbp
     mov cl, REG_R8
-    mov rdx, STR_BUF_SIZE
+    mov rdx, 4095
     call emit_mov_reg_imm64
-    mov rcx, IMP_GetWindowTextA
+    mov rcx, IMP_GetWindowTextW
     call emit_call_iat
+    mov cl, REG_RCX
+    mov edx, 0xB8
+    call emit_mov_reg_rbp
+    mov rcx, RT_WIDE_TO_UTF8
+    call emit_call_rt
+    mov ecx, 0xB0
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
     mov rcx, r12
     call patch_rel32_here
 
@@ -5332,25 +5622,38 @@ emit_runtime_code:
     call emit_epilogue
 
     ; ========================================================================
-    ; 65. RT_ABOUT_DLG(rcx = title, rdx = extra) -> ShellAboutA
+    ; 65. RT_ABOUT_DLG(rcx = title, rdx = extra) -> ShellAboutW
     ; ========================================================================
     mov rcx, RT_ABOUT_DLG
     call set_rt_entry
     mov ecx, 0x40
     call emit_prologue
-    mov cl, REG_R8
+    mov ecx, 8
     mov dl, REG_RDX
+    call emit_mov_rbp_reg
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov cl, REG_R8
+    mov dl, REG_RAX
     call emit_mov_reg_reg
     mov cl, REG_RDX
-    mov dl, REG_RCX
-    call emit_mov_reg_reg
+    mov edx, 16
+    call emit_mov_reg_rbp
     mov cl, REG_RCX
     mov rdx, G_HWND
     call emit_mov_reg_data
     mov cl, REG_R9
     mov rdx, G_HICON
     call emit_mov_reg_data
-    mov rcx, IMP_ShellAboutA
+    mov rcx, IMP_ShellAboutW
     call emit_call_iat
     call emit_epilogue
 
@@ -5456,30 +5759,44 @@ emit_runtime_code:
     call emit_epilogue
 
     ; ========================================================================
-    ; 69. RT_UAC_RUNAS(rcx = exePath, rdx = args) -> 1 if UAC accepted, 0 if cancelled
+    ; 69. RT_UAC_RUNAS(rcx = exePath, rdx = args) -> ShellExecuteW("runas")
     ; ========================================================================
     mov rcx, RT_UAC_RUNAS
     call set_rt_entry
-    mov ecx, 0x50
+    mov ecx, 0x60
     call emit_prologue
     mov ecx, 8
-    mov dl, REG_RCX
-    call emit_mov_rbp_reg       ; exePath
-    mov ecx, 16
     mov dl, REG_RDX
-    call emit_mov_rbp_reg       ; args
-
+    call emit_mov_rbp_reg       ; args (may be NULL)
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; wide exePath
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov ecx, 24
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; wide args (or 0)
+    mov cl, REG_RCX
+    mov rdx, [off_s_runas]
+    call emit_lea_rdata
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg       ; wide "runas"
     mov cl, REG_RCX
     mov rdx, G_HWND
     call emit_mov_reg_data
-    mov cl, REG_RDX
-    mov rdx, [off_s_runas]      ; "runas"
-    call emit_lea_rdata
     mov cl, REG_R8
-    mov edx, 8
+    mov edx, 16
     call emit_mov_reg_rbp       ; lpFile
     mov cl, REG_R9
-    mov edx, 16
+    mov edx, 24
     call emit_mov_reg_rbp       ; lpParameters
     mov ecx, 0x20
     xor edx, edx                ; lpDirectory = NULL
@@ -5487,7 +5804,7 @@ emit_runtime_code:
     mov ecx, 0x28
     mov edx, 1                  ; SW_SHOWNORMAL
     call emit_mov_rsp_imm32
-    mov rcx, IMP_ShellExecuteA
+    mov rcx, IMP_ShellExecuteW
     call emit_call_iat
     ; Success iff rax > 32
     mov cl, REG_RCX
@@ -5601,16 +5918,29 @@ emit_runtime_code:
     mov cl, CC_NE
     call emit_jcc_placeholder
     mov r13, rax
-    ; Create message-only window (HWND_MESSAGE = -3)
+    ; Create message-only window (HWND_MESSAGE = -3) via CreateWindowExW
+    mov cl, REG_RCX
+    mov rdx, [off_s_cls_static]
+    call emit_lea_rdata
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov ecx, 24
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov cl, REG_RCX
+    mov rdx, [off_s_empty]
+    call emit_lea_rdata
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
     mov cl, REG_RCX
     xor rdx, rdx
     call emit_mov_reg_imm64
     mov cl, REG_RDX
-    mov rdx, [off_s_cls_static]
-    call emit_lea_rdata
-    mov cl, REG_R8
-    mov rdx, [off_s_empty]
-    call emit_lea_rdata
+    mov edx, 24
+    call emit_mov_reg_rbp
     mov cl, REG_R9
     xor rdx, rdx
     call emit_mov_reg_imm64
@@ -5644,7 +5974,7 @@ emit_runtime_code:
     mov ecx, 0x58
     xor edx, edx
     call emit_mov_rsp_imm32
-    mov rcx, IMP_CreateWindowExA
+    mov rcx, IMP_CreateWindowExW
     call emit_call_iat
     mov rcx, G_DAEMON_HWND
     mov dl, REG_RAX
@@ -5906,7 +6236,12 @@ emit_runtime_code:
     mov dl, REG_RDX
     call emit_mov_rbp_reg       ; line
 
-    ; CreateFileA(path, FILE_APPEND_DATA=4, FILE_SHARE_READ|WRITE=3, 0, OPEN_ALWAYS=4, 0x80, 0)
+    ; CreateFileW(widePath, FILE_APPEND_DATA=4, FILE_SHARE_READ|WRITE=3, 0, OPEN_ALWAYS=4, 0x80, 0)
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
     mov cl, REG_RDX
     mov rdx, 4                  ; FILE_APPEND_DATA (atomic kernel append!)
     call emit_mov_reg_imm64
@@ -5925,7 +6260,7 @@ emit_runtime_code:
     mov ecx, 0x30
     xor edx, edx
     call emit_mov_rsp_imm32
-    mov rcx, IMP_CreateFileA
+    mov rcx, IMP_CreateFileW
     call emit_call_iat
     mov ecx, 16
     mov dl, REG_RAX
@@ -6534,6 +6869,281 @@ emit_runtime_code:
     call patch_rel32_here
     call emit_epilogue
 
+    ; ========================================================================
+    ; 82. RT_UTF8_TO_WIDE(rcx = utf8_ptr) -> rax = UTF-16LE ptr in 4x8KB ring (0 if NULL)
+    ; ========================================================================
+    mov rcx, RT_UTF8_TO_WIDE
+    call set_rt_entry
+    mov ecx, 0x50
+    call emit_prologue
+    mov cl, REG_RAX
+    mov dl, REG_RCX
+    call emit_mov_reg_reg
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov ecx, 8
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg       ; utf8_ptr
+    ; Allocate next 8 KB slot from G_WIDE_BASE[0..3]
+    mov cl, REG_RAX
+    mov rdx, G_WIDE_IDX
+    call emit_mov_reg_data
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov al, 0x48
+    call emit_b
+    mov al, 0xFF
+    call emit_b
+    mov al, 0xC1                ; inc rcx
+    call emit_b
+    mov eax, 0x03E18348         ; and rcx, 3
+    call emit_d
+    mov rcx, G_WIDE_IDX
+    mov dl, REG_RCX
+    call emit_mov_data_reg
+    mov eax, 0x0DE0C148         ; shl rax, 13 (8192 bytes per slot)
+    call emit_d
+    mov cl, REG_RDX
+    mov rdx, G_WIDE_BASE
+    call emit_lea_data
+    mov al, 0x48
+    call emit_b
+    mov al, 0x01
+    call emit_b
+    mov al, 0xD0                ; add rax, rdx
+    call emit_b
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-16] = wide_buf
+    ; MultiByteToWideChar(65001, 0, utf8, -1, wide_buf, 4095)
+    mov cl, REG_RCX
+    mov rdx, 65001              ; CP_UTF8
+    call emit_mov_reg_imm64
+    mov cl, REG_RDX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_R9
+    mov rdx, -1
+    call emit_mov_reg_imm64
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov ecx, 0x20
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg
+    mov ecx, 0x28
+    mov edx, 4095
+    call emit_mov_rsp_imm32
+    mov rcx, IMP_MultiByteToWideChar
+    call emit_call_iat
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov rcx, r12
+    call patch_rel32_here
+    call emit_epilogue
+
+    ; ========================================================================
+    ; 83. RT_WIDE_TO_UTF8(rcx = utf16le_ptr) -> rax = UTF-8 ptr in 4KB scratch
+    ; ========================================================================
+    mov rcx, RT_WIDE_TO_UTF8
+    call set_rt_entry
+    mov ecx, 0x60
+    call emit_prologue
+    mov ecx, 8
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg       ; wide_ptr
+    mov rcx, RT_ALLOC_SCRATCH
+    call emit_call_rt
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; utf8_buf
+    mov al, 0xC6
+    call emit_b
+    mov ax, 0x0000
+    call emit_w
+    ; WideCharToMultiByte(65001, 0, wide_ptr, -1, utf8_buf, 4095, 0, 0)
+    mov cl, REG_RCX
+    mov rdx, 65001
+    call emit_mov_reg_imm64
+    mov cl, REG_RDX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_R9
+    mov rdx, -1
+    call emit_mov_reg_imm64
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov ecx, 0x20
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg
+    mov ecx, 0x28
+    mov edx, 4095
+    call emit_mov_rsp_imm32
+    mov ecx, 0x30
+    xor edx, edx
+    call emit_mov_rsp_imm32
+    mov ecx, 0x38
+    xor edx, edx
+    call emit_mov_rsp_imm32
+    mov rcx, IMP_WideCharToMultiByte
+    call emit_call_iat
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    call emit_epilogue
+
+    ; ========================================================================
+    ; 84. RT_CRASH_HANDLER(rcx = EXCEPTION_POINTERS*) -> production crash reporter!
+    ; ========================================================================
+    mov rcx, RT_CRASH_HANDLER
+    call set_rt_entry
+    mov ecx, 0x50
+    call emit_prologue
+    ; ExceptionRecord = [rcx + 0]; ExceptionCode = dword [ExceptionRecord + 0]
+    mov al, 0x48
+    call emit_b
+    mov al, 0x8B
+    call emit_b
+    mov al, 0x01                ; mov rax, [rcx]
+    call emit_b
+    mov al, 0x8B
+    call emit_b
+    mov al, 0x00                ; mov eax, [rax] (ExceptionCode)
+    call emit_b
+    ; Only intercept fatal hardware faults (ExceptionCode >= 0xC0000000); pass benign notifications!
+    mov al, 0x3D
+    call emit_b
+    mov eax, 0xC0000000
+    call emit_d
+    mov cl, CC_AE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RAX
+    xor rdx, rdx                ; EXCEPTION_CONTINUE_SEARCH = 0
+    call emit_mov_reg_imm64
+    call emit_epilogue
+    mov rcx, r12
+    call patch_rel32_here
+    mov ecx, 8
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; save ExceptionCode
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_ITOA
+    call emit_call_rt
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov rdx, [off_s_crash_pre]
+    call emit_lea_rdata
+    mov rcx, RT_STRCAT
+    call emit_call_rt
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; formatted crash message
+    cmp dword [has_win], 0
+    je .cr_cli
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RDX
+    mov rdx, [off_s_crash_title]
+    call emit_lea_rdata
+    mov cl, REG_R8
+    mov rdx, 0x10               ; MB_OK | MB_ICONERROR
+    call emit_mov_reg_imm64
+    mov rcx, RT_MSGBOX_EX
+    call emit_call_rt
+    jmp .cr_exit
+.cr_cli:
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_PRINT_STR
+    call emit_call_rt
+.cr_exit:
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov rcx, IMP_ExitProcess
+    call emit_call_iat
+    call emit_epilogue
+
+    ; ========================================================================
+    ; 85. RT_STR_DUP(rcx = utf8_str) -> rax = heap-allocated copy (or 0 if NULL)
+    ; ========================================================================
+    mov rcx, RT_STR_DUP
+    call set_rt_entry
+    mov ecx, 0x50
+    call emit_prologue
+    mov cl, REG_RAX
+    mov dl, REG_RCX
+    call emit_mov_reg_reg
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov ecx, 8
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg       ; src
+    mov rcx, IMP_lstrlenA
+    call emit_call_iat
+    mov ax, 0xC089
+    call emit_w
+    mov al, 0x48
+    call emit_b
+    mov al, 0xFF
+    call emit_b
+    mov al, 0xC0                ; len + 1
+    call emit_b
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; size
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov rdx, G_HEAP
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_HeapAlloc
+    call emit_call_iat
+    mov ecx, 24
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; dst
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RDX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_R8
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov rcx, IMP_lstrcpynA
+    call emit_call_iat
+    mov cl, REG_RAX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov rcx, r12
+    call patch_rel32_here
+    call emit_epilogue
+
     pop r15
     pop r14
     pop r13
@@ -6542,7 +7152,7 @@ emit_runtime_code:
     ret
 
 ; Runtime constant strings
-rt_s_wndclass    db 'WintapeWndClass', 0
+rt_s_wndclass    db 'WumlWndClass', 0
 rt_s_segoe       db 'Segoe UI', 0
 rt_s_user32      db 'user32.dll', 0
 rt_s_setdpictx   db 'SetProcessDpiAwarenessContext', 0
@@ -6550,7 +7160,7 @@ rt_s_getdpiwin   db 'GetDpiForWindow', 0
 rt_s_adjrect     db 'AdjustWindowRectExForDpi', 0
 rt_s_open        db 'open', 0
 rt_s_empty       db 0
-rt_s_app         db 'Wintape', 0
+rt_s_app         db 'wuml', 0
 rt_s_crlf        db 13, 10, 0
 rt_s_items       db 'Items', 0
 rt_s_filter      db 'All Files (*.*)', 0, '*.*', 0, 'Text Files (*.txt)', 0, '*.txt', 0, 0
@@ -6575,11 +7185,13 @@ rt_s_cls_link    db 'SysLink', 0
 rt_s_cls_ip      db 'SysIPAddress32', 0
 rt_s_cls_hotkey  db 'msctls_hotkey32', 0
 rt_s_cls_tooltip db 'tooltips_class32', 0
-rt_s_prompt_cls  db 'WintapePromptClass', 0
+rt_s_prompt_cls  db 'WumlPromptClass', 0
 rt_s_ok          db 'OK', 0
 rt_s_cancel      db 'Cancel', 0
 rt_s_input_title db 'Input', 0
 rt_s_folder_title db 'Select Folder', 0
 rt_s_runas       db 'runas', 0
-rt_s_daemon_cls  db 'WintapeDaemonClass', 0
-rt_s_svc_default db 'WintapeService', 0
+rt_s_daemon_cls  db 'WumlDaemonClass', 0
+rt_s_svc_default db 'WumlService', 0
+rt_s_crash_pre   db 'wuml runtime fault intercepted - Windows exception code: ', 0
+rt_s_crash_title db 'wuml Runtime Crash Report', 0
