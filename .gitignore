@@ -1,0 +1,6 @@
+# Build artifacts & temporary test files
+build/
+*.old
+*.old.*
+_wintape_tmp_test.txt
+_neg_*.wt
