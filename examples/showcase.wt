@@ -1,0 +1,130 @@
+<!-- Complete Win32 & Common Controls v6 Showcase in HTML + JS Wintape Syntax -->
+<window title="Wintape Win32 GUI Showcase" width=860 height=640>
+  <menu title="&File">
+    <item title="&Open File..." onclick="doOpen()" />
+    <item title="&Save As..." onclick="doSave()" />
+    <hr />
+    <item title="E&xit" onclick="close()" />
+  </menu>
+  <menu title="&Tools">
+    <item title="&Pick Color..." onclick="doColor()" />
+    <item title="&About Wintape" onclick="doAbout()" />
+  </menu>
+
+  <!-- Column 1: Standard Text, Password, Spinner, Dropdown, Checkbox, Radio, Link -->
+  <group title="Standard Controls" x=12 y=10 w=270 h=300 />
+  <label x=24 y=32 w=90 h=20>Text Input:</label>
+  <input id="txt" value="Hello Win32" x=114 y=28 w=156 h=24 />
+
+  <label x=24 y=62 w=90 h=20>Password:</label>
+  <input id="pwd" type="password" value="secret" x=114 y=58 w=156 h=24 />
+
+  <label x=24 y=92 w=90 h=20>Spin Number:</label>
+  <input id="spinEdit" value="42" x=114 y=88 w=156 h=24 />
+  <spinner id="spin" value=42 />
+
+  <label x=24 y=122 w=90 h=20>Dropdown:</label>
+  <select id="cmb" value=0 x=114 y=118 w=156 h=120 onchange="status.text = 'Dropdown index: ' + cmb.index">
+    <option>Option Alpha</option>
+    <option>Option Beta</option>
+    <option>Option Gamma</option>
+  </select>
+
+  <checkbox id="chk" checked x=24 y=152 w=140 h=22 onchange="status.text = 'Checkbox: ' + chk.checked">Enable feature</checkbox>
+  <radio id="r1" checked x=24 y=178 w=100 h=22 onclick="status.text = 'Selected Mode A'">Mode A</radio>
+  <radio id="r2" x=134 y=178 w=100 h=22 onclick="status.text = 'Selected Mode B'">Mode B</radio>
+
+  <hr x=24 y=206 w=246 h=2 />
+
+  <button id="btnTest" x=24 y=218 w=118 h=30 onclick="runTest()" tip="Click to update controls via JS handler">Test Controls</button>
+  <button x=152 y=218 w=118 h=30 onclick="doColor()">Color...</button>
+
+  <a id="lnk" x=24 y=260 w=246 h=24 onclick="status.text = 'SysLink clicked!'">Visit Win32 Docs</a>
+
+  <!-- Column 2: Progress, Slider, Scrollbar, IPv4, Hotkey, DatePicker, Textarea -->
+  <group title="Range, Network & Edit" x=294 y=10 w=270 h=300 />
+  <label x=306 y=32 w=100 h=20>Progress Bar:</label>
+  <progress id="bar" value=40 x=306 y=54 w=246 h=20 />
+
+  <label x=306 y=82 w=120 h=20>Slider (Range):</label>
+  <slider id="slider" value=40 x=306 y=102 w=246 h=28 onchange="onSlide()" tip="Drag to adjust progress bar" />
+
+  <label x=306 y=136 w=100 h=20>Scrollbar:</label>
+  <scrollbar id="scr" value=25 x=306 y=158 w=246 h=18 onchange="status.text = 'Scrollbar: ' + scr.value" />
+
+  <label x=306 y=184 w=95 h=20>IPv4 Address:</label>
+  <ip id="ip" value="127.0.0.1" x=402 y=180 w=150 h=24 />
+
+  <label x=306 y=214 w=95 h=20>Hotkey:</label>
+  <hotkey id="hk" x=402 y=210 w=150 h=24 />
+
+  <label x=306 y=244 w=95 h=20>Date Picker:</label>
+  <datepicker id="dt" x=402 y=240 w=150 h=24 onchange="status.text = 'Date: ' + dt.value" />
+
+  <textarea id="memo" x=306 y=270 w=246 h=32>Multiline Win32 Textarea...</textarea>
+
+  <!-- Column 3: Month Calendar -->
+  <group title="Month Calendar" x=576 y=10 w=272 h=225 />
+  <calendar id="cal" x=588 y=32 w=248 h=190 onchange="status.text = 'Calendar selection changed'" />
+
+  <!-- Bottom Area: Tabs, ListBox, TreeView, Table (ListView) -->
+  <tabs id="tabs" x=12 y=320 w=270 h=275 onchange="status.text = 'Active tab: ' + tabs.index">
+    <option>General</option>
+    <option>Advanced</option>
+    <option>About</option>
+  </tabs>
+
+  <listbox id="lst" x=294 y=320 w=175 h=275 onchange="status.text = 'ListBox index: ' + lst.index">
+    <option>ListBox Item 1</option>
+    <option>ListBox Item 2</option>
+    <option>ListBox Item 3</option>
+  </listbox>
+
+  <tree id="tree" x=480 y=320 w=175 h=275 onchange="status.text = 'TreeView selection changed'">
+    <option>Root Node A</option>
+    <option>Root Node B</option>
+    <option>Root Node C</option>
+  </tree>
+
+  <table id="lv" x=666 y=320 w=182 h=275 onchange="status.text = 'Table row: ' + lv.index">
+    <option>Table Row 1</option>
+    <option>Table Row 2</option>
+    <option>Table Row 3</option>
+  </table>
+
+  <!-- Auto-docked Status Bar -->
+  <statusbar id="status" text="Ready - 24 native Win32/ComCtl v6 controls active (DPI v2)" />
+</window>
+
+<script>
+  function runTest() {
+    bar.value = 75;
+    slider.value = 75;
+    status.text = "Updated bar & slider to 75; Spin=" + spin.value + " IP=" + ip.value;
+  }
+
+  function onSlide() {
+    let v = slider.value;
+    bar.value = v;
+    status.text = "Slider: " + v;
+  }
+
+  function doOpen() {
+    let f = openFile();
+    if (f.length > 0) { status.text = "Opened: " + f; }
+  }
+
+  function doSave() {
+    let f = saveFile();
+    if (f.length > 0) { status.text = "Save path: " + f; }
+  }
+
+  function doColor() {
+    let c = pickColor();
+    if (c >= 0) { status.text = "Picked color RGB = " + c; }
+  }
+
+  function doAbout() {
+    alert("All 24 Win32 & Common Controls v6 widgets written in HTML + JS and compiled to native x86-64 PE64!", "Wintape");
+  }
+</script>

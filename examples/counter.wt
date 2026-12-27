@@ -1,0 +1,53 @@
+<!-- Counter, Greeter & Progress Bar Demo -->
+<window title="Wintape Counter & Greeter" width=430 height=270>
+  <label x=20 y=20 w=100 h=22>Your name:</label>
+  <input id="nameInput" value="World" x=20 y=44 w=250 h=28 />
+  <button x=282 y=44 w=128 h=28 onclick="greet()" tip="Greet the user">Greet</button>
+
+  <group title="Progress Control" x=20 y=90 w=390 h=120 />
+  <label id="status" x=36 y=114 w=358 h=22>Ready. Click +10% or Greet.</label>
+  <progress id="prog" value=0 x=36 y=142 w=358 h=22 />
+
+  <button x=36 y=172 w=110 h=28 onclick="step(10)">+10%</button>
+  <button x=156 y=172 w=110 h=28 onclick="step(-10)">-10%</button>
+  <button x=276 y=172 w=118 h=28 onclick="resetAll()">Reset</button>
+
+  <button x=20 y=224 w=120 h=30 onclick="about()">About</button>
+  <button x=290 y=224 w=120 h=30 onclick="close()">Close</button>
+</window>
+
+<script>
+  let count = 0;
+
+  function clamp(val, lo, hi) {
+    if (val < lo) { return lo; }
+    if (val > hi) { return hi; }
+    return val;
+  }
+
+  function greet() {
+    let who = nameInput.value;
+    if (who.length == 0) {
+      status.text = "Please type a name first!";
+      beep();
+    } else {
+      status.text = "Hello, " + who + "! Progress is " + count + "%";
+    }
+  }
+
+  function step(delta) {
+    count = clamp(count + delta, 0, 100);
+    prog.value = count;
+    status.text = "Progress: " + count + "%";
+  }
+
+  function resetAll() {
+    count = 0;
+    prog.value = 0;
+    status.text = "Reset to 0%.";
+  }
+
+  function about() {
+    alert("Compiled by wintape.exe (FASM x86-64)\nCommon Controls v6 + Per-Monitor DPI v2", "About Wintape");
+  }
+</script>

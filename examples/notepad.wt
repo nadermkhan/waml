@@ -1,0 +1,54 @@
+<!-- Wintape Mini Notepad with Menu Bar, File Dialogs & Multiline Textarea -->
+<window title="Wintape Notepad" width=560 height=420>
+  <menu title="&File">
+    <item title="&Open..." onclick="browseOpen()" />
+    <item title="&Save As..." onclick="browseSave()" />
+    <hr />
+    <item title="E&xit" onclick="close()" />
+  </menu>
+
+  <label x=16 y=18 w=40 h=22>File:</label>
+  <input id="filePath" value="notes.txt" x=58 y=14 w=270 h=26 />
+  <button x=338 y=14 w=100 h=26 onclick="loadFile()">Load</button>
+  <button x=446 y=14 w=98 h=26 onclick="saveCurrent()">Save</button>
+
+  <textarea id="editor" x=16 y=50 w=528 h=320>Write your notes here...
+
+Click Save or use File -> Open / Save As.</textarea>
+
+  <statusbar id="status" text="Ready." />
+</window>
+
+<script>
+  function loadFile() {
+    let p = filePath.value;
+    let data = readFile(p);
+    editor.value = data;
+    window.title = "Wintape Notepad - " + p;
+    status.text = "Loaded " + data.length + " bytes from " + p;
+  }
+
+  function saveCurrent() {
+    let p = filePath.value;
+    let content = editor.value;
+    writeFile(p, content);
+    window.title = "Wintape Notepad - " + p;
+    status.text = "Saved " + content.length + " bytes to " + p;
+  }
+
+  function browseOpen() {
+    let p = openFile();
+    if (p.length > 0) {
+      filePath.value = p;
+      loadFile();
+    }
+  }
+
+  function browseSave() {
+    let p = saveFile();
+    if (p.length > 0) {
+      filePath.value = p;
+      saveCurrent();
+    }
+  }
+</script>

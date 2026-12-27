@@ -1,0 +1,16 @@
+// Reusable Wintape v2.0 Module (imported via `import "math_mod.wt";`)
+
+function square(n: int): int {
+    return n * n;
+}
+
+function greet(who: string): string {
+    return "Hello, " + who + "!";
+}
+
+function safeDiv(a: int, b: int): int? {
+    if (b == 0) {
+        return null;
+    }
+    return a / b;
+}

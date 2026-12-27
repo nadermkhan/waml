@@ -1,0 +1,70 @@
+<!-- Wintape To-Do Manager with ListBox, Checkbox & Live Clock Timer -->
+<window title="Wintape Tasks" width=460 height=360>
+  <label x=20 y=16 w=100 h=20>New task:</label>
+  <input id="taskInput" value="" x=20 y=38 w=300 h=28 />
+  <button x=330 y=38 w=110 h=28 onclick="addTask()">Add</button>
+
+  <checkbox id="urgent" x=20 y=74 w=160 h=22>Mark as urgent</checkbox>
+
+  <listbox id="tasks" x=20 y=104 w=420 h=175 onchange="onSelect()" />
+
+  <button x=20 y=290 w=140 h=30 onclick="removeTask()">Remove Selected</button>
+  <button x=170 y=290 w=110 h=30 onclick="clearTasks()">Clear All</button>
+
+  <label id="info" x=20 y=330 w=280 h=20>Ready.</label>
+  <label id="clock" x=310 y=330 w=130 h=20>Uptime: 0s</label>
+
+  <timer ms=1000 ontick="onTick()" />
+</window>
+
+<script>
+  let totalAdded = 0;
+  let secs = 0;
+
+  function addTask() {
+    let text = taskInput.value;
+    if (text.length > 0) {
+      if (urgent.checked) {
+        tasks.add("[URGENT] " + text);
+      } else {
+        tasks.add(text);
+      }
+      totalAdded++;
+      taskInput.value = "";
+      info.text = "Total added: " + totalAdded;
+      taskInput.focus();
+    } else {
+      beep();
+    }
+  }
+
+  function onSelect() {
+    let idx = tasks.index;
+    if (idx >= 0) {
+      info.text = "Selected item #" + (idx + 1);
+    }
+  }
+
+  function removeTask() {
+    let idx = tasks.index;
+    if (idx >= 0) {
+      tasks.remove(idx);
+      info.text = "Removed item #" + (idx + 1);
+    } else {
+      info.text = "Select an item first.";
+    }
+  }
+
+  function clearTasks() {
+    if (confirm("Clear all tasks?", "Confirm")) {
+      tasks.clear();
+      totalAdded = 0;
+      info.text = "List cleared.";
+    }
+  }
+
+  function onTick() {
+    secs++;
+    clock.text = "Uptime: " + secs + "s";
+  }
+</script>

@@ -1,0 +1,39 @@
+<!-- Wintape v2.0 Auto-Layout GUI Demo (No x/y coordinates required!) -->
+<window title="Wintape v2.0 Auto-Layout" width=460 height=300>
+    <label id="heading">Zero-Coordinate Auto-Layout Demo</label>
+    <hr />
+
+    <label>Enter your name:</label>
+    <input id="nameBox" value="Nader" />
+
+    <row>
+        <button id="greetBtn" onclick="onGreet()">Greet</button>
+        <button id="clearBtn" onclick="onClear()">Clear</button>
+    </row>
+
+    <label id="statusLbl">Ready - click Greet to test typed module + null safety.</label>
+    <progress id="bar" value=40 />
+    <statusbar id="sb">Wintape v2.0 | Auto-Layout + DPI v2 + ComCtl v6</statusbar>
+</window>
+
+<script>
+import "math_mod.wt";
+
+let clicks: int = 0;
+
+function onGreet() {
+    clicks++;
+    let raw: string? = nameBox.value;
+    let who: string = raw ?? "Guest";
+    let msg: string = greet(who) + " (click #" + clicks + ", sq=" + square(clicks) + ")";
+    statusLbl.text = msg;
+    bar.value = (clicks * 20) % 100;
+    sb.text = "Clicks: " + clicks;
+}
+
+function onClear() {
+    nameBox.value = "";
+    statusLbl.text = "Cleared.";
+    bar.value = 0;
+}
+</script>

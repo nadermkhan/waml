@@ -1,0 +1,82 @@
+<console />
+<script>
+import "math_mod.wt";
+
+let passed: int = 0;
+let failed: int = 0;
+
+function check(ok: bool, name: string) {
+    if (ok) {
+        passed++;
+        console.log("[PASS] " + name);
+    } else {
+        failed++;
+        console.log("[FAIL] " + name);
+    }
+}
+
+// 1. Module import + typed functions
+check(square(9) == 81, "module square(9) == 81");
+check(greet("Wintape") == "Hello, Wintape!", "module greet(string): string");
+
+// 2. Null safety (T?, null, ==, !=, ??)
+let nick: string? = null;
+check(nick == null, "nullable string? starts null");
+let resolved1: string = nick ?? "Anonymous";
+check(resolved1 == "Anonymous", "null-coalescing ?? uses fallback");
+nick = "Nader";
+check(nick != null, "nullable string? assigned non-null");
+let resolved2: string = nick ?? "Anonymous";
+check(resolved2 == "Nader", "null-coalescing ?? preserves non-null");
+
+let q1: int? = safeDiv(42, 6);
+let q2: int? = safeDiv(42, 0);
+check((q1 ?? -1) == 7, "safeDiv(42, 6) ?? -1 == 7");
+check((q2 ?? -1) == -1, "safeDiv(42, 0) ?? -1 == -1");
+
+// 3. Dynamic Arrays (literal, indexing, mutation, auto-grow > 16, pop, length, clear)
+let nums: array = [10, 20, 30];
+check(nums.length == 3, "array literal length == 3");
+check(nums[0] == 10 && nums[2] == 30, "array indexing");
+nums[1] = 99;
+check(nums[1] == 99, "array element assignment");
+for (let i: int = 0; i < 20; i++) {
+    nums.push(100 + i);
+}
+check(nums.length == 23, "array push + 2x auto-grow (len == 23)");
+check(nums[22] == 119, "array auto-grow element intact");
+let popped: int = nums.pop();
+check(popped == 119 && nums.length == 22, "array pop returns last & decrements len");
+nums.clear();
+check(nums.length == 0, "array clear resets length to 0");
+
+// 4. String-keyed Maps (set, get, has, update, delete, size)
+let scores: map = {};
+scores.set("alice", 95);
+scores.set("bob", 82);
+scores.set("alice", 100);
+check(scores.size == 2, "map size == 2 after overwrite");
+check(scores.has("alice") && scores.has("bob") && !scores.has("charlie"), "map has()");
+check(scores.get("alice") == 100 && scores.get("bob") == 82, "map get()");
+scores.delete("bob");
+check(!scores.has("bob") && scores.size == 1, "map delete()");
+
+// 5. Memory Module (alloc, write64/read64, write8/read8, copy, free, allocs tracker)
+let a0: int = mem.allocs();
+let p1: ptr = mem.alloc(64);
+let p2: ptr = mem.alloc(64);
+check(mem.allocs() == a0 + 2, "mem.allocs() tracks live allocations");
+mem.write64(p1, 0, 123456789);
+mem.write8(p1, 8, 65);
+mem.copy(p2, p1, 16);
+check(mem.read64(p2, 0) == 123456789, "mem.write64 + copy + read64");
+check(mem.read8(p2, 8) == 65, "mem.write8 + copy + read8");
+mem.free(p1);
+mem.free(p2);
+check(mem.allocs() == a0, "mem.free() restores live allocation count");
+
+console.log("=== v2.0 Self-Test Summary: " + passed + " passed, " + failed + " failed ===");
+if (failed > 0) {
+    exit(1);
+}
+</script>
