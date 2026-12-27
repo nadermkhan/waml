@@ -990,6 +990,14 @@ emit_runtime_code:
     mov r14d, 1
 .no_menu_flag:
 
+    ; Window style: WS_OVERLAPPEDWINDOW (0x00CF0000) if resizable,
+    ; else fixed dialog frame without WS_THICKFRAME | WS_MAXIMIZEBOX (0x00CA0000)
+    mov r15d, 0x00CF0000
+    cmp dword [win_resizable], 0
+    jne .win_style_ok
+    mov r15d, 0x00CA0000
+.win_style_ok:
+
     mov cl, REG_RAX
     mov rdx, G_FN_ADJ_RECT_DPI
     call emit_mov_reg_data
@@ -1001,7 +1009,7 @@ emit_runtime_code:
     mov edx, 0x60
     call emit_lea_rbp
     mov cl, REG_RDX
-    mov rdx, 0x00CF0000
+    movsxd rdx, r15d
     call emit_mov_reg_imm64
     mov cl, REG_R8
     movsxd rdx, r14d
@@ -1025,7 +1033,7 @@ emit_runtime_code:
     mov edx, 0x60
     call emit_lea_rbp
     mov cl, REG_RDX
-    mov rdx, 0x00CF0000
+    movsxd rdx, r15d
     call emit_mov_reg_imm64
     mov cl, REG_R8
     movsxd rdx, r14d
@@ -1131,7 +1139,7 @@ emit_runtime_code:
     mov rdx, [win_title_off]
     call emit_lea_rdata
     mov cl, REG_R9
-    mov rdx, 0x00CF0000
+    movsxd rdx, r15d
     call emit_mov_reg_imm64
 
     mov cl, REG_RAX

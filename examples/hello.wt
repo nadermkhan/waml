@@ -1,5 +1,5 @@
 <!-- Minimal Wintape App (HTML + JS -> Native Win32 x86-64 PE64) -->
-<window title="Hello Wintape" width=380 height=150>
+<window title="Hello Wintape" width=380 height=150 resizable="false">
   <label id="info" x=20 y=22 w=340 h=24>Welcome to Wintape — HTML & JS compiled to native Win32!</label>
   <button x=20 y=64 w=150 h=34 onclick="sayHi()">Say Hello</button>
   <button x=190 y=64 w=150 h=34 onclick="close()">Quit</button>

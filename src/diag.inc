@@ -1817,7 +1817,8 @@ sugg_list_tags:
 sugg_list_attrs:
     db 'id',0,'type',0,'x',0,'y',0,'w',0,'h',0,'width',0,'height',0,'left',0,'top',0
     db 'text',0,'title',0,'label',0,'value',0,'checked',0,'tip',0,'tooltip',0
-    db 'onclick',0,'onchange',0,'onselect',0,'onload',0,'ms',0,'interval',0,'ontick',0,0
+    db 'onclick',0,'onchange',0,'onselect',0,'onload',0,'resizable',0,'resizeable',0,'fixed',0
+    db 'ms',0,'interval',0,'ontick',0,0
 
 sugg_list_types:
     db 'text',0,'password',0,'checkbox',0,'radio',0,'range',0,'date',0,'button',0,0

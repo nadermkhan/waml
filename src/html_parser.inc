@@ -1053,6 +1053,7 @@ parse_html_document:
     mov dword [has_win], 0
     mov dword [win_w], 640
     mov dword [win_h], 420
+    mov dword [win_resizable], 1
     mov rax, [off_s_app]
     mov [win_title_off], rax
     mov qword [win_onload_ptr], 0
@@ -1324,7 +1325,7 @@ parse_html_document:
     cmp rsi, r12
     jae .win_unclosed
     cmp byte [rsi], '='
-    jne .win_attr_lp
+    jne .win_bool_attr
     inc rsi
     call html_read_attr_val     ; r8=val_ptr, r9=val_len
 
@@ -1357,11 +1358,69 @@ parse_html_document:
     jmp .win_attr_lp
 .wa_onload:
     attr_is ha_onload
-    jz .wa_unknown
+    jz .wa_resizable
     mov [win_onload_ptr], r8
     mov [win_onload_len], r9
     mov eax, [hp_val_src_off]
     mov [win_onload_off], eax
+    jmp .win_attr_lp
+.wa_resizable:
+    attr_is ha_resizable
+    jnz .wa_set_res
+    attr_is ha_resizeable
+    jz .wa_fixed
+.wa_set_res:
+    cmp r9, 1
+    jne .wr_chk_f
+    cmp byte [r8], '0'
+    je .wr_off
+.wr_chk_f:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ha_false]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .wr_off
+    mov dword [win_resizable], 1
+    jmp .win_attr_lp
+.wr_off:
+    mov dword [win_resizable], 0
+    jmp .win_attr_lp
+.wa_fixed:
+    attr_is ha_fixed
+    jz .wa_unknown
+    cmp r9, 1
+    jne .wf_chk_f
+    cmp byte [r8], '0'
+    je .wf_on
+.wf_chk_f:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ha_false]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .wf_on
+    mov dword [win_resizable], 0
+    jmp .win_attr_lp
+.wf_on:
+    mov dword [win_resizable], 1
+    jmp .win_attr_lp
+.win_bool_attr:
+    attr_is ha_fixed
+    jz .wba_res
+    mov dword [win_resizable], 0
+    jmp .win_attr_lp
+.wba_res:
+    attr_is ha_resizable
+    jnz .wba_set_res
+    attr_is ha_resizeable
+    jz .win_attr_lp
+.wba_set_res:
+    mov dword [win_resizable], 1
     jmp .win_attr_lp
 .wa_unknown:
     ; E0202: Unknown attribute on <window>
@@ -2787,6 +2846,9 @@ ha_onclick      db 'onclick', 0
 ha_onchange     db 'onchange', 0
 ha_onselect     db 'onselect', 0
 ha_onload       db 'onload', 0
+ha_resizable    db 'resizable', 0
+ha_resizeable   db 'resizeable', 0
+ha_fixed        db 'fixed', 0
 ha_ms           db 'ms', 0
 ha_interval     db 'interval', 0
 ha_ontick       db 'ontick', 0

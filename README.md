@@ -69,7 +69,7 @@ Both self-closing (`<button text="OK" />`) and open/close (`<button>OK</button>`
 ### Standard Controls
 | HTML Tag | Aliases | Win32 Control | Common Attributes |
 |---|---|---|---|
-| `<window>` | — | Main native window | `title`, `width`/`w`, `height`/`h`, `onload` |
+| `<window>` | — | Main native window | `title`, `width`/`w`, `height`/`h`, `resizable="true\|false"` (or `fixed`), `onload` |
 | `<label>` | `<p>`, `<span>` | `STATIC` text label | `id`, `text` or inner text, `x`, `y`, `w`, `h` |
 | `<button>` | `<btn>`, `<input type="button">` | `BUTTON` push button | `id`, `text` or inner text, `onclick`, `tip` |
 | `<input>` | — | Single-line `EDIT` | `id`, `value`, `type="text\|password\|checkbox\|radio\|range\|date"`, `tip` |
