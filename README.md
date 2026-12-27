@@ -14,8 +14,8 @@ Created by **Nader Mahbub Khan**.
 
 | Metric | Value |
 |---|---|
-| Compiler size (`waml.exe`) | `125,952 bytes` (~123 KB, pure FASM x86-64) |
-| Emitted PE64 binary size | `28,160 – 38,912 bytes` across all 15 built-in examples |
+| Compiler size (`waml.exe`) | `139,264 bytes` (~136 KB, pure FASM x86-64) |
+| Emitted PE64 binary size | `32,256 – 43,520 bytes` across all 17 built-in examples |
 | UI stack | Native Win32 + Common Controls v6 (`ICC_*` 0xFFFF) |
 | Text & file encoding | Full UTF-16LE (`*W`) Win32 GUI + UTF-8 console (`65001`) + arbitrary-size `HeapAlloc` strings |
 | DPI handling | Per-Monitor DPI Awareness v2 + live `WM_DPICHANGED` rescaling |
@@ -122,8 +122,9 @@ mem.free(p);
 - Using a nullable `T?` value directly without `??` or a null guard fails at compile time (`E0316`).
 - Namespaced imports (`import "mod.waml" as ns;`) perform compile-time type and arity checks, cycle deduplication, and relative path resolution (`E0401`).
 
-### Native Win32 Dialogs, C FFI, Daemons & UAC
+### Native Win32 Dialogs, Room SQLite3 Database, C FFI, Daemons & UAC
 
+- **Room-Style Database (`db.*`, built-in `winsqlite3.dll`):** Zero-bundle ACID SQLite3 (WAL mode, foreign keys, schema migration versioning via `PRAGMA user_version`), Room-style CRUD (`db.open`, `db.table`, `db.insert(table, map)`, `db.findAll`, `db.findById`, `db.getText`, `db.getInt`, `db.deleteById`, `db.count`), parameterized prepared statements (`db.prepare`, `db.bindInt`, `db.bindText`, `db.bindNull`, `db.step`, `db.colInt`, `db.colText`, `db.colCount`, `db.finalize`), transactions (`db.begin`, `db.commit`, `db.rollback`), raw queries (`db.exec`, `db.query`, `db.queryInt`, `db.queryText`), `db.lastId`, `db.changes`, `db.error`, `db.version`, `db.setVersion`, `db.close`. See [examples/room_tasks.waml](examples/room_tasks.waml) and [examples/db_test.waml](examples/db_test.waml).
 - **Dialogs:** `alert`, `info`, `warn`, `error`, `confirm`, `confirmCancel`, `retryCancel`, `msgBox`, modal `prompt`, `openFile`, `saveFile`, `pickFolder`, `pickColor`, `pickFont`, `printDialog`, `aboutDialog`.
 - **C FFI:** Declarative `extern "dll.dll" function Name(...): RetType [as "CExport"];` trampolines (up to 8 arguments) plus dynamic `ffi.open`, `ffi.sym`, `ffi.call`, `ffi.cstr`, `ffi.close`.
 - **Daemons & SCM Services:** Named-mutex `daemon.singleInstance()`, tray icons & notifications (`daemon.tray`, `daemon.notify`), atomic kernel-append logs (`daemon.log`), SCM registration (`daemon.install`, `daemon.uninstall`), and automatic standalone fallback when not launched by the Service Control Manager.
@@ -182,8 +183,10 @@ waml/
     codegen.inc         # x86-64 machine code & RIP-relative fixup emitter
     runtime.inc         # Native Win32 runtime (ComCtl v6, DPI v2, dialogs, daemons, UAC, crash handler)
     parser.inc          # JS parser, type/null/DOM checks & Win32 glue
+    db_parser.inc       # Room-style SQLite3 (db.*) parser bindings
+    db_runtime.inc      # winsqlite3.dll runtime (ACID, WAL, migrations, parameterized CRUD)
     pe_emit.inc         # Standalone PE64 emitter (.text, .rdata, .data, .rsrc, .reloc)
-  examples/             # 16 .waml files (15 apps/tests + math_mod.waml) & waml.ico
+  examples/             # 18 .waml files (17 apps/tests + math_mod.waml) & waml.ico
   docs/                 # React + Vite SWC static documentation site (GitHub Pages, SEO/AEO ready)
   build.ps1             # Assembles waml.exe, compiles all examples (--Werror), runs CLI tests
   .github/workflows/    # GitHub Pages deployment workflow for docs/

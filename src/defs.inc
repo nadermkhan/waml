@@ -19,7 +19,7 @@ MENU_CAP        = 16            ; 16 top-level menus
 MITEM_CAP       = 128           ; 128 menu items
 INITOP_CAP      = 512           ; 512 declarative HTML init ops (options, tips, values)
 SCRIPT_CAP      = 64            ; 64 <script> / imported module blocks
-RT_MAX          = 96            ; 96 runtime entry points
+RT_MAX          = 128           ; 128 runtime entry points
 
 ; Token structure (40 bytes -> exact source span tracking!)
 TOK_SIZE        = 40
@@ -445,6 +445,34 @@ RT_UTF8_TO_WIDE          = 82
 RT_WIDE_TO_UTF8          = 83
 RT_CRASH_HANDLER         = 84
 RT_STR_DUP               = 85
+RT_DB_INIT               = 86
+RT_DB_OPEN               = 87
+RT_DB_CLOSE              = 88
+RT_DB_EXEC               = 89
+RT_DB_TABLE              = 90
+RT_DB_QUERY              = 91
+RT_DB_QUERY_INT          = 92
+RT_DB_QUERY_TEXT         = 93
+RT_DB_INSERT             = 94
+RT_DB_FIND_ALL           = 95
+RT_DB_FIND_BY_ID         = 96
+RT_DB_DELETE_BY_ID       = 97
+RT_DB_COUNT              = 98
+RT_DB_PREPARE            = 99
+RT_DB_BIND_INT           = 100
+RT_DB_BIND_TEXT          = 101
+RT_DB_BIND_NULL          = 102
+RT_DB_STEP               = 103
+RT_DB_COL_INT            = 104
+RT_DB_COL_TEXT           = 105
+RT_DB_COL_COUNT          = 106
+RT_DB_FINALIZE           = 107
+RT_DB_LAST_ID            = 108
+RT_DB_CHANGES            = 109
+RT_DB_ERROR              = 110
+RT_DB_SET_VER            = 111
+RT_DB_GET_TEXT           = 112
+RT_DB_GET_INT            = 113
 
 ; Target .data fixed layout
 G_HINST                  = 0
@@ -478,7 +506,26 @@ G_CUST_COLORS            = 216          ; 16 * 4 = 64 bytes (216..279)
 G_CTRL_TABLE             = 280          ; 256 * 32 = 8192 bytes (280..8472)
 G_SCRATCH_BASE           = 8472         ; 8 * 4096 = 32768 bytes (8472..41240)
 G_WIDE_BASE              = 41240        ; 4 * 8192 = 32768 bytes (41240..74008)
-G_VARS_BASE              = 74008        ; dynamic user globals start here
+G_DB_HANDLE              = 74008        ; sqlite3* active db handle (0 = closed)
+G_DB_DLL                 = 74016        ; HMODULE of winsqlite3.dll
+G_DB_FN_OPEN             = 74024        ; sqlite3_open_v2
+G_DB_FN_CLOSE            = 74032        ; sqlite3_close
+G_DB_FN_EXEC             = 74040        ; sqlite3_exec
+G_DB_FN_PREPARE          = 74048        ; sqlite3_prepare_v2
+G_DB_FN_BIND_INT         = 74056        ; sqlite3_bind_int64
+G_DB_FN_BIND_TEXT        = 74064        ; sqlite3_bind_text
+G_DB_FN_BIND_NULL        = 74072        ; sqlite3_bind_null
+G_DB_FN_STEP             = 74080        ; sqlite3_step
+G_DB_FN_COL_COUNT        = 74088        ; sqlite3_column_count
+G_DB_FN_COL_NAME         = 74096        ; sqlite3_column_name
+G_DB_FN_COL_INT          = 74104        ; sqlite3_column_int64
+G_DB_FN_COL_TEXT         = 74112        ; sqlite3_column_text
+G_DB_FN_FINALIZE         = 74120        ; sqlite3_finalize
+G_DB_FN_LAST_ID          = 74128        ; sqlite3_last_insert_rowid
+G_DB_FN_CHANGES          = 74136        ; sqlite3_changes
+G_DB_FN_ERRMSG           = 74144        ; sqlite3_errmsg
+G_DB_STMT_TMP            = 74152        ; temp dq for out ptr (open/prepare)
+G_VARS_BASE              = 74168        ; dynamic user globals start here
 
 ; Target ControlMeta entry (32 bytes each in G_CTRL_TABLE)
 CMETA_SIZE               = 32

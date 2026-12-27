@@ -66,6 +66,7 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'gallery', label: 'Visual Component Guide', group: 'Components' },
   { id: 'controls', label: 'All 24 Controls Reference', group: 'Components' },
   { id: 'script', label: 'Types, Null Safety & Modules', group: 'Scripting' },
+  { id: 'database', label: 'Room Database (SQLite3)', group: 'Windows APIs' },
   { id: 'ffi-dialogs', label: 'Dialogs & C FFI', group: 'Windows APIs' },
   { id: 'daemons-uac', label: 'Daemons, Services & UAC', group: 'Windows APIs' },
   { id: 'cli', label: 'CLI Flags & Signing', group: 'Compiler' },

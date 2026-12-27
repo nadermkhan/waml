@@ -3057,7 +3057,7 @@ parse_primary:
 ;   daemon.removeTray(), daemon.log(path, line), daemon.install(name, disp), daemon.uninstall(name)
 .chk_daemon_mod:
     ident_is r12, r13, js_daemon
-    jz .chk_ns_call
+    jz .chk_db_mod
     call advance_tok            ; consume '.'
     call peek_tok
     cmp edx, TOK_IDENT
@@ -3286,6 +3286,8 @@ parse_primary:
     mov dword [last_expr_type], VAL_BOOL
     mov dword [last_expr_nullable], 0
     jmp .done
+
+include 'db_parser.inc'
 
 ; Namespaced Module Function Call: ns.fnName(args...)
 .chk_ns_call:
@@ -4609,6 +4611,8 @@ parse_stmt:
     ident_is r12, r13, js_uac
     jnz .fb_do_expr
     ident_is r12, r13, js_daemon
+    jnz .fb_do_expr
+    ident_is r12, r13, js_db
     jnz .fb_do_expr
     ; Namespaced module statement call (e.g. math.logIt(...))
     mov rsi, r12
@@ -6671,6 +6675,35 @@ js_notify        db 'notify', 0
 js_removeTray    db 'removeTray', 0
 js_install       db 'install', 0
 js_uninstall     db 'uninstall', 0
+js_db            db 'db', 0
+js_exec          db 'exec', 0
+js_table         db 'table', 0
+js_insert        db 'insert', 0
+js_findAll       db 'findAll', 0
+js_findById      db 'findById', 0
+js_deleteById    db 'deleteById', 0
+js_count         db 'count', 0
+js_query         db 'query', 0
+js_queryInt      db 'queryInt', 0
+js_queryText     db 'queryText', 0
+js_prepare       db 'prepare', 0
+js_bindInt       db 'bindInt', 0
+js_bindText      db 'bindText', 0
+js_bindNull      db 'bindNull', 0
+js_step          db 'step', 0
+js_colInt        db 'colInt', 0
+js_colText       db 'colText', 0
+js_colCount      db 'colCount', 0
+js_finalize      db 'finalize', 0
+js_begin         db 'begin', 0
+js_commit        db 'commit', 0
+js_rollback      db 'rollback', 0
+js_lastId        db 'lastId', 0
+js_changes       db 'changes', 0
+js_version       db 'version', 0
+js_setVersion    db 'setVersion', 0
+js_getText       db 'getText', 0
+js_getInt        db 'getInt', 0
 
 ty_int           db 'int', 0
 ty_number        db 'number', 0

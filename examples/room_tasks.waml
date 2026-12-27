@@ -1,0 +1,78 @@
+<!-- Persistent Room-Backed To-Do Manager (winsqlite3.dll / ACID SQLite3) -->
+<window title="Waml Room Tasks" width=460 height=380 onload="loadTasks()">
+  <div>
+    <label>New task (saved to waml_tasks.db):</label>
+    <row>
+      <input id="taskIn" value="" />
+      <button id="btnAdd" onclick="addTask()">Add</button>
+    </row>
+    <listbox id="tasks" onchange="onSelect()" />
+    <row>
+      <button onclick="removeTask()">Delete Selected</button>
+      <button onclick="refreshCount()">Count</button>
+      <button onclick="close()">Quit</button>
+    </row>
+  </div>
+  <statusbar id="sb">Room SQLite3 ready</statusbar>
+</window>
+
+<script>
+let rowIds: array = [];
+
+function initDb() {
+    db.open("waml_tasks.db");
+    db.table("tasks", "id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL");
+    if (db.version() == 0) {
+        db.setVersion(1);
+    }
+}
+
+function loadTasks() {
+    initDb();
+    tasks.clear();
+    rowIds.clear();
+    let stmt: int = db.prepare("SELECT id, title FROM tasks ORDER BY id ASC;");
+    while (db.step(stmt) == 1) {
+        rowIds.push(db.colInt(stmt, 0));
+        tasks.add(db.colText(stmt, 1));
+    }
+    db.finalize(stmt);
+    sb.text = "Loaded " + db.count("tasks") + " task(s) from waml_tasks.db (schema v" + db.version() + ")";
+}
+
+function addTask() {
+    let t: string = taskIn.value;
+    if (t.length == 0) {
+        beep();
+        return;
+    }
+    let row: map = {};
+    row.set("title", t);
+    db.insert("tasks", row);
+    taskIn.value = "";
+    loadTasks();
+    taskIn.focus();
+}
+
+function onSelect() {
+    let idx: int = tasks.index;
+    if (idx >= 0) {
+        sb.text = "Selected DB row id=" + rowIds[idx];
+    }
+}
+
+function removeTask() {
+    let idx: int = tasks.index;
+    if (idx < 0) {
+        warn("Select a task to delete.", "Waml Room Tasks");
+        return;
+    }
+    let id: int = rowIds[idx];
+    db.deleteById("tasks", id);
+    loadTasks();
+}
+
+function refreshCount() {
+    info("Total saved tasks: " + db.count("tasks") + " (schema v" + db.version() + ")", "Room DB");
+}
+</script>

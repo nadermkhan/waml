@@ -26,6 +26,8 @@ if ($LASTEXITCODE -ne 0) { throw "Native v2_test failed with exit code $LASTEXIT
 if ($LASTEXITCODE -ne 0) { throw "Native ffi_test failed with exit code $LASTEXITCODE" }
 & .\build\unicode_ns_test.exe
 if ($LASTEXITCODE -ne 0) { throw "Native unicode_ns_test failed with exit code $LASTEXITCODE" }
+& .\build\db_test.exe
+if ($LASTEXITCODE -ne 0) { throw "Native db_test failed with exit code $LASTEXITCODE" }
 Remove-Item -ErrorAction SilentlyContinue _waml_tmp_test.txt, _waml_big_test.txt, _waml_*_test.txt
 
 Write-Host "==> Build & verification succeeded!" -ForegroundColor Green

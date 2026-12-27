@@ -535,6 +535,78 @@ export default function App() {
             </div>
           </article>
 
+          {/* Room SQLite3 Database */}
+          <article id="database" className="doc-section">
+            <p className="step-kicker">Persistence · Windows built-in winsqlite3.dll</p>
+            <h2>Room-Style Embedded SQLite3 Database (<code>db.*</code>)</h2>
+            <p className="section-intro">
+              Store structured app data with real ACID SQLite3 (WAL mode, foreign keys, transactions, schema migration
+              versioning, and SQL-injection-safe parameterized queries) — zero extra DLLs bundled.
+            </p>
+            <div className="two-col">
+              <div className="panel">
+                <h3>Room-Style CRUD &amp; Migrations</h3>
+                <ul>
+                  <li>
+                    <code>db.open(path)</code> / <code>db.close()</code> (supports <code>&quot;:memory:&quot;</code>)
+                  </li>
+                  <li>
+                    <code>db.table(name, schema)</code> creates tables with <code>IF NOT EXISTS</code>
+                  </li>
+                  <li>
+                    <code>db.insert(table, rowMap)</code> binds values safely via <code>sqlite3_bind_text</code>
+                  </li>
+                  <li>
+                    <code>db.findAll(table)</code>, <code>db.findById(table, id)</code>,{' '}
+                    <code>db.deleteById(table, id)</code>, <code>db.count(table)</code>
+                  </li>
+                  <li>
+                    <code>db.getText(row, col)</code> &amp; <code>db.getInt(row, col)</code> for typed row reads
+                  </li>
+                  <li>
+                    <code>db.version()</code> / <code>db.setVersion(v)</code> via <code>PRAGMA user_version</code>
+                  </li>
+                </ul>
+              </div>
+              <div className="panel">
+                <h3>Transactions &amp; Prepared Statements</h3>
+                <ul>
+                  <li>
+                    <code>db.begin()</code>, <code>db.commit()</code>, <code>db.rollback()</code>
+                  </li>
+                  <li>
+                    <code>db.prepare(sql)</code>, <code>db.bindInt</code>, <code>db.bindText</code>,{' '}
+                    <code>db.bindNull</code>
+                  </li>
+                  <li>
+                    <code>db.step(stmt)</code> (<code>1</code>=row, <code>0</code>=done, <code>-1</code>=error)
+                  </li>
+                  <li>
+                    <code>db.colInt</code>, <code>db.colText</code>, <code>db.colCount</code>, <code>db.finalize</code>
+                  </li>
+                  <li>
+                    <code>db.query(sql)</code>, <code>db.queryInt(sql)</code>, <code>db.queryText(sql)</code>,{' '}
+                    <code>db.error()</code>
+                  </li>
+                </ul>
+              </div>
+            </div>
+            <CodeBlock
+              label="examples/room_tasks.waml (excerpt)"
+              code={`db.open("waml_tasks.db");
+db.table("tasks", "id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL");
+if (db.version() == 0) { db.setVersion(1); }
+
+let row: map = {};
+row.set("title", "Ship Room DB in Waml");
+let newId: int = db.insert("tasks", row);
+
+let fetched: map = db.findById("tasks", newId);
+console.log(db.getText(fetched, "title"));   // Ship Room DB in Waml
+console.log("Total: " + db.count("tasks"));  // Total: 1`}
+            />
+          </article>
+
           {/* Dialogs & C FFI */}
           <article id="ffi-dialogs" className="doc-section">
             <h2>Native Dialog Suite &amp; C FFI</h2>

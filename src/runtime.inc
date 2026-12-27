@@ -623,6 +623,7 @@ emit_runtime_strings:
     lea rsi, [rt_s_crash_title]
     call rdata_add_zstr
     mov [off_s_crash_title], rax
+    call emit_db_strings
     ret
 
 ; ----------------------------------------------------------------------------
@@ -7144,12 +7145,16 @@ emit_runtime_code:
     call patch_rel32_here
     call emit_epilogue
 
+    call emit_db_runtime
+
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     ret
+
+include 'db_runtime.inc'
 
 ; Runtime constant strings
 rt_s_wndclass    db 'WamlWndClass', 0
