@@ -675,6 +675,12 @@ main:
     mov qword [rsrc_len], 0
     mov qword [fixup_count], 0
     mov qword [data_virt_len], G_VARS_BASE
+    mov qword [peep_rbp_end], -1
+    ; Zero rt_used[0..RT_MAX-1] for Debray et al. runtime code compaction
+    lea rdi, [rt_used]
+    xor eax, eax
+    mov ecx, RT_MAX
+    rep stosb
 
     ; Pipeline (HTML + JS -> Static Safety & Diagnostics -> Native x86-64 PE64):
     ; 1. Emit standard runtime strings into .rdata & initialize default app metadata
@@ -1173,6 +1179,11 @@ lev_row1            rd 64
 ; Codegen / Parser state
 data_virt_len       dq G_VARS_BASE
 rt_offsets          rq RT_MAX
+rt_used             rb RT_MAX
+peep_rbp_end        dq -1
+peep_rbp_off        dd 0
+peep_rbp_reg        db 0
+                    rb 3
 pe_subsystem        dw PE_SUBSYS_GUI
                     dw 0
 has_win             dd 0

@@ -22,6 +22,7 @@ REG_R15 = 15
 
 ; Condition codes for Jcc (0F 80+cc)
 CC_E  = 0x04    ; ZF=1 (==)
+CC_A  = 0x07    ; CF=0 && ZF=0 (unsigned >)
 CC_NE = 0x05    ; ZF=0 (!=)
 CC_L  = 0x0C    ; signed <
 CC_GE = 0x0D    ; signed >=
@@ -179,6 +180,7 @@ data_alloc:
 ; set_rt_entry(rcx = rt_id) -> records current text_len as entry for RT_*
 ; ----------------------------------------------------------------------------
 set_rt_entry:
+    mov qword [peep_rbp_end], -1
     mov rax, [text_len]
     lea r11, [rt_offsets]
     mov [r11 + rcx*8], rax
@@ -205,6 +207,10 @@ emit_call_iat:
 
 ; emit_call_rt(rcx = RT_*)
 emit_call_rt:
+    cmp rcx, RT_MAX
+    jae .ecrt_go
+    mov byte [rt_used + rcx], 1
+.ecrt_go:
     push rcx
     mov al, 0xE8
     call emit_b
@@ -279,6 +285,10 @@ emit_lea_data:
 
 ; emit_lea_rt(cl = reg, rdx = RT_*)
 emit_lea_rt:
+    cmp rdx, RT_MAX
+    jae .elrt_go
+    mov byte [rt_used + rdx], 1
+.elrt_go:
     mov r8d, FIX_RT
     jmp emit_lea_rip
 
@@ -407,6 +417,7 @@ emit_mov_reg_imm64:
 
 ; emit_mov_rbp_reg(ecx = positive_offset, dl = reg) : mov [rbp - off], reg64
 emit_mov_rbp_reg:
+    push rdx
     push rcx
     mov al, dl
     shr al, 3
@@ -420,13 +431,30 @@ emit_mov_rbp_reg:
     shl al, 3
     or al, 0x85
     call emit_b
-    pop rax
+    mov rax, [rsp]
     neg eax
     call emit_d
+    ; Record for McKeeman (1965) store-then-load peephole
+    pop rax
+    mov [peep_rbp_off], eax
+    pop rax
+    mov [peep_rbp_reg], al
+    mov rax, [text_len]
+    mov [peep_rbp_end], rax
     ret
 
 ; emit_mov_reg_rbp(cl = reg, edx = positive_offset) : mov reg64, [rbp - off]
 emit_mov_reg_rbp:
+    ; McKeeman (1965) peephole: elide or register-forward immediately following reload
+    mov rax, [text_len]
+    cmp rax, [peep_rbp_end]
+    jne .mrr_normal
+    cmp edx, [peep_rbp_off]
+    jne .mrr_normal
+    mov dl, [peep_rbp_reg]
+    mov qword [peep_rbp_end], -1
+    jmp emit_mov_reg_reg
+.mrr_normal:
     push rdx
     mov al, cl
     shr al, 3
@@ -641,6 +669,7 @@ emit_jcc_placeholder:
 
 ; patch_rel32_here(rcx = patch_off)
 patch_rel32_here:
+    mov qword [peep_rbp_end], -1
     mov rax, [text_len]
     sub rax, rcx
     sub rax, 4

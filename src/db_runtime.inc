@@ -1303,10 +1303,19 @@ emit_db_runtime:
     mov ecx, 48
     mov dl, REG_RAX
     call emit_mov_rbp_reg
-    mov eax, 0x10408B48         ; mov rax, [rax+16] (entry.used)
+    mov eax, 0x10408B48         ; mov rax, [rax+16] (entry.used: 1=int, 2=str; skip 0=empty, 3=tombstone)
     call emit_d
-    call emit_test_rax_rax
-    mov cl, CC_E
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xC8FF              ; dec rax
+    call emit_w
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xF883
+    call emit_w
+    mov al, 1
+    call emit_b
+    mov cl, CC_A
     call emit_jcc_placeholder
     mov r14, rax                ; -> p1_next
 
@@ -1478,10 +1487,19 @@ emit_db_runtime:
     mov ecx, 48
     mov dl, REG_RAX
     call emit_mov_rbp_reg
-    mov eax, 0x10408B48         ; entry.used
+    mov eax, 0x10408B48         ; entry.used (1=int, 2=str; skip 0=empty, 3=tombstone)
     call emit_d
-    call emit_test_rax_rax
-    mov cl, CC_E
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xC8FF
+    call emit_w
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xF883
+    call emit_w
+    mov al, 1
+    call emit_b
+    mov cl, CC_A
     call emit_jcc_placeholder
     mov r14, rax                ; -> p2_next
 

@@ -478,6 +478,8 @@ RT_DB_GET_TEXT           = 112
 RT_DB_GET_INT            = 113
 RT_STR_FREE              = 114
 RT_WIDE_FREE_IF_HEAP     = 115
+RT_HASH_STR              = 116
+RT_MAP_GROW              = 117
 
 ; Target .data fixed layout
 G_HINST                  = 0

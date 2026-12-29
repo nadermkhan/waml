@@ -14,8 +14,8 @@ Created by **Nader Mahbub Khan**.
 
 | Metric | Value |
 |---|---|
-| Compiler size (`waml.exe`) | `139,264 bytes` (~136 KB, pure FASM x86-64) |
-| Emitted PE64 binary size | `32,256 – 43,520 bytes` across all 17 built-in examples |
+| Compiler size (`waml.exe`) | `151,040 bytes` (~147.5 KB, pure FASM x86-64) |
+| Emitted PE64 binary size | `22,528 – 37,376 bytes` across all 19 built-in examples (Debray et al. runtime compaction) |
 | UI stack | Native Win32 + Common Controls v6 (`ICC_*` 0xFFFF) |
 | Text & file encoding | Full UTF-16LE (`*W`) Win32 GUI + UTF-8 console (`65001`) + arbitrary-size `HeapAlloc` strings |
 | DPI handling | Per-Monitor DPI Awareness v2 + live `WM_DPICHANGED` rescaling |
@@ -167,6 +167,9 @@ See the full searchable diagnostic table on the [documentation site](https://nad
 7. **Saltzer & Schroeder (1975)** — *"The Protection of Information in Computer Systems"* (*Proc. IEEE*, 63(9), 1278–1308). Least-privilege UAC default and `W0110`.
 8. **Motiee, Hawkey & Beznosov (2010)** — *"Do Windows Users Follow the Principle of Least Privilege?"* (SOUPS 2010). Explicit `<button shield>` elevation cues.
 9. **Candea et al. (2004)** — *"Microreboot"* (OSDI 2004) & **Stevens & Rago**, *APUE*. Stateless daemonization, single-instance mutex, `<=50ms` SCM stop polling, and atomic `FILE_APPEND_DATA` logging.
+10. **McKeeman (1965)** — *"Peephole Optimization"* (*Communications of the ACM*, 8(7), 443–444). Immediate store-then-reload elision/register-forwarding and self-move elimination in `src/codegen.inc`.
+11. **Debray et al. (2000)** — *"Compiler Techniques for Code Compaction"* (*ACM TOPLAS*, 22(2), 378–415). Per-binary runtime tree-shaking via `rt_used[RT_MAX]` so optional subsystems (`db.*`, `daemon.*`, `uac.*`, dialogs) are emitted only when called.
+12. **Celis, Larson & Munro (1985)** — *"Robin Hood Hashing"* (FOCS 1985). Informed replacing Waml's fixed 64-slot linear-scan map with an O(1) open-addressed FNV-1a hash map, tombstone deletion, and automatic 2x resizing at 70% load (`src/map_runtime.inc`).
 
 ---
 
@@ -184,9 +187,10 @@ waml/
     runtime.inc         # Native Win32 runtime (ComCtl v6, DPI v2, dialogs, daemons, UAC, crash handler)
     parser.inc          # JS parser, type/null/DOM checks & Win32 glue
     db_parser.inc       # Room-style SQLite3 (db.*) parser bindings
+    map_runtime.inc     # O(1) FNV-1a open-addressed hash map with 2x auto-grow & tombstones
     db_runtime.inc      # winsqlite3.dll runtime (ACID, WAL, migrations, parameterized CRUD)
     pe_emit.inc         # Standalone PE64 emitter (.text, .rdata, .data, .rsrc, .reloc)
-  examples/             # 18 .waml files (17 apps/tests + math_mod.waml) & waml.ico
+  examples/             # 20 .waml files (19 apps/tests + math_mod.waml) & waml.ico
   docs/                 # React + Vite SWC static documentation site (GitHub Pages, SEO/AEO ready)
   build.ps1             # Assembles waml.exe, compiles all examples (--Werror), runs CLI tests
   .github/workflows/    # GitHub Pages deployment workflow for docs/

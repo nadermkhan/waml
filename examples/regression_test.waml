@@ -100,6 +100,22 @@ writeFile("_waml_10kb_uni_test.txt", bigUni);
 let readBack: string = readFile("_waml_10kb_uni_test.txt");
 check(bigUni.length > 10000 && readBack.length == bigUni.length && readBack == bigUni, ">10KB multi-byte UTF-8 file roundtrip exact (len=" + readBack.length + ")");
 
+// 5. Bug #5: O(1) Hash Map with dynamic 2x auto-grow (>64 keys -> 300 keys + delete + re-insert!)
+let bigMap: map = {};
+for (let m: int = 0; m < 300; m++) {
+    bigMap.set("key_" + m, m * 10 + 7);
+}
+check(bigMap.size == 300, "hash map auto-grows cleanly past 64 keys (size == 300)");
+check(bigMap.get("key_0") == 7 && bigMap.get("key_64") == 647 && bigMap.get("key_299") == 2997, "hash map O(1) lookups exact across 300 keys (incl. 65th key_64)");
+for (let d: int = 0; d < 100; d++) {
+    bigMap.delete("key_" + d);
+}
+check(bigMap.size == 200 && !bigMap.has("key_64") && bigMap.has("key_100") && bigMap.get("key_250") == 2507, "hash map tombstone delete preserves probing & decrements size to 200");
+for (let r2: int = 0; r2 < 50; r2++) {
+    bigMap.set("key_" + r2, "reborn_" + r2);
+}
+check(bigMap.size == 250 && db.getText(bigMap, "key_0") == "reborn_0" && db.getText(bigMap, "key_49") == "reborn_49", "hash map tombstone slot reuse with string values works (size == 250)");
+
 console.log("=== Waml Regression Test Summary: " + passed + " passed, " + failed + " failed ===");
 if (failed > 0) {
     exit(1);

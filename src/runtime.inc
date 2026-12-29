@@ -4322,462 +4322,8 @@ emit_runtime_code:
     call emit_epilogue
 
     ; ========================================================================
-    ; 39. RT_MAP_SET(rcx=map, rdx=key, r8=val, r9=vtype_tag: 1=non-str, 2=str)
-    ; ========================================================================
-    mov rcx, RT_MAP_SET
-    call set_rt_entry
-    mov ecx, 0x80
-    call emit_prologue
-    mov ecx, 8
-    mov dl, REG_RCX             ; map = [rbp-8]
-    call emit_mov_rbp_reg
-    mov ecx, 16
-    mov dl, REG_RDX             ; key = [rbp-16]
-    call emit_mov_rbp_reg
-    mov ecx, 24
-    mov dl, REG_R8              ; val = [rbp-24]
-    call emit_mov_rbp_reg
-    mov ecx, 72
-    mov dl, REG_R9              ; vtype_tag = [rbp-72] (1=int/other, 2=heap str)
-    call emit_mov_rbp_reg
-    ; guard map != 0 && key != 0
-    mov cl, REG_RAX
-    mov dl, REG_RCX
-    call emit_mov_reg_reg
-    call emit_test_rax_rax
-    mov cl, CC_E
-    call emit_jcc_placeholder
-    mov r12, rax
-
-    ; If vtype_tag == 2 (VAL_STR), duplicate string value onto heap so scratch overwrites cannot corrupt it!
-    mov cl, REG_RAX
-    mov edx, 72
-    call emit_mov_reg_rbp
-    mov al, 0x48
-    call emit_b
-    mov ax, 0xF883
-    call emit_w
-    mov al, 2
-    call emit_b
-    mov cl, CC_NE
-    call emit_jcc_placeholder
-    push rax
-    mov cl, REG_RCX
-    mov edx, 24
-    call emit_mov_reg_rbp
-    mov rcx, RT_STR_DUP
-    call emit_call_rt
-    mov ecx, 24
-    mov dl, REG_RAX
-    call emit_mov_rbp_reg
-    pop rcx
-    call patch_rel32_here
-
-    ; Pass 1: find existing key -> [rbp-32]=idx, [rbp-40]=first_free_ptr
-    mov ecx, 32
-    xor edx, edx
-    call emit_mov_rbp_q_imm
-    mov ecx, 40
-    xor edx, edx
-    call emit_mov_rbp_q_imm
-
-    mov r13, [text_len]         ; loop_top
-    mov cl, REG_RAX
-    mov edx, 8
-    call emit_mov_reg_rbp       ; map
-    mov eax, 0x08508B48         ; mov rdx, [rax+8] (cap)
-    call emit_d
-    mov cl, REG_RCX
-    mov edx, 32
-    call emit_mov_reg_rbp       ; idx
-    ; cmp rcx, rdx (48 39 D1); jge not_found
-    mov al, 0x48
-    call emit_b
-    mov al, 0x39
-    call emit_b
-    mov al, 0xD1
-    call emit_b
-    mov cl, CC_GE
-    call emit_jcc_placeholder
-    mov r14, rax
-
-    ; entry_ptr = map.entries + idx*24 -> [rbp-48]
-    ; imul rcx, rcx, 24 (48 6B C9 18)
-    mov eax, 0x18C96B48
-    call emit_d
-    mov eax, 0x10508B48         ; mov rdx, [rax+16] (entries)
-    call emit_d
-    mov al, 0x48
-    call emit_b
-    mov al, 0x01
-    call emit_b
-    mov al, 0xCA                ; add rdx, rcx
-    call emit_b
-    mov ecx, 48
-    mov dl, REG_RDX
-    call emit_mov_rbp_reg
-
-    ; check entry.used ([rdx+16])
-    mov eax, 0x10428B48         ; mov rax, [rdx+16]
-    call emit_d
-    call emit_test_rax_rax
-    mov cl, CC_NE
-    call emit_jcc_placeholder
-    mov r15, rax
-    ; Unused slot -> save first_free_ptr if [rbp-40]==0
-    mov cl, REG_RAX
-    mov edx, 40
-    call emit_mov_reg_rbp
-    call emit_test_rax_rax
-    mov cl, CC_NE
-    call emit_jcc_placeholder
-    push rax
-    mov cl, REG_RAX
-    mov edx, 48
-    call emit_mov_reg_rbp
-    mov ecx, 40
-    mov dl, REG_RAX
-    call emit_mov_rbp_reg
-    pop rcx
-    call patch_rel32_here
-    call emit_jmp_placeholder
-    push rax                    ; -> next_idx
-
-    mov rcx, r15
-    call patch_rel32_here
-    ; Used slot -> lstrcmpA(entry.key_ptr, key)
-    mov cl, REG_RAX
-    mov edx, 48
-    call emit_mov_reg_rbp
-    mov al, 0x48
-    call emit_b
-    mov al, 0x8B
-    call emit_b
-    mov al, 0x08                ; mov rcx, [rax] (key_ptr)
-    call emit_b
-    mov cl, REG_RDX
-    mov edx, 16
-    call emit_mov_reg_rbp
-    mov rcx, IMP_lstrcmpA
-    call emit_call_iat
-    mov ax, 0xC085              ; test eax, eax
-    call emit_w
-    mov cl, CC_NE
-    call emit_jcc_placeholder
-    push rax
-    ; Match! If old entry tag == 2 (heap string), free old value before overwriting!
-    mov cl, REG_RAX
-    mov edx, 48
-    call emit_mov_reg_rbp
-    mov eax, 0x10408B48         ; mov rax, [rax+16] (old tag)
-    call emit_d
-    mov al, 0x48
-    call emit_b
-    mov ax, 0xF883
-    call emit_w
-    mov al, 2
-    call emit_b
-    mov cl, CC_NE
-    call emit_jcc_placeholder
-    push rax
-    mov cl, REG_RAX
-    mov edx, 48
-    call emit_mov_reg_rbp
-    mov eax, 0x08488B48         ; mov rcx, [rax+8] (old str ptr)
-    call emit_d
-    mov rcx, RT_STR_FREE
-    call emit_call_rt
-    pop rcx
-    call patch_rel32_here
-    ; Update entry.val = [rbp-24] and entry.tag = [rbp-72] and return!
-    mov cl, REG_RAX
-    mov edx, 48
-    call emit_mov_reg_rbp
-    mov cl, REG_RCX
-    mov edx, 24
-    call emit_mov_reg_rbp
-    mov eax, 0x08488948         ; mov [rax+8], rcx
-    call emit_d
-    mov cl, REG_RCX
-    mov edx, 72
-    call emit_mov_reg_rbp
-    mov eax, 0x10488948         ; mov [rax+16], rcx
-    call emit_d
-    call emit_epilogue
-    pop rcx
-    call patch_rel32_here
-
-    pop rcx
-    call patch_rel32_here       ; next_idx:
-    mov cl, REG_RAX
-    mov edx, 32
-    call emit_mov_reg_rbp
-    mov al, 0x48
-    call emit_b
-    mov al, 0xFF
-    call emit_b
-    mov al, 0xC0
-    call emit_b
-    mov ecx, 32
-    mov dl, REG_RAX
-    call emit_mov_rbp_reg
-    mov rcx, r13
-    call emit_jmp_to
-
-    ; Not found: insert into [rbp-40] if non-zero
-    mov rcx, r14
-    call patch_rel32_here
-    mov cl, REG_RAX
-    mov edx, 40
-    call emit_mov_reg_rbp
-    call emit_test_rax_rax
-    mov cl, CC_E
-    call emit_jcc_placeholder
-    push rax
-    ; Allocate copy of key string: len = lstrlenA(key) + 1 -> [rbp-56]
-    mov cl, REG_RCX
-    mov edx, 16
-    call emit_mov_reg_rbp
-    mov rcx, IMP_lstrlenA
-    call emit_call_iat
-    mov ax, 0xC089
-    call emit_w
-    mov al, 0x48
-    call emit_b
-    mov al, 0xFF
-    call emit_b
-    mov al, 0xC0
-    call emit_b
-    mov ecx, 56
-    mov dl, REG_RAX
-    call emit_mov_rbp_reg
-    mov cl, REG_R8
-    mov dl, REG_RAX
-    call emit_mov_reg_reg
-    mov cl, REG_RCX
-    mov rdx, G_HEAP
-    call emit_mov_reg_data
-    mov cl, REG_RDX
-    mov rdx, 8
-    call emit_mov_reg_imm64
-    mov rcx, IMP_HeapAlloc
-    call emit_call_iat
-    mov ecx, 64                 ; key_copy = [rbp-64]
-    mov dl, REG_RAX
-    call emit_mov_rbp_reg
-    mov cl, REG_RCX
-    mov dl, REG_RAX
-    call emit_mov_reg_reg
-    mov cl, REG_RDX
-    mov edx, 16
-    call emit_mov_reg_rbp
-    mov cl, REG_R8
-    mov edx, 56
-    call emit_mov_reg_rbp
-    mov rcx, IMP_lstrcpynA
-    call emit_call_iat
-    ; Store {key_copy, val, used=1} at slot [rbp-40] and map.count++
-    mov cl, REG_RAX
-    mov edx, 40
-    call emit_mov_reg_rbp
-    mov cl, REG_RCX
-    mov edx, 64
-    call emit_mov_reg_rbp
-    mov al, 0x48
-    call emit_b
-    mov al, 0x89
-    call emit_b
-    mov al, 0x08                ; mov [rax], rcx
-    call emit_b
-    mov cl, REG_RCX
-    mov edx, 24
-    call emit_mov_reg_rbp
-    mov eax, 0x08488948         ; mov [rax+8], rcx
-    call emit_d
-    mov cl, REG_RCX
-    mov edx, 72
-    call emit_mov_reg_rbp       ; vtype_tag (1=non-str, 2=str)
-    mov eax, 0x10488948         ; mov [rax+16], rcx
-    call emit_d
-    mov cl, REG_RAX
-    mov edx, 8
-    call emit_mov_reg_rbp
-    ; inc qword [rax] (48 FF 00)
-    mov al, 0x48
-    call emit_b
-    mov al, 0xFF
-    call emit_b
-    mov al, 0x00
-    call emit_b
-    pop rcx
-    call patch_rel32_here
-    mov rcx, r12
-    call patch_rel32_here
-    call emit_epilogue
-
-    ; ========================================================================
-    ; 40. RT_MAP_GET(rcx=map, rdx=key) -> rax = val or 0
-    ; 41. RT_MAP_HAS(rcx=map, rdx=key) -> rax = 1 or 0
-    ; 42. RT_MAP_DEL(rcx=map, rdx=key)
-    ; ========================================================================
-    ; Emit clean macro for map lookup loop (mode: 0=GET, 1=HAS, 2=DEL)
-    macro emit_map_lookup rt_id, mode {
-        local .top, .nf, .skip
-        mov rcx, rt_id
-        call set_rt_entry
-        mov ecx, 0x60
-        call emit_prologue
-        mov ecx, 8
-        mov dl, REG_RCX
-        call emit_mov_rbp_reg
-        mov ecx, 16
-        mov dl, REG_RDX
-        call emit_mov_rbp_reg
-        mov cl, REG_RAX
-        mov dl, REG_RCX
-        call emit_mov_reg_reg
-        call emit_test_rax_rax
-        mov cl, CC_E
-        call emit_jcc_placeholder
-        mov r12, rax
-        mov ecx, 24
-        xor edx, edx
-        call emit_mov_rbp_q_imm
-        mov r13, [text_len]
-        mov cl, REG_RAX
-        mov edx, 8
-        call emit_mov_reg_rbp
-        mov eax, 0x08508B48
-        call emit_d
-        mov cl, REG_RCX
-        mov edx, 24
-        call emit_mov_reg_rbp
-        mov al, 0x48
-        call emit_b
-        mov al, 0x39
-        call emit_b
-        mov al, 0xD1
-        call emit_b
-        mov cl, CC_GE
-        call emit_jcc_placeholder
-        mov r14, rax
-        mov eax, 0x18C96B48     ; imul rcx, rcx, 24
-        call emit_d
-        mov eax, 0x10508B48     ; entries
-        call emit_d
-        mov al, 0x48
-        call emit_b
-        mov al, 0x01
-        call emit_b
-        mov al, 0xCA
-        call emit_b
-        mov ecx, 32
-        mov dl, REG_RDX
-        call emit_mov_rbp_reg
-        mov eax, 0x10428B48     ; used
-        call emit_d
-        call emit_test_rax_rax
-        mov cl, CC_E
-        call emit_jcc_placeholder
-        mov r15, rax
-        mov cl, REG_RAX
-        mov edx, 32
-        call emit_mov_reg_rbp
-        mov al, 0x48
-        call emit_b
-        mov al, 0x8B
-        call emit_b
-        mov al, 0x08
-        call emit_b
-        mov cl, REG_RDX
-        mov edx, 16
-        call emit_mov_reg_rbp
-        mov rcx, IMP_lstrcmpA
-        call emit_call_iat
-        mov ax, 0xC085
-        call emit_w
-        mov cl, CC_NE
-        call emit_jcc_placeholder
-        push rax
-        if mode = 0
-            mov cl, REG_RAX
-            mov edx, 32
-            call emit_mov_reg_rbp
-            mov eax, 0x08408B48 ; mov rax, [rax+8] (val)
-            call emit_d
-        else if mode = 1
-            mov cl, REG_RAX
-            mov rdx, 1
-            call emit_mov_reg_imm64
-        else
-            ; DEL: HeapFree(entry.key_ptr), entry.used = 0, map.count--
-            mov cl, REG_RAX
-            mov edx, 32
-            call emit_mov_reg_rbp
-            mov al, 0x4C
-            call emit_b
-            mov al, 0x8B
-            call emit_b
-            mov al, 0x00        ; mov r8, [rax]
-            call emit_b
-            mov cl, REG_RCX
-            mov rdx, G_HEAP
-            call emit_mov_reg_data
-            mov cl, REG_RDX
-            xor rdx, rdx
-            call emit_mov_reg_imm64
-            mov rcx, IMP_HeapFree
-            call emit_call_iat
-            mov cl, REG_RAX
-            mov edx, 32
-            call emit_mov_reg_rbp
-            mov cl, REG_RCX
-            xor rdx, rdx
-            call emit_mov_reg_imm64
-            mov eax, 0x10488948 ; entry.used = 0
-            call emit_d
-            mov cl, REG_RAX
-            mov edx, 8
-            call emit_mov_reg_rbp
-            mov al, 0x48
-            call emit_b
-            mov al, 0xFF
-            call emit_b
-            mov al, 0x08        ; dec qword [rax]
-            call emit_b
-        end if
-        call emit_epilogue
-        pop rcx
-        call patch_rel32_here
-        mov rcx, r15
-        call patch_rel32_here
-        mov cl, REG_RAX
-        mov edx, 24
-        call emit_mov_reg_rbp
-        mov al, 0x48
-        call emit_b
-        mov al, 0xFF
-        call emit_b
-        mov al, 0xC0
-        call emit_b
-        mov ecx, 24
-        mov dl, REG_RAX
-        call emit_mov_rbp_reg
-        mov rcx, r13
-        call emit_jmp_to
-        mov rcx, r14
-        call patch_rel32_here
-        mov rcx, r12
-        call patch_rel32_here
-        mov cl, REG_RAX
-        xor rdx, rdx
-        call emit_mov_reg_imm64
-        call emit_epilogue
-    }
-
-    emit_map_lookup RT_MAP_GET, 0
-    emit_map_lookup RT_MAP_HAS, 1
-    emit_map_lookup RT_MAP_DEL, 2
+    ; 39..42 + 116..117. O(1) FNV-1a Hash Map with 2x Dynamic Resizing (src/map_runtime.inc)
+    call emit_map_runtime
 
     ; 55..58. RT_MEM_READ8 / WRITE8 / READ64 / WRITE64 (pure PIC blobs)
     mov rcx, RT_MEM_READ8
@@ -4972,6 +4518,8 @@ emit_runtime_code:
     call emit_epilogue
 
     ; ========================================================================
+    cmp byte [rt_used + RT_PROMPT_DLG], 0
+    je .skip_rt_prompt
     ; 60. RT_PROMPT_DLG(rcx=msg, rdx=default, r8=title) -> scratch string (or "")
     ; Native DPI-scaled modal Win32 InputBox!
     ; ========================================================================
@@ -5529,6 +5077,9 @@ emit_runtime_code:
     call emit_epilogue
 
     ; ========================================================================
+.skip_rt_prompt:
+    cmp byte [rt_used + RT_PICK_FOLDER_DLG], 0
+    je .skip_rt_folder
     ; 62. RT_PICK_FOLDER_DLG(rcx = title) -> scratch path (or "")
     ; ========================================================================
     mov rcx, RT_PICK_FOLDER_DLG
@@ -5616,6 +5167,9 @@ emit_runtime_code:
     call emit_epilogue
 
     ; ========================================================================
+.skip_rt_folder:
+    cmp byte [rt_used + RT_PICK_FONT_DLG], 0
+    je .skip_rt_font
     ; 63. RT_PICK_FONT_DLG() -> scratch font family name (or "")
     ; ========================================================================
     mov rcx, RT_PICK_FONT_DLG
@@ -5694,6 +5248,9 @@ emit_runtime_code:
     call emit_epilogue
 
     ; ========================================================================
+.skip_rt_font:
+    cmp byte [rt_used + RT_PRINT_DLG], 0
+    je .skip_rt_print
     ; 64. RT_PRINT_DLG() -> 1 if Print clicked, 0 if cancelled
     ; ========================================================================
     mov rcx, RT_PRINT_DLG
@@ -5732,6 +5289,9 @@ emit_runtime_code:
     call emit_epilogue
 
     ; ========================================================================
+.skip_rt_print:
+    cmp byte [rt_used + RT_ABOUT_DLG], 0
+    je .skip_rt_about
     ; 65. RT_ABOUT_DLG(rcx = title, rdx = extra) -> ShellAboutW
     ; ========================================================================
     mov rcx, RT_ABOUT_DLG
@@ -5768,6 +5328,7 @@ emit_runtime_code:
     call emit_epilogue
 
     ; ========================================================================
+.skip_rt_about:
     ; 66. RT_FFI_RESOLVE(rcx = dll_name, rdx = sym_name) -> FARPROC (or 0)
     ; ========================================================================
     mov rcx, RT_FFI_RESOLVE
@@ -5796,6 +5357,11 @@ emit_runtime_code:
     call emit_epilogue
 
     ; ========================================================================
+    mov al, [rt_used + RT_UAC_IS_ELEVATED]
+    or  al, [rt_used + RT_UAC_ELEVATE]
+    or  al, [rt_used + RT_UAC_RUNAS]
+    test al, al
+    jz .skip_rt_uac
     ; 67. RT_UAC_IS_ELEVATED() -> 1 if process token is elevated, else 0
     ; ========================================================================
     mov rcx, RT_UAC_IS_ELEVATED
@@ -5965,6 +5531,19 @@ emit_runtime_code:
     call emit_epilogue
 
     ; ========================================================================
+.skip_rt_uac:
+    mov al, byte [has_daemon]
+    or  al, [rt_used + RT_DAEMON_SINGLE]
+    or  al, [rt_used + RT_DAEMON_TRAY_ADD]
+    or  al, [rt_used + RT_DAEMON_NOTIFY]
+    or  al, [rt_used + RT_DAEMON_TRAY_DEL]
+    or  al, [rt_used + RT_DAEMON_LOG]
+    or  al, [rt_used + RT_DAEMON_INSTALL]
+    or  al, [rt_used + RT_DAEMON_UNINSTALL]
+    or  al, [rt_used + RT_DAEMON_RUN]
+    or  al, [rt_used + RT_SVC_ENTRY]
+    test al, al
+    jz .skip_rt_daemon
     ; 70. RT_DAEMON_SINGLE(rcx = mutexName) -> 1 if sole instance, 0 if duplicate
     ; ========================================================================
     mov rcx, RT_DAEMON_SINGLE
@@ -6980,6 +6559,7 @@ emit_runtime_code:
     call emit_epilogue
 
     ; ========================================================================
+.skip_rt_daemon:
     ; 82. RT_UTF8_TO_WIDE(rcx = utf8_ptr) -> rax = UTF-16LE ptr in 4x8KB ring (0 if NULL)
     ; ========================================================================
     ; 82. RT_UTF8_TO_WIDE(rcx = utf8_ptr) -> rax = UTF-16LE ptr (dynamic >4KB!)
@@ -7479,7 +7059,18 @@ emit_runtime_code:
     call patch_rel32_here
     call emit_epilogue
 
+    ; Debray et al. (2000) compaction: emit SQLite3 Room runtime ONLY if db.* is used!
+    xor eax, eax
+    mov rcx, RT_DB_INIT
+.chk_db_used:
+    or al, [rt_used + rcx]
+    inc rcx
+    cmp rcx, RT_DB_GET_INT
+    jbe .chk_db_used
+    test al, al
+    jz .skip_rt_db
     call emit_db_runtime
+.skip_rt_db:
 
     pop r15
     pop r14
@@ -7488,6 +7079,7 @@ emit_runtime_code:
     pop rbx
     ret
 
+include 'map_runtime.inc'
 include 'db_runtime.inc'
 
 ; Runtime constant strings
