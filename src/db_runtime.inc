@@ -1182,13 +1182,16 @@ emit_db_runtime:
 
     pop rcx                     ; end_cols
     call patch_rel32_here
-    ; rows.push(rowMap)
+    ; rows.push(rowMap) (tag 6 = map)
     mov cl, REG_RCX
     mov edx, 16
     call emit_mov_reg_rbp
     mov cl, REG_RDX
     mov edx, 32
     call emit_mov_reg_rbp
+    mov cl, REG_R8
+    mov rdx, 6
+    call emit_mov_reg_imm64
     mov rcx, RT_ARR_PUSH
     call emit_call_rt
     mov rcx, r13

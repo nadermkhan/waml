@@ -132,22 +132,22 @@ emit_map_runtime:
     mov ecx, 64
     mov dl, REG_RAX
     call emit_mov_rbp_reg
-    ; Check tag == 1 || tag == 2: (tag - 1) <= 1
+    ; Check active tag: skip empty (0) or tombstone (3)
     mov eax, 0x10408B48         ; mov rax, [rax+16]
     call emit_d
-    mov al, 0x48
-    call emit_b
-    mov ax, 0xC8FF              ; dec rax
-    call emit_w
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r14, rax                ; -> grow_next (empty)
     mov al, 0x48
     call emit_b
     mov ax, 0xF883
     call emit_w
-    mov al, 1
+    mov al, 3
     call emit_b
-    mov cl, CC_A
+    mov cl, CC_E
     call emit_jcc_placeholder
-    mov r14, rax                ; -> grow_next (skip empty=0 or tombstone=3)
+    push rax                    ; -> grow_next_tomb (tombstone)
 
     ; slot = RT_HASH_STR(oldEntry.key) & mask -> [rbp-72]
     mov cl, REG_RAX
@@ -234,6 +234,8 @@ emit_map_runtime:
     mov eax, 0x10428948         ; mov [rdx+16], rax
     call emit_d
 
+    pop rcx                     ; grow_next_tomb
+    call patch_rel32_here
     mov rcx, r14                ; grow_next
     call patch_rel32_here
     mov cl, REG_RAX

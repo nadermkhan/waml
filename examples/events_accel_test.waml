@@ -1,0 +1,89 @@
+<window title="WamlEventsAccelTest" width=420 height=260 onload="runTests()" onunload="onUnload()">
+    <menu title="&File">
+        <item title="Save" shortcut="Ctrl+S" onclick="onSaveShortcut()" />
+        <item title="Open" shortcut="Ctrl+Shift+O" onclick="onOpenShortcut()" />
+    </menu>
+    <input id="box" x=16 y=16 w=380 h=26 oninput="onBoxInput()" />
+    <listbox id="list" x=16 y=52 w=180 h=120 ondblclick="onListDbl()">
+        <option>Alpha</option>
+        <option>Beta</option>
+    </listbox>
+    <table id="grid" x=210 y=52 w=186 h=120 ondblclick="onGridDbl()">
+        <option>Row1</option>
+    </table>
+</window>
+
+<script>
+extern "user32.dll" function FindWindowA(cls: string, title: string): int;
+extern "user32.dll" function SendMessageW(hwnd: int, msg: int, wp: int, lp: int): int;
+extern "user32.dll" function SendMessageLP(hwnd: int, msg: int, wp: int, lp: ptr): int as "SendMessageW";
+extern "user32.dll" function PostMessageW(hwnd: int, msg: int, wp: int, lp: int): int;
+
+let active: int = 0;
+let trace: string = "";
+
+function onBoxInput() {
+    if (active == 1) {
+        trace = trace + "|INPUT:" + box.text;
+    }
+}
+
+function onListDbl() {
+    if (active == 1) {
+        trace = trace + "|LIST_DBL";
+    }
+}
+
+function onGridDbl() {
+    if (active == 1) {
+        trace = trace + "|GRID_DBL";
+    }
+}
+
+function onSaveShortcut() {
+    if (active == 1) {
+        trace = trace + "|ACCEL_SAVE";
+    }
+}
+
+function onOpenShortcut() {
+    if (active == 1) {
+        trace = trace + "|ACCEL_OPEN";
+    }
+}
+
+function onUnload() {
+    writeFile("_waml_events_accel_e2e.txt", trace);
+}
+
+function runTests() {
+    active = 1;
+    trace = "START";
+    let hwnd: int = FindWindowA("WamlWndClass", "WamlEventsAccelTest");
+
+    // 1. Trigger EN_CHANGE (0x0300) on <input id="box"> (control id 1000) via real SetWindowTextW -> box.text!
+    box.text = "typed";
+    if (list.index < 0) {
+        // ensure list/grid refs exist cleanly
+        list.index = 0;
+    }
+
+    // 2. Trigger LBN_DBLCLK (2) on <listbox id="list"> (control id 1001)
+    SendMessageW(hwnd, 273, (2 * 65536) + 1001, 0);
+
+    // 3. Trigger NM_DBLCLK (-3) via WM_NOTIFY (78) on <table id="grid"> (control id 1002)
+    let nmhdr: ptr = mem.alloc(24);
+    mem.write64(nmhdr, 0, 0);
+    mem.write64(nmhdr, 8, 1002);
+    mem.write64(nmhdr, 16, -3);
+    SendMessageLP(hwnd, 78, 1002, nmhdr);
+    mem.free(nmhdr);
+
+    // 4. Trigger accelerator commands 2000 (Ctrl+S) and 2001 (Ctrl+Shift+O) with HIWORD=1
+    SendMessageW(hwnd, 273, 65536 + 2000, 0);
+    SendMessageW(hwnd, 273, 65536 + 2001, 0);
+
+    active = 2;
+    PostMessageW(hwnd, 16, 0, 0);
+}
+</script>

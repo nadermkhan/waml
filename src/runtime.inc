@@ -405,7 +405,7 @@ rt_arr_get_blob:
     ret
 rt_arr_get_blob_end:
 
-; Pure blob: RT_ARR_SET(rcx=arr, rdx=idx, r8=val)
+; Pure blob: RT_ARR_SET(rcx=arr, rdx=idx, r8=val, r9=tag)
 rt_arr_set_blob:
     test rcx, rcx
     jz .done
@@ -413,8 +413,12 @@ rt_arr_set_blob:
     jl .done
     cmp rdx, [rcx]
     jge .done
-    mov r9, [rcx + 16]
-    mov [r9 + rdx*8], r8
+    mov r10, [rcx + 16]
+    mov [r10 + rdx*8], r8
+    mov r10, [rcx + 24]
+    test r10, r10
+    jz .done
+    mov [r10 + rdx], r9b
 .done:
     ret
 rt_arr_set_blob_end:
@@ -1334,6 +1338,11 @@ emit_runtime_code:
     ; Create menu bar, child controls, run win init { ... }, and start timers
     mov rcx, RT_CREATE_MENUS
     call emit_call_rt
+    cmp dword [accel_count], 0
+    je .cmw_no_accel
+    mov rcx, RT_CREATE_ACCEL
+    call emit_call_rt
+.cmw_no_accel:
     mov rcx, RT_CREATE_CONTROLS
     call emit_call_rt
     mov rcx, RT_WIN_INIT
@@ -1397,6 +1406,39 @@ emit_runtime_code:
     mov cl, CC_LE
     call emit_jcc_placeholder
     mov r13, rax
+    ; Keyboard accelerators (Ctrl+S, etc.) — emitted ONLY when <item shortcut="..."> is used
+    cmp dword [accel_count], 0
+    je .ml_no_accel
+    mov cl, REG_RAX
+    mov rdx, G_HACCEL
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r14, rax
+    mov cl, REG_RCX
+    mov rdx, G_HWND
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    mov rdx, G_HACCEL
+    call emit_mov_reg_data
+    mov cl, REG_R8
+    mov edx, 0x30
+    call emit_lea_rbp
+    mov rcx, IMP_TranslateAcceleratorW
+    call emit_call_iat
+    mov ax, 0xC085
+    call emit_w
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    push rax
+    mov rcx, r12
+    call emit_jmp_to
+    pop rcx
+    call patch_rel32_here
+    mov rcx, r14
+    call patch_rel32_here
+.ml_no_accel:
     mov cl, REG_RCX
     mov edx, 0x30
     call emit_lea_rbp
@@ -4452,7 +4494,7 @@ emit_runtime_code:
     mov rdx, 8
     call emit_mov_reg_imm64
     mov cl, REG_R8
-    mov rdx, 24
+    mov rdx, 32
     call emit_mov_reg_imm64
     mov rcx, IMP_HeapAlloc
     call emit_call_iat
@@ -4486,23 +4528,43 @@ emit_runtime_code:
     call emit_d
     mov eax, 0x10418948         ; mov [rcx+16], rax
     call emit_d
+    ; Allocate parallel 1-byte tag array (16 bytes, zero-init) -> [hdr+24]
+    mov cl, REG_RCX
+    mov rdx, G_HEAP
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    mov rdx, 8
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    mov rdx, 16
+    call emit_mov_reg_imm64
+    mov rcx, IMP_HeapAlloc
+    call emit_call_iat
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov eax, 0x18418948         ; mov [rcx+24], rax
+    call emit_d
     mov cl, REG_RAX
     mov dl, REG_RCX
     call emit_mov_reg_reg
     call emit_epilogue
 
     ; ========================================================================
-    ; 37. RT_ARR_PUSH(rcx=arr, rdx=val) -> rax = new count (auto-grows 2x!)
+    ; 37. RT_ARR_PUSH(rcx=arr, rdx=val, r8=tag) -> rax = new count (auto-grows 2x!)
     ; ========================================================================
     mov rcx, RT_ARR_PUSH
     call set_rt_entry
-    mov ecx, 0x60
+    mov ecx, 0x70
     call emit_prologue
     mov ecx, 8
     mov dl, REG_RCX
     call emit_mov_rbp_reg
     mov ecx, 16
     mov dl, REG_RDX
+    call emit_mov_rbp_reg
+    mov ecx, 40
+    mov dl, REG_R8              ; [rbp-40] = tag (1=int, 2=str, 4=bool, 5=arr, 6=map, 7=null)
     call emit_mov_rbp_reg
     mov cl, REG_RAX
     mov dl, REG_RCX
@@ -4593,7 +4655,45 @@ emit_runtime_code:
     call emit_mov_reg_imm64
     mov rcx, IMP_HeapFree
     call emit_call_iat
-    ; arr.cap = new_cap, arr.data = new_buf
+    ; Grow tag array: new_tags = HeapAlloc(G_HEAP, 8, new_cap) -> [rbp-48]
+    mov cl, REG_RCX
+    mov rdx, G_HEAP
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    mov rdx, 8
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov rcx, IMP_HeapAlloc
+    call emit_call_iat
+    mov ecx, 48
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RAX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov eax, 0x18508B48         ; mov rdx, [rax+24] (old tags)
+    call emit_d
+    mov al, 0x4C
+    call emit_b
+    mov al, 0x8B
+    call emit_b
+    mov al, 0x00                ; mov r8, [rax] (count)
+    call emit_b
+    mov rcx, RT_MEM_COPY
+    call emit_call_rt
+    mov cl, REG_RAX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov eax, 0x18488B48         ; mov rcx, [rax+24]
+    call emit_d
+    mov rcx, RT_STR_FREE
+    call emit_call_rt
+    ; arr.cap = new_cap, arr.data = new_buf, arr.tags = new_tags
     mov cl, REG_RAX
     mov edx, 8
     call emit_mov_reg_rbp
@@ -4607,11 +4707,16 @@ emit_runtime_code:
     call emit_mov_reg_rbp
     mov eax, 0x10488948         ; mov [rax+16], rcx
     call emit_d
+    mov cl, REG_RCX
+    mov edx, 48
+    call emit_mov_reg_rbp
+    mov eax, 0x18488948         ; mov [rax+24], rcx
+    call emit_d
 
     mov rcx, r13
     call patch_rel32_here
 
-    ; Store arr.data[arr.count] = val; arr.count++
+    ; Store arr.data[arr.count] = val; arr.tags[arr.count] = byte tag; arr.count++
     mov cl, REG_RAX
     mov edx, 8
     call emit_mov_reg_rbp
@@ -4628,6 +4733,15 @@ emit_runtime_code:
     call emit_mov_reg_rbp       ; r8 = val
     ; mov [rdx + rcx*8], r8 (4C 89 04 CA)
     mov eax, 0xCA04894C
+    call emit_d
+    ; arr.tags[count] = byte [rbp-40]
+    mov eax, 0x18508B48         ; mov rdx, [rax+24] (tags)
+    call emit_d
+    mov cl, REG_R8
+    mov edx, 40
+    call emit_mov_reg_rbp       ; r8b = tag
+    ; mov [rdx + rcx], r8b (44 88 04 0A)
+    mov eax, 0x0A048844
     call emit_d
     ; inc rcx; mov [rax], rcx; mov rax, rcx
     mov al, 0x48
@@ -7452,7 +7566,7 @@ emit_runtime_code:
     call patch_rel32_here
     call emit_epilogue
 
-    ; Debray et al. (2000) compaction: emit SQLite3 Room runtime ONLY if db.* is used!
+    ; Debray et al. (2000) compaction: emit optional subsystems ONLY when called!
     xor eax, eax
     mov rcx, RT_DB_INIT
 .chk_db_used:
@@ -7465,6 +7579,42 @@ emit_runtime_code:
     call emit_db_runtime
 .skip_rt_db:
 
+    xor eax, eax
+    mov rcx, RT_STR_TRIM
+.chk_str_used:
+    or al, [rt_used + rcx]
+    inc rcx
+    cmp rcx, RT_STR_SPLIT
+    jbe .chk_str_used
+    test al, al
+    jz .skip_rt_str
+    call emit_str_runtime
+.skip_rt_str:
+
+    xor eax, eax
+    mov rcx, RT_JSON_PARSE_OBJ
+.chk_json_used:
+    or al, [rt_used + rcx]
+    inc rcx
+    cmp rcx, RT_JSON_GET_ARR
+    jbe .chk_json_used
+    test al, al
+    jz .skip_rt_json
+    call emit_json_runtime
+.skip_rt_json:
+
+    xor eax, eax
+    mov rcx, RT_HTTP_INIT
+.chk_http_used:
+    or al, [rt_used + rcx]
+    inc rcx
+    cmp rcx, RT_HTTP_CLR_HDR
+    jbe .chk_http_used
+    test al, al
+    jz .skip_rt_http
+    call emit_http_runtime
+.skip_rt_http:
+
     pop r15
     pop r14
     pop r13
@@ -7474,6 +7624,9 @@ emit_runtime_code:
 
 include 'map_runtime.inc'
 include 'db_runtime.inc'
+include 'str_runtime.inc'
+include 'json_runtime.inc'
+include 'http_runtime.inc'
 
 ; Runtime constant strings
 rt_s_wndclass    db 'WamlWndClass', 0

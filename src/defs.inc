@@ -19,7 +19,7 @@ MENU_CAP        = 16            ; 16 top-level menus
 MITEM_CAP       = 128           ; 128 menu items
 INITOP_CAP      = 512           ; 512 declarative HTML init ops (options, tips, values)
 SCRIPT_CAP      = 128           ; 128 <script> / imported module blocks
-RT_MAX          = 128           ; 128 runtime entry points
+RT_MAX          = 192           ; 192 runtime entry points
 
 ; Token structure (40 bytes -> exact source span tracking!)
 TOK_SIZE        = 40
@@ -60,8 +60,8 @@ SYM.decl_off    = 44            ; dd (byte offset in src_buf of declaration)
 SYM.is_nullable = 48            ; dd (1 if declared T?, can hold null)
 SYM.str_buf_off = 56            ; dq (backing 4KB buffer offset for nullable string?)
 
-; Control structure (112 bytes)
-CTRL_SIZE       = 112
+; Control structure (128 bytes)
+CTRL_SIZE       = 128
 CTRL.name_ptr   = 0             ; dq (id="..." name, or 0 if anonymous)
 CTRL.name_len   = 8             ; dq
 CTRL.kind       = 16            ; dd (CTRL_LBL..CTRL_HOTKEY)
@@ -79,6 +79,12 @@ CTRL.ev_ptr     = 64            ; dq (inline JS event handler string)
 CTRL.ev_len     = 72            ; dq
 CTRL.ev_src_off = 80            ; dd (byte offset in src_buf of event attr value)
 CTRL.src_span   = 84            ; dd (byte length of tag name)
+CTRL.ev2_ptr    = 88            ; dq (secondary handler: ondblclick)
+CTRL.ev2_len    = 96            ; dq
+CTRL.ev2_src_off = 104          ; dd
+CTRL.ev2_handler_off = 108      ; dd
+CTRL.has_ev2    = 112           ; dd (1 if ondblclick present)
+CTRL.ev_is_input = 116          ; dd (1 if oninput present on edit/textarea)
 
 ; Function structure (80 bytes — supports typed parameters & return types!)
 FN_SIZE         = 80
@@ -123,6 +129,8 @@ MITEM.has_handler = 20          ; dd
 MITEM.ev_ptr      = 24          ; dq
 MITEM.ev_len      = 32          ; dq
 MITEM.ev_src_off  = 40          ; dd
+MITEM.accel_fvirt = 44          ; dw (Win32 ACCEL fVirt flags, 0 = none)
+MITEM.accel_key   = 46          ; dw (Win32 ACCEL virtual key code)
 
 ; Declarative HTML InitOp structure (32 bytes)
 INITOP_SIZE     = 32
@@ -317,53 +325,55 @@ IMP_SetMenu              = 59
 IMP_GetScrollPos         = 60
 IMP_SetScrollPos         = 61
 IMP_SetScrollRange       = 62
-IMP_GetKeyState          = 63
+IMP_GetKeyState             = 63
+IMP_CreateAcceleratorTableW = 64
+IMP_TranslateAcceleratorW   = 65
 
-; gdi32.dll (64..68)
-IMP_CreateFontA          = 64
-IMP_DeleteObject         = 65
-IMP_GetDeviceCaps        = 66
-IMP_SetBkMode            = 67
-IMP_GetStockObject       = 68
+; gdi32.dll (66..70)
+IMP_CreateFontA          = 66
+IMP_DeleteObject         = 67
+IMP_GetDeviceCaps        = 68
+IMP_SetBkMode            = 69
+IMP_GetStockObject       = 70
 
-; comctl32.dll (69)
-IMP_InitCommonControlsEx = 69
+; comctl32.dll (71)
+IMP_InitCommonControlsEx = 71
 
-; shell32.dll (70..77)
-IMP_ShellExecuteW        = 70
-IMP_SHBrowseForFolderA   = 71
-IMP_SHGetPathFromIDListA = 72
-IMP_ShellAboutW          = 73
-IMP_Shell_NotifyIconA    = 74
-IMP_DragAcceptFiles      = 75
-IMP_DragQueryFileW       = 76
-IMP_DragFinish           = 77
+; shell32.dll (72..79)
+IMP_ShellExecuteW        = 72
+IMP_SHBrowseForFolderA   = 73
+IMP_SHGetPathFromIDListA = 74
+IMP_ShellAboutW          = 75
+IMP_Shell_NotifyIconA    = 76
+IMP_DragAcceptFiles      = 77
+IMP_DragQueryFileW       = 78
+IMP_DragFinish           = 79
 
-; comdlg32.dll (78..82)
-IMP_GetOpenFileNameA     = 78
-IMP_GetSaveFileNameA     = 79
-IMP_ChooseColorA         = 80
-IMP_ChooseFontA          = 81
-IMP_PrintDlgA            = 82
+; comdlg32.dll (80..84)
+IMP_GetOpenFileNameA     = 80
+IMP_GetSaveFileNameA     = 81
+IMP_ChooseColorA         = 82
+IMP_ChooseFontA          = 83
+IMP_PrintDlgA            = 84
 
-; ole32.dll (83)
-IMP_CoTaskMemFree        = 83
+; ole32.dll (85)
+IMP_CoTaskMemFree        = 85
 
-; advapi32.dll (84..93) - UAC Token Inspection & Windows Service Control Manager (SCM)
-IMP_OpenProcessToken            = 84
-IMP_GetTokenInformation         = 85
-IMP_StartServiceCtrlDispatcherA = 86
-IMP_RegisterServiceCtrlHandlerA = 87
-IMP_SetServiceStatus            = 88
-IMP_OpenSCManagerA              = 89
-IMP_CreateServiceA              = 90
-IMP_OpenServiceA                = 91
-IMP_DeleteService               = 92
-IMP_CloseServiceHandle          = 93
+; advapi32.dll (86..95) - UAC Token Inspection & Windows Service Control Manager (SCM)
+IMP_OpenProcessToken            = 86
+IMP_GetTokenInformation         = 87
+IMP_StartServiceCtrlDispatcherA = 88
+IMP_RegisterServiceCtrlHandlerA = 89
+IMP_SetServiceStatus            = 90
+IMP_OpenSCManagerA              = 91
+IMP_CreateServiceA              = 92
+IMP_OpenServiceA                = 93
+IMP_DeleteService               = 94
+IMP_CloseServiceHandle          = 95
 
-IMP_COUNT                = 94
+IMP_COUNT                = 96
 PE_DLL_COUNT             = 8
-PE_IAT_QWORDS            = IMP_COUNT + PE_DLL_COUNT  ; 102 qwords = 816 bytes
+PE_IAT_QWORDS            = IMP_COUNT + PE_DLL_COUNT  ; 104 qwords = 832 bytes
 
 ; Runtime helper table indices (RT_*)
 RT_START                 = 0
@@ -484,6 +494,33 @@ RT_STR_FREE              = 114
 RT_WIDE_FREE_IF_HEAP     = 115
 RT_HASH_STR              = 116
 RT_MAP_GROW              = 117
+RT_STR_TRIM              = 118
+RT_STR_LOWER             = 119
+RT_STR_UPPER             = 120
+RT_STR_INDEXOF           = 121
+RT_STR_CONTAINS          = 122
+RT_STR_STARTS            = 123
+RT_STR_ENDS              = 124
+RT_STR_SLICE             = 125
+RT_STR_REPLACE           = 126
+RT_STR_SPLIT             = 127
+RT_JSON_PARSE_OBJ        = 128
+RT_JSON_PARSE_ARR        = 129
+RT_JSON_PARSE_VAL        = 130
+RT_JSON_STRINGIFY        = 131
+RT_JSON_STR_VAL          = 132
+RT_JSON_SB_APPEND        = 133
+RT_JSON_SB_ESC           = 134
+RT_JSON_GET_STR          = 135
+RT_JSON_GET_INT          = 136
+RT_JSON_GET_BOOL         = 137
+RT_JSON_GET_OBJ          = 138
+RT_JSON_GET_ARR          = 139
+RT_HTTP_INIT             = 140
+RT_HTTP_REQUEST          = 141
+RT_HTTP_SET_HDR          = 142
+RT_HTTP_CLR_HDR          = 143
+RT_CREATE_ACCEL          = 144
 
 ; Target .data fixed layout
 G_HINST                  = 0
@@ -544,7 +581,26 @@ G_EV_W                   = 74200        ; WM_SIZE client width (event.width)
 G_EV_H                   = 74208        ; WM_SIZE client height (event.height)
 G_EV_FILE                = 74216        ; WM_DROPFILES UTF-8 file path (event.file)
 G_EV_PREVENT             = 74224        ; WM_CLOSE veto flag 0/1 (event.preventDefault())
-G_VARS_BASE              = 74232        ; dynamic user globals start here
+G_HACCEL                 = 74232        ; Win32 HACCEL keyboard accelerator table handle
+G_JSON_OK                = 74240        ; 1 if last json.parse succeeded, 0 on error
+G_JSON_CUR               = 74248        ; JSON recursive-descent cursor ptr
+G_JSON_DEPTH             = 74256        ; JSON nesting depth guard (max 64)
+G_HTTP_DLL               = 74264        ; HMODULE of winhttp.dll
+G_HTTP_FN_OPEN           = 74272        ; WinHttpOpen
+G_HTTP_FN_CRACK          = 74280        ; WinHttpCrackUrl
+G_HTTP_FN_CONNECT        = 74288        ; WinHttpConnect
+G_HTTP_FN_OPENREQ        = 74296        ; WinHttpOpenRequest
+G_HTTP_FN_ADDHDR         = 74304        ; WinHttpAddRequestHeaders
+G_HTTP_FN_SEND           = 74312        ; WinHttpSendRequest
+G_HTTP_FN_RECV           = 74320        ; WinHttpReceiveResponse
+G_HTTP_FN_QHDR           = 74328        ; WinHttpQueryHeaders
+G_HTTP_FN_QDATA          = 74336        ; WinHttpQueryDataAvailable
+G_HTTP_FN_READ           = 74344        ; WinHttpReadData
+G_HTTP_FN_CLOSE          = 74352        ; WinHttpCloseHandle
+G_HTTP_STATUS            = 74360        ; last HTTP response status code (e.g. 200)
+G_HTTP_ERR               = 74368        ; last WinHTTP/Win32 error code
+G_HTTP_HDRS              = 74376        ; heap ptr to custom "Name: Value\r\n" headers
+G_VARS_BASE              = 74384        ; dynamic user globals start here
 
 ; Target ControlMeta entry (32 bytes each in G_CTRL_TABLE)
 CMETA_SIZE               = 32

@@ -1,6 +1,6 @@
 # Waml
 
-Waml (v3.0) is a compiled Windows programming language that uses HTML-inspired tags for native Win32 controls and JavaScript/TypeScript-style logic in `.waml` files. Its compiler (`waml.exe`, 155,648 bytes) is written in FASM x86-64 assembly and emits standalone 22,528–37,888 byte Windows x86-64 PE64 executables, console tools, background daemons, and Windows SCM services. It does not bundle Electron, WebView2, a CSS engine, or runtime DLLs.
+Waml (v3.0) is a compiled Windows programming language that uses HTML-inspired tags for native Win32 controls and JavaScript/TypeScript-style logic in `.waml` files. Its compiler (`waml.exe`, 180,224 bytes) is written in FASM x86-64 assembly and emits standalone 22,528–42,496 byte Windows x86-64 PE64 executables, console tools, background daemons, and Windows SCM services. It does not bundle Electron, WebView2, a CSS engine, or runtime DLLs.
 
 - Documentation: https://nadermkhan.github.io/waml/
 - Source and issues: https://github.com/nadermkhan/waml
@@ -12,8 +12,8 @@ Waml (v3.0) is a compiled Windows programming language that uses HTML-inspired t
 
 | Metric | Value |
 |---|---|
-| Compiler binary (`waml.exe`) | `155,648 bytes` (~152 KB, FASM x86-64) |
-| Emitted PE64 binary size | `22,528 – 37,888 bytes` across 21 built-in examples |
+| Compiler binary (`waml.exe`) | `180,224 bytes` (~176 KB, FASM x86-64) |
+| Emitted PE64 binary size | `22,528 – 42,496 bytes` across 24 built-in examples |
 | UI stack | Native Win32 + Common Controls v6 (`ICC_*` `0xFFFF`) |
 | Encoding | UTF-16LE (`*W`) Win32 GUI + UTF-8 console (`65001`) + dynamic `HeapAlloc` buffers |
 | DPI scaling | Per-Monitor DPI Awareness v2 + live `WM_DPICHANGED` rescaling |
@@ -47,7 +47,7 @@ Waml (v3.0) is a compiled Windows programming language that uses HTML-inspired t
 ### 2. Build the compiler and run all checks
 
 ```powershell
-# Assembles waml.exe, compiles all 21 examples (--Werror), and runs ASM, CLI, GUI, and compiler checks
+# Assembles waml.exe, compiles all 24 examples (--Werror), and runs ASM, CLI, GUI, HTTP, and compiler checks
 powershell -ExecutionPolicy Bypass -File build.ps1
 
 # Or pass a custom FASM path (also reads FASM_EXE, FASM_DIR, or PATH)
@@ -122,9 +122,10 @@ Declare lifecycle and desktop event handlers directly on `<window>`, `<daemon>`,
 
 - Window lifecycle: `onload` (after control init), vetoable `onclose` (`WM_CLOSE`; veto with `event.preventDefault()`, `return false;`, or a `false` boolean return), and `onunload` (`WM_DESTROY`, runs after killing all active `<timer>` handles via `KillTimer`).
 - Desktop events: `onresize` (`event.width`, `event.height`), `onkeydown` (`event.key`, `event.ctrl`, `event.shift`, `event.alt`), `onfocus` (`WM_SETFOCUS`), and `onblur` (`WM_KILLFOCUS`).
+- Control events and menu shortcuts: `oninput` (`EN_CHANGE`) on `<input>`/`<password>`/`<textarea>`, `ondblclick` (`LBN_DBLCLK` / `NM_DBLCLK`) on `<listbox>`/`<table>`/`<tree>`, and `<item title="Save" shortcut="Ctrl+S" onclick="save()" />` compiled to a native Win32 accelerator table (`CreateAcceleratorTableW` / `TranslateAcceleratorW`).
 - File drag-and-drop: `ondrop` (`WM_DROPFILES`; calls `DragAcceptFiles` only when declared, extracts the dropped UTF-16LE path via `DragQueryFileW`, exposes UTF-8 `event.file`, and releases with `DragFinish`).
 - Daemon and service lifecycle: `<daemon onstart="..." ontick="..." onstop="...">` and `<service onstart="..." ontick="..." onstop="...">` run `onstart` before the tick loop and `onstop` after loop exit / SCM stop, before tray cleanup.
-- See [examples/lifecycle_test.waml](examples/lifecycle_test.waml), [examples/daemon_lifecycle_test.waml](examples/daemon_lifecycle_test.waml), and [tests/unit_lifecycle_test.asm](tests/unit_lifecycle_test.asm).
+- See [examples/lifecycle_test.waml](examples/lifecycle_test.waml), [examples/daemon_lifecycle_test.waml](examples/daemon_lifecycle_test.waml), [examples/events_accel_test.waml](examples/events_accel_test.waml), and [tests/unit_lifecycle_test.asm](tests/unit_lifecycle_test.asm).
 
 ### Static types, null safety, collections, modules, and memory
 
@@ -152,8 +153,11 @@ mem.free(p);
 - Namespaced imports (`import "mod.waml" as ns;`) check types and argument counts at compile time, deduplicate cycles, resolve relative paths (`E0401`), and report errors against the module's own filename and line number.
 - Overwritten string variables and map string entries free their previous heap allocation.
 
-### Embedded SQLite3 (`db.*`), dialogs, C FFI, daemons, and UAC
+### Embedded SQLite3 (`db.*`), HTTPS (`http.*`), JSON (`json.*`), string stdlib, dialogs, C FFI, daemons, and UAC
 
+- String standard library (tree-shaken in `src/str_runtime.inc`): `.trim()`, `.toLowerCase()`/`.toLower()`, `.toUpperCase()`/`.toUpper()`, `.contains(s)`, `.startsWith(s)`, `.endsWith(s)`, `.indexOf(s)`, `.slice(start[, end])`, `.replace(old, new)`, `.split(sep)`, plus `arr.getStr(i)` for typed string indexing.
+- Native RFC 8259 JSON (tree-shaken in `src/json_runtime.inc`): `json.parse(str)`, `json.parseArray(str)`, `json.stringify(val)` (handles nested maps, tagged mixed-type arrays, string escaping, and `db.findAll()` rows directly), `json.ok()`, `json.getStr`, `json.getInt`, `json.getBool`, `json.getObj`, `json.getArray`, and `json.has`. See [examples/str_json_test.waml](examples/str_json_test.waml).
+- Native HTTPS/HTTP client (`http.*` via Windows `winhttp.dll`, tree-shaken in `src/http_runtime.inc`): `http.get(url)`, `http.post(url, body[, contentType])`, `http.request(method, url, body, contentType)`, `http.setHeader(name, value)`, `http.clearHeaders()`, `http.status()`, and `http.error()` with automatic TLS (`WINHTTP_FLAG_SECURE`) and dynamic response buffers. See [examples/http_test.waml](examples/http_test.waml).
 - Room-style database (`db.*` via Windows `winsqlite3.dll`): `db.open(path)` (supports `":memory:"`), `db.close()`, `db.table(name, schema)`, `db.insert(table, rowMap)` (binds integers and strings by map value tag to prevent SQL injection), `db.findAll(table)`, `db.findById(table, id)`, `db.getText(row, col)`, `db.getInt(row, col)`, `db.deleteById(table, id)`, `db.count(table)`, `db.version()` / `db.setVersion(v)` (`PRAGMA user_version`), transactions (`db.begin`, `db.commit`, `db.rollback`), prepared statements (`db.prepare`, `db.bindInt`, `db.bindText`, `db.bindNull`, `db.step`, `db.colInt`, `db.colText`, `db.colCount`, `db.finalize`), raw queries (`db.exec`, `db.query`, `db.queryInt`, `db.queryText`), `db.lastId()`, `db.changes()`, and `db.error()`. See [examples/room_tasks.waml](examples/room_tasks.waml) and [examples/db_test.waml](examples/db_test.waml).
 - Native dialogs: `alert`, `info`, `warn`, `error`, `confirm`, `confirmCancel`, `retryCancel`, `msgBox`, modal `prompt`, `openFile`, `saveFile`, `pickFolder`, `pickColor`, `pickFont`, `printDialog`, and `aboutDialog`.
 - C FFI: declarative `extern "dll.dll" function Name(...): RetType [as "CExport"];` trampolines (up to 8 arguments), plus dynamic `ffi.open`, `ffi.sym`, `ffi.call`, `ffi.cstr`, and `ffi.close`.
@@ -201,6 +205,8 @@ The searchable diagnostic table lives at https://nadermkhan.github.io/waml/#diag
 11. Debray et al. (2000), *"Compiler Techniques for Code Compaction"* (*ACM TOPLAS*, 22(2), 378–415): per-binary runtime tree-shaking via `rt_used[RT_MAX]` so optional subsystems (`db.*`, `daemon.*`, `uac.*`, dialogs) are emitted only when called.
 12. Celis, Larson, and Munro (1985), *"Robin Hood Hashing"* (FOCS 1985): informed replacing the fixed 64-slot linear-scan map with an O(1) open-addressed FNV-1a hash map, tombstones, and 2x resizing at 70% load (`src/map_runtime.inc`).
 13. Harel (1987), *"Statecharts: A Visual Formalism for Complex Systems"* (*Science of Computer Programming*, 8(3), 231–274): deterministic exit ordering for `<window onunload="...">` (`KillTimer` for all active timers before running `onunload` and `PostQuitMessage`) and `<daemon>`/`<service>` `onstart` → `ontick` → `onstop` transitions.
+14. Myers (1991), *"Separating Application Code from Toolkits: Eliminating the Spaghetti of Callbacks"* (UIST 1991): declarative `<item shortcut="Ctrl+S">` bindings unified with menu commands through native Win32 accelerator tables.
+15. Fielding (2000), *Architectural Styles and the Design of Network-based Software Architectures* (UC Irvine), and Langdale & Lemire (2019), *"Parsing Gigabytes of JSON per Second"* (*VLDB Journal*, 28(6), 941–960): stateless WinHTTP client semantics and strict RFC 8259 JSON escape, UTF-8, nesting-depth, and trailing-token validation.
 
 ---
 
@@ -217,14 +223,18 @@ waml/
     codegen.inc         # x86-64 machine code, RIP-relative fixups & McKeeman peephole
     runtime.inc         # Win32 runtime (ComCtl v6, DPI v2, dynamic UTF-8/16, dialogs, daemons, UAC, crash handler)
     map_runtime.inc     # O(1) FNV-1a open-addressed hash map with 2x auto-grow & tombstones
+    str_runtime.inc     # Debray-compacted string stdlib (trim, case, contains, slice, replace, split)
+    json_runtime.inc    # Debray-compacted RFC 8259 JSON parser, serializer & typed getters
+    http_runtime.inc    # Debray-compacted winhttp.dll HTTPS/HTTP client with dynamic response buffers
+    json_http_parser.inc # Parser bindings for json.* and http.*
     db_runtime.inc      # winsqlite3.dll runtime (ACID, WAL, migrations, typed parameterized CRUD)
     db_parser.inc       # Room-style SQLite3 (db.*) parser bindings
     parser.inc          # JS parser, type/null/DOM checks, string freeing & Win32 glue
     pe_emit.inc         # Standalone PE64 emitter (.text, .rdata, .data, .rsrc, .reloc)
-  examples/             # 22 .waml files (21 apps/tests + math_mod.waml) & waml.ico
+  examples/             # 25 .waml files (24 apps/tests + math_mod.waml) & waml.ico
   tests/                # Pure FASM x86-64 assembly unit tests (unit_lifecycle_test.asm)
   docs/                 # React + Vite SWC static documentation site (GitHub Pages)
-  build.ps1             # Assembles waml.exe, compiles 21 examples (--Werror), runs ASM/CLI/GUI/compiler checks
+  build.ps1             # Assembles waml.exe, compiles 24 examples (--Werror), runs ASM/CLI/GUI/HTTP/compiler checks
   .github/workflows/    # Windows CI (ci-windows.yml) and GitHub Pages deployment (deploy-docs.yml)
 ```
 
@@ -248,7 +258,7 @@ Can Waml compile an existing HTML/CSS/React app?
 No. Waml is its own native Win32 programming language with HTML-like markup and JS/TS-style logic. It does not include a browser engine, CSS layout engine, or Node.js runtime.
 
 Does Waml bundle Electron, WebView2, or runtime DLLs?
-No. It emits x86-64 machine code that calls Win32 and Common Controls v6 directly. Across the 21 included examples, compiled binaries range from 22,528 to 37,888 bytes.
+No. It emits x86-64 machine code that calls Win32 and Common Controls v6 directly. Across the 24 included examples, compiled binaries range from 22,528 to 42,496 bytes.
 
 Does Waml handle Unicode and High-DPI displays?
 Yes. Compiled apps call UTF-16LE (`*W`) Win32 APIs with dynamic length sizing, set console output to UTF-8 (`65001`), embed Per-Monitor DPI Awareness v2 manifests, and rescale live on `WM_DPICHANGED`.

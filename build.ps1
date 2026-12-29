@@ -49,7 +49,7 @@ if ($LASTEXITCODE -ne 0) { throw "FASM assembly failed for tests/unit_lifecycle_
 if ($LASTEXITCODE -ne 0) { throw "Pure FASM assembly unit test suite failed with exit code $LASTEXITCODE" }
 
 Write-Host "==> Running native CLI verification suites..." -ForegroundColor Cyan
-foreach ($suite in @('cli_test.exe', 'v2_test.exe', 'ffi_test.exe', 'unicode_ns_test.exe', 'db_test.exe', 'regression_test.exe')) {
+foreach ($suite in @('cli_test.exe', 'v2_test.exe', 'ffi_test.exe', 'unicode_ns_test.exe', 'db_test.exe', 'regression_test.exe', 'str_json_test.exe')) {
     & (Join-Path build $suite)
     if ($LASTEXITCODE -ne 0) { throw "Native $suite failed with exit code $LASTEXITCODE" }
 }
@@ -82,6 +82,64 @@ if ($procDm.ExitCode -ne 0 -or $actualDm -ne $expectedDm) {
     throw "daemon_lifecycle_test.exe failed (exit=$($procDm.ExitCode))`n  expected: $expectedDm`n  actual:   $actualDm"
 }
 Write-Host "[PASS] Daemon Lifecycle E2E (onstart -> ontick -> onstop): $actualDm"
+
+Write-Host "==> Running Win32 Control Events & Accelerators E2E test (events_accel_test.exe)..." -ForegroundColor Cyan
+Remove-Item -ErrorAction SilentlyContinue _waml_events_accel_e2e.txt
+$procEv = Start-Process -FilePath (Resolve-Path build\events_accel_test.exe) -PassThru -Wait
+$expectedEv = 'START|INPUT:typed|LIST_DBL|GRID_DBL|ACCEL_SAVE|ACCEL_OPEN'
+$actualEv = if (Test-Path _waml_events_accel_e2e.txt) { (Get-Content _waml_events_accel_e2e.txt -Raw).Trim() } else { '<missing>' }
+if ($procEv.ExitCode -ne 0 -or $actualEv -ne $expectedEv) {
+    throw "events_accel_test.exe failed (exit=$($procEv.ExitCode))`n  expected: $expectedEv`n  actual:   $actualEv"
+}
+Write-Host "[PASS] Win32 Control Events & Accelerators E2E: $actualEv"
+
+Write-Host "==> Running live WinHTTP + JSON E2E test against local loopback server (http_test.exe)..." -ForegroundColor Cyan
+Remove-Item -ErrorAction SilentlyContinue _waml_http_url.txt
+$pySrv = @'
+import http.server, json, sys, urllib.parse
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        u = urllib.parse.urlparse(self.path)
+        if u.path == '/hello':
+            qs = urllib.parse.parse_qs(u.query)
+            body = json.dumps({'greeting': 'hello ' + qs.get('name',[''])[0], 'ver': int(qs.get('ver',['0'])[0])}).encode()
+            self.send_response(200); self.send_header('Content-Type','application/json'); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+        elif u.path == '/large':
+            body = (b'WAML' + (b'x' * 11992) + b'END!')
+            self.send_response(200); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+        else:
+            body = b'{"error":"not found"}'
+            self.send_response(404); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+    def do_POST(self):
+        n = int(self.headers.get('Content-Length', '0'))
+        raw = self.rfile.read(n).decode('utf-8')
+        body = json.dumps({'token': self.headers.get('X-Waml-Token',''), 'body': json.loads(raw)}).encode()
+        self.send_response(201); self.send_header('Content-Type','application/json'); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+    def do_PUT(self):
+        n = int(self.headers.get('Content-Length', '0'))
+        raw = self.rfile.read(n).decode('utf-8')
+        tok = self.headers.get('X-Waml-Token', 'none')
+        body = f'PUT:{raw}:{tok}'.encode()
+        self.send_response(200); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+srv = http.server.HTTPServer(('127.0.0.1', 0), H)
+with open('_waml_http_url.txt', 'w', encoding='ascii') as f:
+    f.write(f'http://127.0.0.1:{srv.server_port}')
+for _ in range(5):
+    srv.handle_request()
+'@
+Set-Content -Encoding ASCII _waml_http_srv.py $pySrv
+$srvProc = Start-Process -FilePath python -ArgumentList '_waml_http_srv.py' -PassThru -WindowStyle Hidden
+try {
+    $wait = 0
+    while (-not (Test-Path _waml_http_url.txt) -and $wait -lt 50) { Start-Sleep -Milliseconds 100; $wait++ }
+    if (-not (Test-Path _waml_http_url.txt)) { throw "Local Python HTTP test server failed to start" }
+    & .\build\http_test.exe
+    if ($LASTEXITCODE -ne 0) { throw "Native http_test.exe failed with exit code $LASTEXITCODE" }
+} finally {
+    if ($srvProc -and -not $srvProc.HasExited) { Stop-Process -Id $srvProc.Id -Force -ErrorAction SilentlyContinue }
+    Remove-Item -ErrorAction SilentlyContinue _waml_http_url.txt, _waml_http_srv.py
+}
 
 Write-Host "==> Running compiler CLI & diagnostic regression checks..." -ForegroundColor Cyan
 # 1. Unknown flag after input file must fail and NOT create a file named '--chek'
@@ -130,7 +188,7 @@ if ($rc1 -ne 0 -or $rc2 -ne 0) {
 }
 Write-Host "[PASS] Inline onclose idioms ('return false;' and void call) verified under --Werror"
 
-Remove-Item -ErrorAction SilentlyContinue _waml_tmp_test.txt, _waml_big_test.txt, _waml_*_test.txt, _waml_gui_12kb_ok.txt, _waml_lifecycle_e2e.txt, _waml_daemon_lifecycle_e2e.txt
+Remove-Item -ErrorAction SilentlyContinue _waml_tmp_test.txt, _waml_big_test.txt, _waml_*_test.txt, _waml_gui_12kb_ok.txt, _waml_lifecycle_e2e.txt, _waml_daemon_lifecycle_e2e.txt, _waml_events_accel_e2e.txt, _waml_http_url.txt
 
 Write-Host "==> Build & full verification succeeded!" -ForegroundColor Green
 exit 0

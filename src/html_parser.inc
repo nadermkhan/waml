@@ -1207,6 +1207,7 @@ parse_html_document:
     mov qword [script_count], 0
     mov qword [mod_count], 0
     mov qword [mod_buf_len], 0
+    mov dword [accel_count], 0
     mov dword [hp_auto_x], 16
     mov dword [hp_auto_y], 16
     mov dword [hp_row_mode], 0
@@ -2526,6 +2527,12 @@ parse_html_document:
     mov dword [r14 + MITEM.has_handler], 0
     mov qword [r14 + MITEM.ev_ptr], 0
     mov qword [r14 + MITEM.ev_len], 0
+    mov word [r14 + MITEM.accel_fvirt], 0
+    mov word [r14 + MITEM.accel_key], 0
+    mov qword [hp_sc_ptr], 0
+    mov qword [hp_sc_len], 0
+    mov qword [hp_title_ptr], 0
+    mov qword [hp_title_len], 0
     inc qword [mitem_count]
     inc dword [rbx + MENU.item_count]
 
@@ -2553,6 +2560,8 @@ parse_html_document:
     jnz .mia_t
     attr_is ha_label
     jnz .mia_t
+    attr_is ht_shortcut
+    jnz .mia_sc
     attr_is ha_onclick
     jz .mia_lp
     mov [r14 + MITEM.ev_ptr], r8
@@ -2560,7 +2569,13 @@ parse_html_document:
     mov eax, [hp_val_src_off]
     mov [r14 + MITEM.ev_src_off], eax
     jmp .mia_lp
+.mia_sc:
+    mov [hp_sc_ptr], r8
+    mov [hp_sc_len], r9
+    jmp .mia_lp
 .mia_t:
+    mov [hp_title_ptr], r8
+    mov [hp_title_len], r9
     push rsi
     mov rsi, r8
     mov rcx, r9
@@ -2573,18 +2588,70 @@ parse_html_document:
     jmp .mia_lp
 .mi_self:
     call html_skip_tag_end
-    jmp .m_child_lp
+    jmp .mi_fin
 .mi_inner:
     inc rsi
     call html_read_inner_text
     test r9, r9
-    jz .m_child_lp
+    jz .mi_fin
+    mov [hp_title_ptr], r8
+    mov [hp_title_len], r9
     push rsi
     mov rsi, r8
     mov rcx, r9
     call rdata_add_cstr
     pop rsi
     mov [r14 + MITEM.title_off], rax
+.mi_fin:
+    cmp qword [hp_sc_len], 0
+    je .m_child_lp
+    push rsi
+    mov rsi, [hp_sc_ptr]
+    mov rcx, [hp_sc_len]
+    call parse_shortcut_str     ; ax = fVirt, dx = vk
+    pop rsi
+    test dx, dx
+    jz .m_child_lp
+    mov [r14 + MITEM.accel_fvirt], ax
+    mov [r14 + MITEM.accel_key], dx
+    inc dword [accel_count]
+    ; Append "\t<shortcut>" to menu item title unless title already contains '\t'
+    cmp qword [hp_title_len], 0
+    je .m_child_lp
+    push rsi
+    mov rsi, [hp_title_ptr]
+    mov rcx, [hp_title_len]
+.mi_chk_tab:
+    test rcx, rcx
+    jz .mi_add_tab
+    cmp byte [rsi], 9
+    je .mi_has_tab
+    inc rsi
+    dec rcx
+    jmp .mi_chk_tab
+.mi_add_tab:
+    mov r8, [str_pool_buf]
+    add r8, [str_pool_len]
+    mov rdi, r8
+    mov rsi, [hp_title_ptr]
+    mov rcx, [hp_title_len]
+    rep movsb
+    mov byte [rdi], 9
+    inc rdi
+    mov rsi, [hp_sc_ptr]
+    mov rcx, [hp_sc_len]
+    rep movsb
+    mov r9, rdi
+    sub r9, r8
+    mov byte [rdi], 0
+    lea rax, [r9 + 1]
+    add [str_pool_len], rax
+    mov rsi, r8
+    mov rcx, r9
+    call rdata_add_cstr
+    mov [r14 + MITEM.title_off], rax
+.mi_has_tab:
+    pop rsi
     jmp .m_child_lp
 
 .mi_sep:
@@ -2598,6 +2665,8 @@ parse_html_document:
     mov dword [r14 + MITEM.has_handler], 0
     mov qword [r14 + MITEM.ev_ptr], 0
     mov qword [r14 + MITEM.ev_len], 0
+    mov word [r14 + MITEM.accel_fvirt], 0
+    mov word [r14 + MITEM.accel_key], 0
     inc qword [mitem_count]
     inc dword [rbx + MENU.item_count]
     jmp .m_child_lp
@@ -2706,6 +2775,12 @@ parse_html_document:
     mov qword [rbx + CTRL.ev_ptr], 0
     mov qword [rbx + CTRL.ev_len], 0
     mov dword [rbx + CTRL.ev_src_off], 0
+    mov qword [rbx + CTRL.ev2_ptr], 0
+    mov qword [rbx + CTRL.ev2_len], 0
+    mov dword [rbx + CTRL.ev2_src_off], 0
+    mov dword [rbx + CTRL.ev2_handler_off], 0
+    mov dword [rbx + CTRL.has_ev2], 0
+    mov dword [rbx + CTRL.ev_is_input], 0
 
     ; Per-kind smart default sizes
     cmp r14d, CTRL_STATUS
@@ -3027,6 +3102,10 @@ parse_html_document:
     jnz .set_ev
     attr_is ha_onselect
     jnz .set_ev
+    attr_is ha_oninput
+    jnz .set_ev_input
+    attr_is ha_ondblclick
+    jnz .set_ev2
     attr_is ha_shield
     jz .ca_unknown
     cmp r9, 1
@@ -3044,11 +3123,19 @@ parse_html_document:
     jnz .ca_lp
     mov dword [hp_shield], 1
     jmp .ca_lp
+.set_ev_input:
+    mov dword [rbx + CTRL.ev_is_input], 1
 .set_ev:
     mov [rbx + CTRL.ev_ptr], r8
     mov [rbx + CTRL.ev_len], r9
     mov eax, [hp_val_src_off]
     mov [rbx + CTRL.ev_src_off], eax
+    jmp .ca_lp
+.set_ev2:
+    mov [rbx + CTRL.ev2_ptr], r8
+    mov [rbx + CTRL.ev2_len], r9
+    mov eax, [hp_val_src_off]
+    mov [rbx + CTRL.ev2_src_off], eax
     jmp .ca_lp
 
 .ca_unknown:
@@ -3485,6 +3572,178 @@ parse_html_document:
     pop rbx
     ret
 
+; ----------------------------------------------------------------------------
+; parse_shortcut_str(rsi = ptr, rcx = len) -> ax = fVirt, dx = vk (0 if invalid)
+; Parses "Ctrl+S", "Ctrl+Shift+O", "Alt+F4", "F5", "Ctrl+Enter", etc.
+; ----------------------------------------------------------------------------
+parse_shortcut_str:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov r12, rsi
+    lea r13, [rsi + rcx]
+    mov ebx, 1                  ; FVIRTKEY = 0x01
+    xor r14d, r14d              ; vk = 0
+.tok_lp:
+    cmp r12, r13
+    jae .fin
+    ; Skip spaces / '+'
+.sk:
+    cmp r12, r13
+    jae .fin
+    mov al, [r12]
+    cmp al, ' '
+    je .sk_a
+    cmp al, '+'
+    je .sk_a
+    jmp .tok_s
+.sk_a:
+    inc r12
+    jmp .sk
+.tok_s:
+    mov rsi, r12
+.tok_e:
+    cmp r12, r13
+    jae .tok_got
+    mov al, [r12]
+    cmp al, '+'
+    je .tok_got
+    cmp al, ' '
+    je .tok_got
+    inc r12
+    jmp .tok_e
+.tok_got:
+    mov rcx, r12
+    sub rcx, rsi
+    test rcx, rcx
+    jz .tok_lp
+    ; Modifiers: Ctrl / Control, Shift, Alt
+    lea rdi, [sc_ctrl]
+    call html_ieq
+    test eax, eax
+    jnz .m_ctrl
+    lea rdi, [sc_control]
+    call html_ieq
+    test eax, eax
+    jnz .m_ctrl
+    lea rdi, [sc_shift]
+    call html_ieq
+    test eax, eax
+    jnz .m_shift
+    lea rdi, [sc_alt]
+    call html_ieq
+    test eax, eax
+    jnz .m_alt
+    ; Single char key (A-Z, a-z, 0-9)
+    cmp rcx, 1
+    jne .chk_fn
+    movzx r14d, byte [rsi]
+    cmp r14b, 'a'
+    jb .tok_lp
+    cmp r14b, 'z'
+    ja .tok_lp
+    sub r14b, 32
+    jmp .tok_lp
+.chk_fn:
+    ; Function keys F1..F12
+    mov al, [rsi]
+    cmp al, 'F'
+    je .is_f
+    cmp al, 'f'
+    jne .chk_named
+.is_f:
+    cmp rcx, 2
+    je .f_1d
+    cmp rcx, 3
+    jne .chk_named
+    cmp byte [rsi + 1], '1'
+    jne .chk_named
+    movzx eax, byte [rsi + 2]
+    sub eax, '0'
+    cmp eax, 2
+    ja .chk_named
+    add eax, 0x79               ; F10=0x79, F11=0x7A, F12=0x7B
+    mov r14d, eax
+    jmp .tok_lp
+.f_1d:
+    movzx eax, byte [rsi + 1]
+    sub eax, '1'
+    cmp eax, 8
+    ja .chk_named
+    add eax, 0x70               ; F1=0x70 .. F9=0x78
+    mov r14d, eax
+    jmp .tok_lp
+.chk_named:
+    lea rdi, [sc_enter]
+    call html_ieq
+    test eax, eax
+    jnz .k_enter
+    lea rdi, [sc_esc]
+    call html_ieq
+    test eax, eax
+    jnz .k_esc
+    lea rdi, [sc_escape]
+    call html_ieq
+    test eax, eax
+    jnz .k_esc
+    lea rdi, [sc_del]
+    call html_ieq
+    test eax, eax
+    jnz .k_del
+    lea rdi, [sc_delete]
+    call html_ieq
+    test eax, eax
+    jnz .k_del
+    lea rdi, [sc_space]
+    call html_ieq
+    test eax, eax
+    jnz .k_space
+    lea rdi, [sc_tab]
+    call html_ieq
+    test eax, eax
+    jnz .k_tab
+    jmp .tok_lp
+.m_ctrl:
+    or ebx, 8                   ; FCONTROL
+    jmp .tok_lp
+.m_shift:
+    or ebx, 4                   ; FSHIFT
+    jmp .tok_lp
+.m_alt:
+    or ebx, 16                  ; FALT
+    jmp .tok_lp
+.k_enter: mov r14d, 0x0D
+          jmp .tok_lp
+.k_esc:   mov r14d, 0x1B
+          jmp .tok_lp
+.k_del:   mov r14d, 0x2E
+          jmp .tok_lp
+.k_space: mov r14d, 0x20
+          jmp .tok_lp
+.k_tab:   mov r14d, 0x09
+          jmp .tok_lp
+.fin:
+    mov eax, ebx
+    mov edx, r14d
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+sc_ctrl         db 'ctrl', 0
+sc_control      db 'control', 0
+sc_shift        db 'shift', 0
+sc_alt          db 'alt', 0
+sc_enter        db 'enter', 0
+sc_esc          db 'esc', 0
+sc_escape       db 'escape', 0
+sc_del          db 'del', 0
+sc_delete       db 'delete', 0
+sc_space        db 'space', 0
+sc_tab          db 'tab', 0
+
 ; HTML Tag & Attribute Name Strings
 ht_window       db 'window', 0
 ht_daemon       db 'daemon', 0
@@ -3583,6 +3842,8 @@ ha_tooltip      db 'tooltip', 0
 ha_onclick      db 'onclick', 0
 ha_onchange     db 'onchange', 0
 ha_onselect     db 'onselect', 0
+ha_oninput      db 'oninput', 0
+ha_ondblclick   db 'ondblclick', 0
 ha_onload       db 'onload', 0
 ha_onclose      db 'onclose', 0
 ha_onunload     db 'onunload', 0

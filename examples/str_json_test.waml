@@ -1,0 +1,109 @@
+<console />
+
+<script>
+let passed: int = 0;
+let failed: int = 0;
+
+function check(cond: bool, label: string) {
+    if (cond) {
+        passed = passed + 1;
+        console.log("[PASS] " + label);
+    } else {
+        failed = failed + 1;
+        console.log("[FAIL] " + label);
+    }
+}
+
+// === 1. String Standard Library ===
+let raw: string = "  \t Hello, Waml World! \r\n ";
+check(raw.trim() == "Hello, Waml World!", "str.trim() strips spaces, tabs, CR, LF");
+check("HeLLo 123".toLowerCase() == "hello 123", "str.toLowerCase()");
+check("HeLLo 123".toUpperCase() == "HELLO 123", "str.toUpperCase()");
+check("native win32 compiler".contains("win32"), "str.contains() true");
+check(!"native win32 compiler".contains("electron"), "str.contains() false");
+check("https://waml.dev".startsWith("https://"), "str.startsWith() true");
+check(!"http://waml.dev".startsWith("https://"), "str.startsWith() false");
+check("report.waml".endsWith(".waml"), "str.endsWith() true");
+check(!"report.txt".endsWith(".waml"), "str.endsWith() false");
+check("alpha beta gamma".indexOf("beta") == 6, "str.indexOf() found == 6");
+check("alpha beta gamma".indexOf("delta") == -1, "str.indexOf() missing == -1");
+check("abcdefgh".slice(2, 5) == "cde", "str.slice(2, 5) == 'cde'");
+check("abcdefgh".slice(4) == "efgh", "str.slice(4) == 'efgh'");
+check("abcdefgh".slice(-3) == "fgh", "str.slice(-3) == 'fgh'");
+check("a-b-c-d".replace("-", " :: ") == "a :: b :: c :: d", "str.replace() multi-match growing");
+check("foo_bar_foo".replace("foo", "x") == "x_bar_x", "str.replace() multi-match shrinking");
+
+// Method chaining + split
+let parts: array = "  ONE, Two, THREE  ".trim().toLowerCase().replace("two", "2").split(", ");
+check(parts.length == 3, "str chain + split(', ').length == 3");
+check(parts.getStr(0) == "one" && parts.getStr(1) == "2" && parts.getStr(2) == "three", "str split elements intact");
+
+let chars: array = "abc".split("");
+check(chars.length == 3 && chars.getStr(0) == "a" && chars.getStr(2) == "c", "str.split('') splits bytes");
+
+// === 2. Native RFC 8259 JSON Parser & Serializer ===
+let sample: string = "{\"name\":\"Waml \\\"v3\\\"\\n\\u0041\",\"stars\":42,\"neg\":-7,\"pi\":3.14,\"fast\":true,\"bloat\":false,\"empty\":null,\"meta\":{\"arch\":\"x86-64\"},\"tags\":[\"win32\",64,true,null]}";
+let doc: map = json.parse(sample);
+check(json.ok(), "json.parse() valid nested payload succeeds");
+check(json.getStr(doc, "name") == "Waml \"v3\"\nA", "json.parse() unescapes \\\", \\n, and \\u0041");
+check(json.getInt(doc, "stars") == 42, "json.getInt('stars') == 42");
+check(json.getInt(doc, "neg") == -7, "json.getInt('neg') == -7");
+check(json.getInt(doc, "pi") == 3, "json.parse() validates fractional number (3.14 -> 3)");
+check(json.getBool(doc, "fast"), "json.getBool('fast') == true");
+check(!json.getBool(doc, "bloat"), "json.getBool('bloat') == false");
+check(json.has(doc, "empty"), "json.has('empty') == true for null key");
+check(json.getStr(doc, "missing_key") == "", "json.getStr() safe empty default on missing key");
+
+let meta: map = json.getObj(doc, "meta");
+check(json.getStr(meta, "arch") == "x86-64", "json.getObj() nested object lookup");
+
+let tags: array = json.getArray(doc, "tags");
+check(tags.length == 4, "json.getArray() length == 4");
+check(tags.getStr(0) == "win32" && tags[1] == 64 && tags[2] == 1 && tags[3] == 0, "json nested array elements intact");
+
+// Top-level JSON array
+let topArr: array = json.parseArray("[10, \"hi\", true, false, null]");
+check(json.ok() && topArr.length == 5 && topArr[0] == 10 && topArr.getStr(1) == "hi", "json.parseArray() top-level array");
+
+// Round-trip stringify on mixed-type array & nested map with escaping
+let outMap: map = {};
+outMap.set("msg", "hi \"quote\"\nline2");
+outMap.set("count", 99);
+outMap.set("ok", true);
+outMap.set("none", null);
+outMap.set("nums", [1, "two", false, null]);
+let encoded: string = json.stringify(outMap);
+check(encoded.contains("\"msg\":\"hi \\\"quote\\\"\\nline2\""), "json.stringify() escapes quotes and newlines");
+check(encoded.contains("\"count\":99"), "json.stringify() serializes int");
+check(encoded.contains("\"ok\":true"), "json.stringify() serializes bool");
+check(encoded.contains("\"none\":null"), "json.stringify() serializes null");
+check(encoded.contains("\"nums\":[1,\"two\",false,null]"), "json.stringify() serializes tagged mixed array");
+
+// Re-parse our own stringified output!
+let reparsed: map = json.parse(encoded);
+check(json.ok() && json.getStr(reparsed, "msg") == "hi \"quote\"\nline2" && json.getInt(reparsed, "count") == 99, "json.stringify -> json.parse round-trip exact");
+
+// SQLite3 db.findAll() -> json.stringify() seamless bridge!
+db.open(":memory:");
+db.table("tasks", "id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, prio INTEGER");
+let r1: map = {};
+r1.set("title", "Ship JSON");
+r1.set("prio", 1);
+db.insert("tasks", r1);
+let rowsJson: string = json.stringify(db.findAll("tasks"));
+db.close();
+check(rowsJson.contains("\"title\":\"Ship JSON\"") && rowsJson.contains("\"prio\":\"1\""), "json.stringify(db.findAll()) serializes SQLite rows directly");
+
+// Strict RFC 8259 error detection
+let bad1: map = json.parse("{\"a\":1} trailing");
+check(!json.ok() && bad1.size == 0, "json.parse() rejects trailing garbage cleanly");
+let bad2: map = json.parse("{\"a\":\"unterminated");
+check(!json.ok() && bad2.size == 0, "json.parse() rejects unterminated string cleanly");
+let bad3: array = json.parseArray("{\"not\":\"an array\"}");
+check(!json.ok() && bad3.length == 0, "json.parseArray() rejects object root cleanly");
+
+console.log("=== Waml String & JSON Test Summary: " + passed + " passed, " + failed + " failed ===");
+if (failed > 0) {
+    exit(1);
+}
+</script>

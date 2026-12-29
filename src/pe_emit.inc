@@ -46,9 +46,9 @@ pe_import_spec:
     db 'AddVectoredExceptionHandler', 0
     db 'GetFileSizeEx', 0
 
-    ; DLL 1: user32.dll (35 APIs: 29..63 — Unicode *W!)
+    ; DLL 1: user32.dll (37 APIs: 29..65 — Unicode *W!)
     db 'user32.dll', 0
-    dd 35
+    dd 37
     db 'RegisterClassExW', 0
     db 'CreateWindowExW', 0
     db 'ShowWindow', 0
@@ -84,8 +84,10 @@ pe_import_spec:
     db 'SetScrollPos', 0
     db 'SetScrollRange', 0
     db 'GetKeyState', 0
+    db 'CreateAcceleratorTableW', 0
+    db 'TranslateAcceleratorW', 0
 
-    ; DLL 2: gdi32.dll (5 APIs: 64..68)
+    ; DLL 2: gdi32.dll (5 APIs: 66..70)
     db 'gdi32.dll', 0
     dd 5
     db 'CreateFontA', 0

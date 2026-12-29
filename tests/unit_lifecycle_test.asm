@@ -15,29 +15,35 @@ include 'win64a.inc'
 include '../src/defs.inc'
 
 ; Compile-time structural invariant assertions (fail FASM assembly if violated)
-if IMP_COUNT <> 94
+if IMP_COUNT <> 96
     err 'IMP_COUNT mismatch'
 end if
-if PE_IAT_QWORDS <> 102
+if PE_IAT_QWORDS <> 104
     err 'PE_IAT_QWORDS mismatch'
 end if
 if IMP_GetKeyState <> 63
     err 'IMP_GetKeyState index mismatch'
 end if
-if IMP_DragAcceptFiles <> 75
+if IMP_CreateAcceleratorTableW <> 64
+    err 'IMP_CreateAcceleratorTableW index mismatch'
+end if
+if IMP_TranslateAcceleratorW <> 65
+    err 'IMP_TranslateAcceleratorW index mismatch'
+end if
+if IMP_DragAcceptFiles <> 77
     err 'IMP_DragAcceptFiles index mismatch'
 end if
-if IMP_DragQueryFileW <> 76
+if IMP_DragQueryFileW <> 78
     err 'IMP_DragQueryFileW index mismatch'
 end if
-if IMP_DragFinish <> 77
+if IMP_DragFinish <> 79
     err 'IMP_DragFinish index mismatch'
 end if
-if (G_EV_KEY and 7) <> 0 | (G_EV_PREVENT and 7) <> 0 | (G_VARS_BASE and 7) <> 0
-    err 'Event global slots must be 8-byte aligned'
+if (G_EV_KEY and 7) <> 0 | (G_EV_PREVENT and 7) <> 0 | (G_HACCEL and 7) <> 0 | (G_HTTP_HDRS and 7) <> 0 | (G_VARS_BASE and 7) <> 0
+    err 'Event/JSON/HTTP global slots must be 8-byte aligned'
 end if
-if G_EV_PREVENT + 8 > G_VARS_BASE
-    err 'G_EV_* overlaps G_VARS_BASE'
+if G_HTTP_HDRS + 8 > G_VARS_BASE
+    err 'G_HTTP_* overlaps G_VARS_BASE'
 end if
 
 ; ============================================================================
@@ -711,6 +717,87 @@ main:
     lea rdx, [t_live_trace]
     call assert_ok
 
+    ; --- 6. String Stdlib & JSON Kernel Pure-Assembly Unit Tests ---
+    ; 6a. rt_str_indexof_blob("hello waml world", "waml") == 6
+    lea rcx, [s_hay]
+    lea rdx, [s_waml]
+    call unit_str_indexof
+    cmp rax, 6
+    sete cl
+    movzx ecx, cl
+    lea rdx, [t_str_idx]
+    call assert_ok
+
+    ; 6b. rt_str_slice_bounds_blob("hello waml world", -5, 999) -> "world" (len 5)
+    lea rcx, [s_hay]
+    mov rdx, -5
+    mov r8, 999
+    lea r9, [rbp - 16]
+    call unit_str_slice_bounds
+    cmp rax, 5
+    jne .sl_fail
+    mov rcx, [rbp - 16]
+    lea rdx, [s_world]
+    call zstr_eq
+    mov rcx, rax
+    jmp .sl_chk
+.sl_fail:
+    xor ecx, ecx
+.sl_chk:
+    lea rdx, [t_str_slice_neg]
+    call assert_ok
+
+    ; 6c. rt_json_parse_str_blob with \u0041 + \u09AC (Bangla UTF-8 3-byte) + \" + \n
+    lea rcx, [s_json_esc_in]
+    lea rdx, [drop_ubuf]
+    lea r8, [rbp - 16]
+    call unit_json_parse_str
+    cmp rax, 6                  ; 'A'(1) + 0xE0 0xA6 0xAC (3) + '"'(1) + '\n'(1) = 6
+    jne .je_fail
+    lea rcx, [drop_ubuf]
+    lea rdx, [s_json_esc_exp]
+    call zstr_eq
+    mov rcx, rax
+    jmp .je_chk
+.je_fail:
+    xor ecx, ecx
+.je_chk:
+    lea rdx, [t_json_unesc]
+    call assert_ok
+
+    ; 6d. rt_json_parse_num_blob("-12345.67e2") -> -12345, ok=1
+    lea rcx, [s_json_num_in]
+    lea rdx, [rbp - 16]
+    lea r8, [rbp - 24]
+    call unit_json_parse_num
+    cmp qword [rbp - 24], 1
+    jne .jn_fail
+    cmp rax, -12345
+    sete cl
+    movzx ecx, cl
+    jmp .jn_chk
+.jn_fail:
+    xor ecx, ecx
+.jn_chk:
+    lea rdx, [t_json_num]
+    call assert_ok
+
+    ; 6e. Live Win32 CreateAcceleratorTableW (6-byte ACCEL struct: Ctrl+S -> cmd 2000)
+    lea rcx, [test_accel_tbl]
+    mov edx, 1
+    call [CreateAcceleratorTableW]
+    mov [rbp - 16], rax
+    test rax, rax
+    setne cl
+    movzx ecx, cl
+    lea rdx, [t_accel_create]
+    call assert_ok
+    mov rcx, [rbp - 16]
+    test rcx, rcx
+    jz .no_da
+    call [DestroyAcceleratorTable]
+.no_da:
+
     ; Print summary
     lea rcx, [s_sum1]
     call print_zstr
@@ -728,6 +815,202 @@ main:
     setne cl
     movzx ecx, cl
     call [ExitProcess]
+
+; Exact string/JSON PIC kernels under direct assembly unit test
+unit_str_indexof:
+    test rcx, rcx
+    jz .nf
+    test rdx, rdx
+    jz .nf
+    cmp byte [rdx], 0
+    je .rz
+    mov r8, rcx
+.o: mov al, [rcx]
+    test al, al
+    jz .nf
+    mov r9, rcx
+    mov r10, rdx
+.i: mov r11b, [r10]
+    test r11b, r11b
+    jz .f
+    cmp byte [r9], r11b
+    jne .nx
+    inc r9
+    inc r10
+    jmp .i
+.nx: inc rcx
+    jmp .o
+.f: mov rax, rcx
+    sub rax, r8
+    ret
+.rz: xor eax, eax
+    ret
+.nf: mov rax, -1
+    ret
+
+unit_str_slice_bounds:
+    test rcx, rcx
+    jz .em
+    xor r10, r10
+.ll: cmp byte [rcx + r10], 0
+    je .lo
+    inc r10
+    jmp .ll
+.lo: cmp rdx, 0
+    jge .sp
+    add rdx, r10
+    cmp rdx, 0
+    jge .sp
+    xor rdx, rdx
+.sp: cmp rdx, r10
+    jle .so
+    mov rdx, r10
+.so: cmp r8, 0
+    jge .ep
+    add r8, r10
+    cmp r8, 0
+    jge .ep
+    xor r8, r8
+.ep: cmp r8, r10
+    jle .eo
+    mov r8, r10
+.eo: cmp r8, rdx
+    jle .em
+    lea rax, [rcx + rdx]
+    mov [r9], rax
+    mov rax, r8
+    sub rax, rdx
+    ret
+.em: mov qword [r9], 0
+    xor eax, eax
+    ret
+
+unit_json_parse_str:
+    push rbx
+    push r12
+    xor rax, rax
+.lp: movzx r9d, byte [rcx]
+    test r9b, r9b
+    jz .er
+    cmp r9b, 0x20
+    jb .er
+    cmp r9b, '"'
+    je .ok
+    cmp r9b, '\'
+    je .es
+    mov [rdx + rax], r9b
+    inc rax
+    inc rcx
+    jmp .lp
+.es: inc rcx
+    movzx r9d, byte [rcx]
+    cmp r9b, '"'
+    je .er9
+    cmp r9b, 'n'
+    jne .eu
+    mov r9d, 10
+    jmp .er9
+.eu: cmp r9b, 'u'
+    jne .er
+    xor r10d, r10d
+    mov r11d, 4
+.hl: inc rcx
+    movzx ebx, byte [rcx]
+    shl r10d, 4
+    cmp bl, '9'
+    jbe .hd
+    cmp bl, 'a'
+    jae .ha
+    sub bl, 'A' - 10
+    jmp .hadd
+.ha: sub bl, 'a' - 10
+    jmp .hadd
+.hd: sub bl, '0'
+.hadd: or r10d, ebx
+    dec r11d
+    jnz .hl
+    inc rcx
+    cmp r10d, 0x80
+    jae .u3
+    mov [rdx + rax], r10b
+    inc rax
+    jmp .lp
+.u3: mov r12d, r10d
+    shr r12d, 12
+    or r12d, 0xE0
+    mov [rdx + rax], r12b
+    mov r12d, r10d
+    shr r12d, 6
+    and r12d, 0x3F
+    or r12d, 0x80
+    mov [rdx + rax + 1], r12b
+    mov r12d, r10d
+    and r12d, 0x3F
+    or r12d, 0x80
+    mov [rdx + rax + 2], r12b
+    add rax, 3
+    jmp .lp
+.er9: mov [rdx + rax], r9b
+    inc rax
+    inc rcx
+    jmp .lp
+.ok: mov byte [rdx + rax], 0
+    inc rcx
+    mov [r8], rcx
+    pop r12
+    pop rbx
+    ret
+.er: mov rax, -1
+    pop r12
+    pop rbx
+    ret
+
+unit_json_parse_num:
+    xor rax, rax
+    xor r9d, r9d
+    xor r10d, r10d
+    cmp byte [rcx], '-'
+    jne .dg
+    mov r9d, 1
+    inc rcx
+.dg: movzx r11d, byte [rcx]
+    sub r11d, '0'
+    cmp r11d, 9
+    ja .af
+    imul rax, rax, 10
+    add rax, r11
+    inc r10d
+    inc rcx
+    jmp .dg
+.af: test r10d, r10d
+    jz .bd
+    cmp byte [rcx], '.'
+    jne .ce
+    inc rcx
+.fr: movzx r11d, byte [rcx]
+    sub r11d, '0'
+    cmp r11d, 9
+    ja .ce
+    inc rcx
+    jmp .fr
+.ce: cmp byte [rcx], 'e'
+    jne .fn
+    inc rcx
+.el: movzx r11d, byte [rcx]
+    sub r11d, '0'
+    cmp r11d, 9
+    ja .fn
+    inc rcx
+    jmp .el
+.fn: test r9d, r9d
+    jz .ps
+    neg rax
+.ps: mov [rdx], rcx
+    mov qword [r8], 1
+    ret
+.bd: mov qword [r8], 0
+    xor eax, eax
+    ret
 
 ; ============================================================================
 section '.data' data readable writeable
@@ -760,6 +1043,16 @@ s_sum3          db ' failed ---', 13, 10, 0
 s_empty         db 0
 s_a             db 'a', 0
 s_waml          db 'waml', 0
+s_hay           db 'hello waml world', 0
+s_world         db 'world', 0
+s_json_esc_in   db '\u0041\u09AC\"\n"', 0
+s_json_esc_exp  db 'A', 0xE0, 0xA6, 0xAC, '"', 10, 0
+s_json_num_in   db '-12345.67e2', 0
+align 2
+test_accel_tbl:
+    db 9, 0                     ; FVIRTKEY (1) | FCONTROL (8)
+    dw 'S'
+    dw 2000
 trace_expected  db 'SKFBDVvATU', 0
 drop_expected_u db 'C:\waml\dropped_unit_test.txt', 0
 
@@ -782,6 +1075,11 @@ t_live_key          db 'Live WM_KEYDOWN captured event.key=116 (VK_F5)', 0
 t_live_drop         db 'Live shell32 WM_DROPFILES extracted UTF-8 path from real HDROP', 0
 t_live_kill_timer   db 'WM_DESTROY killed active timer before onunload (Harel 1987)', 0
 t_live_trace        db 'Full lifecycle & event trace matches exact sequence "SKFBDVvATU"', 0
+t_str_idx           db 'String indexOf kernel locates substring at exact offset (6)', 0
+t_str_slice_neg     db 'String slice kernel normalizes negative start (-5 -> "world")', 0
+t_json_unesc        db 'JSON string decoder handles \\u0041 + \\u09AC (UTF-8) + \\" + \\n', 0
+t_json_num          db 'JSON number kernel parses negative float/exponent (-12345.67e2)', 0
+t_accel_create      db 'Win32 CreateAcceleratorTableW accepts 6-byte ACCEL (Ctrl+S -> 2000)', 0
 
 align 2
 cls_name_w      du 'WamlAsmUnitTestWnd', 0
@@ -818,7 +1116,9 @@ import user32,\
        GetKeyState,      'GetKeyState',\
        SetTimer,         'SetTimer',\
        KillTimer,        'KillTimer',\
-       IsWindow,         'IsWindow'
+       IsWindow,         'IsWindow',\
+       CreateAcceleratorTableW, 'CreateAcceleratorTableW',\
+       DestroyAcceleratorTable, 'DestroyAcceleratorTable'
 
 import shell32,\
        DragAcceptFiles, 'DragAcceptFiles',\

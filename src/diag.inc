@@ -1850,7 +1850,8 @@ sugg_list_tags:
 sugg_list_attrs:
     db 'id',0,'type',0,'x',0,'y',0,'w',0,'h',0,'width',0,'height',0,'left',0,'top',0
     db 'text',0,'title',0,'label',0,'value',0,'checked',0,'tip',0,'tooltip',0
-    db 'onclick',0,'onchange',0,'onselect',0,'onload',0,'onclose',0,'onunload',0
+    db 'onclick',0,'onchange',0,'onselect',0,'oninput',0,'ondblclick',0,'shortcut',0
+    db 'onload',0,'onclose',0,'onunload',0
     db 'onresize',0,'onkeydown',0,'onfocus',0,'onblur',0,'ondrop',0,'onstart',0,'onstop',0
     db 'resizable',0,'resizeable',0,'fixed',0
     db 'icon',0,'app',0,'name',0,'version',0,'ver',0,'author',0,'company',0,'description',0,'desc',0
@@ -1861,7 +1862,7 @@ sugg_list_types:
     db 'text',0,'password',0,'checkbox',0,'radio',0,'range',0,'date',0,'button',0,0
 
 sugg_list_objs:
-    db 'console',0,'window',0,'document',0,'Math',0,'Date',0,'mem',0,'ffi',0,'uac',0,'daemon',0,'db',0,'event',0,0
+    db 'console',0,'window',0,'document',0,'Math',0,'Date',0,'mem',0,'ffi',0,'uac',0,'daemon',0,'db',0,'event',0,'json',0,'http',0,0
 
 sugg_list_builtins:
     db 'alert',0,'info',0,'warn',0,'error',0,'confirm',0,'confirmCancel',0,'askYesNoCancel',0
@@ -1879,6 +1880,10 @@ sugg_list_members:
     db 'isElevated',0,'elevate',0,'runAs',0,'singleInstance',0,'sleep',0,'stop',0,'running',0
     db 'isService',0,'tray',0,'notify',0,'removeTray',0,'install',0,'uninstall',0
     db 'key',0,'ctrl',0,'shift',0,'alt',0,'width',0,'height',0,'file',0,'preventDefault',0
+    db 'trim',0,'toLowerCase',0,'toUpperCase',0,'contains',0,'startsWith',0,'endsWith',0
+    db 'indexOf',0,'slice',0,'replace',0,'split',0
+    db 'parse',0,'parseArray',0,'stringify',0,'ok',0,'getStr',0,'getObj',0,'getArray',0
+    db 'post',0,'request',0,'status',0,'setHeader',0,'clearHeaders',0
     db 'title',0,'log',0,'random',0,'now',0,0
 
 ; Debug Report Strings

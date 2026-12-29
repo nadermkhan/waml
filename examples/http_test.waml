@@ -1,0 +1,56 @@
+<console />
+
+<script>
+let passed: int = 0;
+let failed: int = 0;
+
+function check(cond: bool, label: string) {
+    if (cond) {
+        passed = passed + 1;
+        console.log("[PASS] " + label);
+    } else {
+        failed = failed + 1;
+        console.log("[FAIL] " + label);
+    }
+}
+
+let baseUrl: string = readFile("_waml_http_url.txt").trim();
+check(baseUrl.startsWith("http://127.0.0.1:"), "Loaded local HTTP test server URL (" + baseUrl + ")");
+
+// 1. GET with query string + JSON parse
+let r1: string = http.get(baseUrl + "/hello?name=waml&ver=3");
+check(http.status() == 200 && http.error() == 0, "http.get() status == 200, error == 0");
+let j1: map = json.parse(r1);
+check(json.ok() && json.getStr(j1, "greeting") == "hello waml" && json.getInt(j1, "ver") == 3, "http.get() + json.parse() query string round-trip");
+
+// 2. POST JSON with custom header
+http.setHeader("X-Waml-Token", "secret-42");
+let payload: map = {};
+payload.set("tool", "waml");
+payload.set("native", true);
+payload.set("kb", 28);
+let r2: string = http.post(baseUrl + "/echo", json.stringify(payload));
+check(http.status() == 201 && http.error() == 0, "http.post() status == 201");
+let j2: map = json.parse(r2);
+check(json.ok() && json.getStr(j2, "token") == "secret-42", "http.setHeader() custom header delivered");
+let echoed: map = json.getObj(j2, "body");
+check(json.getStr(echoed, "tool") == "waml" && json.getBool(echoed, "native") && json.getInt(echoed, "kb") == 28, "http.post() JSON body echoed intact");
+
+// 3. clearHeaders() + generic PUT via http.request()
+http.clearHeaders();
+let r3: string = http.request("PUT", baseUrl + "/put", "raw-payload", "text/plain");
+check(http.status() == 200 && r3 == "PUT:raw-payload:none", "http.clearHeaders() + http.request('PUT') verified");
+
+// 4. Dynamic >10KB response body streaming
+let r4: string = http.get(baseUrl + "/large");
+check(http.status() == 200 && r4.length == 12000 && r4.startsWith("WAML") && r4.endsWith("END!"), "http.get() >10KB dynamic response buffer (len=12000)");
+
+// 5. HTTP 404 handling
+let r5: string = http.get(baseUrl + "/missing");
+check(http.status() == 404 && r5.contains("not found"), "http.get() 404 status & error body handled cleanly");
+
+console.log("=== Waml WinHTTP + JSON Test Summary: " + passed + " passed, " + failed + " failed ===");
+if (failed > 0) {
+    exit(1);
+}
+</script>
