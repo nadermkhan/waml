@@ -14,11 +14,22 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Cache FASM 1.73.35
+        id: cache-fasm
+        uses: actions/cache@v4
+        with:
+          path: C:\fasm
+          key: fasm-win-17335
+
       - name: Download FASM for Windows
+        if: steps.cache-fasm.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          $fasmUrl = "https://flatassembler.net/fasmw17335.zip"
-          Invoke-WebRequest -Uri $fasmUrl -OutFile fasm.zip
+          # Use curl.exe (avoids .NET Schannel HandshakeFailure against flatassembler.net)
+          curl.exe -fsSL --retry 3 --retry-delay 2 -o fasm.zip "https://flatassembler.net/fasmw17335.zip"
+          if ($LASTEXITCODE -ne 0) {
+            throw "curl.exe failed to download FASM (exit=$LASTEXITCODE)"
+          }
           Expand-Archive -Path fasm.zip -DestinationPath C:\fasm -Force
           Remove-Item fasm.zip
 
