@@ -292,7 +292,14 @@ ensure_str:
     mov cl, REG_RCX
     mov dl, REG_RAX
     call emit_mov_reg_reg
+    cmp dword [last_expr_type], VAL_FLOAT
+    je .from_float
     mov rcx, RT_ITOA
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_STR
+    ret
+.from_float:
+    mov rcx, RT_FTOA
     call emit_call_rt
     mov dword [last_expr_type], VAL_STR
 .ok:
@@ -300,7 +307,21 @@ ensure_str:
 
 ensure_int:
     cmp dword [last_expr_type], VAL_STR
+    je .from_str
+    cmp dword [last_expr_type], VAL_FLOAT
     jne .ok
+    ; movq xmm0, rax; cvttsd2si rax, xmm0
+    mov eax, 0x6E0F4866
+    call emit_d
+    mov al, 0xC0
+    call emit_b
+    mov eax, 0x2C0F48F2
+    call emit_d
+    mov al, 0xC0
+    call emit_b
+    mov dword [last_expr_type], VAL_INT
+    ret
+.from_str:
     mov cl, REG_RCX
     mov dl, REG_RAX
     call emit_mov_reg_reg
@@ -310,7 +331,33 @@ ensure_int:
 .ok:
     ret
 
-; Map [last_expr_type] -> edx runtime value tag (1=int, 2=str, 4=bool, 5=arr, 6=map, 7=null)
+ensure_float:
+    cmp dword [last_expr_type], VAL_FLOAT
+    je .ok
+    cmp dword [last_expr_type], VAL_STR
+    je .from_str
+    ; cvtsi2sd xmm0, rax; movq rax, xmm0
+    mov eax, 0x2A0F48F2
+    call emit_d
+    mov al, 0xC0
+    call emit_b
+    mov eax, 0x7E0F4866
+    call emit_d
+    mov al, 0xC0
+    call emit_b
+    mov dword [last_expr_type], VAL_FLOAT
+    ret
+.from_str:
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_ATOF
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_FLOAT
+.ok:
+    ret
+
+; Map [last_expr_type] -> edx runtime value tag (1=int, 2=str, 4=bool, 5=arr, 6=map, 7=null, 8=float, 9=struct)
 get_cur_val_tag:
     mov eax, [last_expr_type]
     mov edx, 2
@@ -328,19 +375,28 @@ get_cur_val_tag:
     mov edx, 7
     cmp eax, VAL_NULL
     je .done
+    mov edx, 8
+    cmp eax, VAL_FLOAT
+    je .done
+    mov edx, 9
+    cmp eax, VAL_STRUCT
+    je .done
     mov edx, 1
 .done:
     ret
+
+include 'struct_canvas_parser.inc'
 
 ; ----------------------------------------------------------------------------
 ; Static Type Checking & Null Safety Helpers (v2.0)
 ; ----------------------------------------------------------------------------
 
-; parse_type_annot() -> eax = VAL_*, edx = is_nullable (0/1)
+; parse_type_annot() -> eax = VAL_*, edx = is_nullable (0/1), [cur_decl_elem_type] = sub_type
 parse_type_annot:
     push r12
     push r13
     push r14
+    mov dword [cur_decl_elem_type], VAL_ANY
     call peek_tok
     cmp edx, TOK_IDENT
     jne .bad_type
@@ -355,6 +411,12 @@ parse_type_annot:
     jnz .t_int
     ident_is r12, r13, ty_i64
     jnz .t_int
+    ident_is r12, r13, ty_float
+    jnz .t_float
+    ident_is r12, r13, ty_f64
+    jnz .t_float
+    ident_is r12, r13, ty_double
+    jnz .t_float
     ident_is r12, r13, ty_string
     jnz .t_str
     ident_is r12, r13, ty_str
@@ -374,23 +436,50 @@ parse_type_annot:
     ident_is r12, r13, ty_ptr
     jnz .t_ptr
 
+    ; Check declared struct name
+    mov rsi, r12
+    mov rcx, r13
+    call find_struct
+    cmp eax, -1
+    je .unk_type
+    mov [cur_decl_elem_type], eax
+    mov eax, VAL_STRUCT
+    jmp .chk_brack
+
+.unk_type:
     ; Unknown type name -> E0312
     mov edx, r14d
     mov ecx, r13d
     call emit_err_type_mis
     mov eax, VAL_INT
     jmp .chk_q
-.t_int:  mov eax, VAL_INT
-         jmp .chk_q
-.t_str:  mov eax, VAL_STR
-         jmp .chk_q
-.t_bool: mov eax, VAL_BOOL
-         jmp .chk_q
-.t_arr:  mov eax, VAL_ARRAY
-         jmp .chk_q
-.t_map:  mov eax, VAL_MAP
-         jmp .chk_q
-.t_ptr:  mov eax, VAL_PTR
+.t_int:   mov eax, VAL_INT
+          jmp .chk_brack
+.t_float: mov eax, VAL_FLOAT
+          jmp .chk_brack
+.t_str:   mov eax, VAL_STR
+          jmp .chk_brack
+.t_bool:  mov eax, VAL_BOOL
+          jmp .chk_brack
+.t_arr:   mov eax, VAL_ARRAY
+          jmp .chk_q
+.t_map:   mov eax, VAL_MAP
+          jmp .chk_q
+.t_ptr:   mov eax, VAL_PTR
+.chk_brack:
+    ; Support typed arrays: T[] (e.g. string[], int[], float[], bool[])
+    push rax
+    call peek_type
+    cmp eax, TOK_LBRACK
+    pop rax
+    jne .chk_q
+    push rax
+    call advance_tok            ; consume '['
+    mov ecx, TOK_RBRACK
+    call expect_tok             ; consume ']'
+    pop rax
+    mov [cur_decl_elem_type], eax
+    mov eax, VAL_ARRAY
 .chk_q:
     push rax
     xor edx, edx
@@ -422,6 +511,12 @@ types_compatible:
     je .yes
     cmp edx, VAL_NULL
     je .yes
+    cmp ecx, VAL_FLOAT
+    jne .chk_ib
+    cmp edx, VAL_INT
+    je .yes
+    jmp .no
+.chk_ib:
     cmp ecx, VAL_INT
     jne .chk_b
     cmp edx, VAL_BOOL
@@ -648,7 +743,9 @@ add_sym:
     mov [rbx + SYM.is_nullable], eax
     mov eax, [cur_decl_is_param]
     mov [rbx + SYM.is_param], eax
-    mov qword [rbx + SYM.str_buf_off], 0
+    mov eax, [cur_decl_elem_type]
+    mov [rbx + SYM.elem_type], eax
+    mov dword [rbx + SYM.elem_type + 4], 0
 
     ; All variables (including dynamic heap strings!) use a clean 8-byte slot (local stack or .data)
 .alloc_val64:
@@ -687,12 +784,17 @@ emit_store_sym:
     je .store_str
     cmp dword [last_expr_type], VAL_NULL
     je .store_raw64
+    cmp dword [rbx + SYM.vtype], VAL_FLOAT
+    je .s_ef
     cmp dword [rbx + SYM.vtype], VAL_INT
     je .s_ei
     cmp dword [rbx + SYM.vtype], VAL_BOOL
     jne .store_raw64
 .s_ei:
     call ensure_int
+    jmp .store_raw64
+.s_ef:
+    call ensure_float
 .store_raw64:
     cmp dword [rbx + SYM.is_local], 0
     je .store_glob_int
@@ -962,6 +1064,8 @@ emit_load_sym:
     mov [last_expr_type], eax
     mov eax, [rbx + SYM.is_nullable]
     mov [last_expr_nullable], eax
+    mov eax, [rbx + SYM.elem_type]
+    mov [last_expr_elem_type], eax
 .load_raw64:
     cmp dword [rbx + SYM.is_local], 0
     je .load_glob_int
@@ -1993,6 +2097,10 @@ parse_eq:
     je .str_cmp
     cmp dword [last_expr_type], VAL_STR
     je .str_cmp_lhs_int
+    cmp r14d, VAL_FLOAT
+    je .flt_eq
+    cmp dword [last_expr_type], VAL_FLOAT
+    je .flt_eq
 .raw_eq:
     call emit_cmp_rcx_rax
     mov cl, CC_E
@@ -2004,10 +2112,26 @@ parse_eq:
     mov dword [last_expr_type], VAL_BOOL
     mov dword [last_expr_nullable], 0
     jmp .loop
+.flt_eq:
+    mov ecx, r14d
+    mov edx, [last_expr_type]
+    call emit_sse2_load_pair
+    ; ucomisd xmm0, xmm1 -> 66 0F 2E C1
+    mov eax, 0xC12E0F66
+    call emit_d
+    mov cl, CC_E
+    cmp r13d, TOK_EQ
+    je .setcc
+    mov cl, CC_NE
+    jmp .setcc
 .str_cmp_lhs_int:
     call emit_save_rax_temp
     mov r12d, eax
     mov rcx, RT_ITOA
+    cmp r14d, VAL_FLOAT
+    jne .scli_go
+    mov rcx, RT_FTOA
+.scli_go:
     call emit_call_rt
     mov cl, REG_RCX
     mov dl, REG_RAX
@@ -2029,6 +2153,10 @@ parse_eq:
     mov dl, REG_RAX
     call emit_mov_reg_reg
     mov rcx, RT_ITOA
+    cmp dword [last_expr_type], VAL_FLOAT
+    jne .scr_go
+    mov rcx, RT_FTOA
+.scr_go:
     call emit_call_rt
     mov cl, REG_RDX
     mov dl, REG_RAX
@@ -2063,6 +2191,7 @@ parse_eq:
 parse_rel:
     push r12
     push r13
+    push r14
     call parse_add
 .loop:
     call peek_type
@@ -2076,16 +2205,28 @@ parse_rel:
     jne .done
 .op:
     mov r13d, eax
+    mov r14d, [last_expr_type]
     call advance_tok
+    cmp r14d, VAL_FLOAT
+    je .rel_lhs_ok
     call ensure_int
+    mov r14d, VAL_INT
+.rel_lhs_ok:
     call emit_save_rax_temp
     mov r12d, eax
     call parse_add
+    cmp dword [last_expr_type], VAL_FLOAT
+    je .rel_rhs_ok
     call ensure_int
+.rel_rhs_ok:
     mov cl, REG_RCX
     mov edx, r12d
     call emit_mov_reg_rbp
     call pop_temp
+    cmp r14d, VAL_FLOAT
+    je .flt_rel
+    cmp dword [last_expr_type], VAL_FLOAT
+    je .flt_rel
     call emit_cmp_rcx_rax
     cmp r13d, TOK_LT
     je .cc_l
@@ -2102,9 +2243,31 @@ parse_rel:
 .cc_g:  mov cl, CC_G
 .emit_cc:
     call emit_setcc_rax
-    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_type], VAL_BOOL
     jmp .loop
+.flt_rel:
+    mov ecx, r14d
+    mov edx, [last_expr_type]
+    call emit_sse2_load_pair
+    ; ucomisd xmm0, xmm1 -> 66 0F 2E C1
+    mov eax, 0xC12E0F66
+    call emit_d
+    cmp r13d, TOK_LT
+    je .fcc_b
+    cmp r13d, TOK_LE
+    je .fcc_be
+    cmp r13d, TOK_GT
+    je .fcc_a
+    mov cl, CC_AE
+    jmp .emit_cc
+.fcc_b:  mov cl, CC_B
+         jmp .emit_cc
+.fcc_be: mov cl, CC_BE
+         jmp .emit_cc
+.fcc_a:  mov cl, CC_A
+         jmp .emit_cc
 .done:
+    pop r14
     pop r13
     pop r12
     ret
@@ -2113,6 +2276,7 @@ parse_add:
     push r12
     push r13
     push r14
+    push r15
     call parse_mul
 .loop:
     call peek_type
@@ -2135,10 +2299,24 @@ parse_add:
     mov edx, r12d
     call emit_mov_reg_rbp
     call pop_temp
+    cmp r14d, VAL_FLOAT
+    je .flt_add
+    cmp dword [last_expr_type], VAL_FLOAT
+    je .flt_add
     lea rsi, [blob_add]
     mov rcx, blob_add_end - blob_add
     call emit_bytes
     mov dword [last_expr_type], VAL_INT
+    jmp .loop
+.flt_add:
+    mov ecx, r14d
+    mov edx, [last_expr_type]
+    call emit_sse2_load_pair
+    ; addsd xmm0, xmm1 -> F2 0F 58 C1
+    mov eax, 0xC1580FF2
+    call emit_d
+    call emit_xmm0_to_rax
+    mov dword [last_expr_type], VAL_FLOAT
     jmp .loop
 .concat_lhs_int:
     call emit_save_rax_temp
@@ -2147,6 +2325,10 @@ parse_add:
     mov edx, r12d
     call emit_mov_reg_rbp
     mov rcx, RT_ITOA
+    cmp r14d, VAL_FLOAT
+    jne .cli_go
+    mov rcx, RT_FTOA
+.cli_go:
     call emit_call_rt
     mov cl, REG_RCX
     mov dl, REG_RAX
@@ -2167,6 +2349,10 @@ parse_add:
     mov dl, REG_RAX
     call emit_mov_reg_reg
     mov rcx, RT_ITOA
+    cmp dword [last_expr_type], VAL_FLOAT
+    jne .cr_go
+    mov rcx, RT_FTOA
+.cr_go:
     call emit_call_rt
 .concat_both_str:
     mov cl, REG_RDX
@@ -2183,6 +2369,7 @@ parse_add:
 .do_minus:
     call peek_tok
     mov r14d, [rax + TOK.src_off]
+    mov r15d, [last_expr_type]
     call advance_tok
     cmp dword [last_expr_nullable], 0
     je .sub_nn1
@@ -2190,12 +2377,16 @@ parse_add:
     mov ecx, 1
     call emit_err_null_deref
 .sub_nn1:
-    cmp dword [last_expr_type], VAL_STR
+    cmp r15d, VAL_STR
     jne .sub_lhs_ok
     mov edx, r14d
     call emit_err_type_arith
 .sub_lhs_ok:
+    cmp r15d, VAL_FLOAT
+    je .sub_lhs_f
     call ensure_int
+    mov r15d, VAL_INT
+.sub_lhs_f:
     call emit_save_rax_temp
     mov r12d, eax
     call parse_mul
@@ -2210,18 +2401,37 @@ parse_add:
     mov edx, r14d
     call emit_err_type_arith
 .sub_rhs_ok:
+    cmp dword [last_expr_type], VAL_FLOAT
+    je .sub_rhs_f
     call ensure_int
+.sub_rhs_f:
     mov cl, REG_RCX
     mov edx, r12d
     call emit_mov_reg_rbp
     call pop_temp
+    cmp r15d, VAL_FLOAT
+    je .flt_sub
+    cmp dword [last_expr_type], VAL_FLOAT
+    je .flt_sub
     lea rsi, [blob_sub]
     mov rcx, blob_sub_end - blob_sub
     call emit_bytes
     mov dword [last_expr_type], VAL_INT
     mov dword [last_expr_nullable], 0
     jmp .loop
+.flt_sub:
+    mov ecx, r15d
+    mov edx, [last_expr_type]
+    call emit_sse2_load_pair
+    ; subsd xmm0, xmm1 -> F2 0F 5C C1
+    mov eax, 0xC15C0FF2
+    call emit_d
+    call emit_xmm0_to_rax
+    mov dword [last_expr_type], VAL_FLOAT
+    mov dword [last_expr_nullable], 0
+    jmp .loop
 .done:
+    pop r15
     pop r14
     pop r13
     pop r12
@@ -2231,6 +2441,7 @@ parse_mul:
     push r12
     push r13
     push r14
+    push r15
     call parse_unary
 .loop:
     call peek_tok
@@ -2243,6 +2454,7 @@ parse_mul:
 .op:
     mov r13d, edx
     mov r14d, [rax + TOK.src_off]
+    mov r15d, [last_expr_type]
     call advance_tok
     cmp dword [last_expr_nullable], 0
     je .mul_nn1
@@ -2250,12 +2462,16 @@ parse_mul:
     mov ecx, 1
     call emit_err_null_deref
 .mul_nn1:
-    cmp dword [last_expr_type], VAL_STR
+    cmp r15d, VAL_STR
     jne .mul_lhs_ok
     mov edx, r14d
     call emit_err_type_arith
 .mul_lhs_ok:
+    cmp r15d, VAL_FLOAT
+    je .mul_lhs_f
     call ensure_int
+    mov r15d, VAL_INT
+.mul_lhs_f:
     call emit_save_rax_temp
     mov r12d, eax
     ; Compile-time check E0309: division or modulo by literal 0!
@@ -2296,15 +2512,27 @@ parse_mul:
     mov edx, r14d
     call emit_err_type_arith
 .mul_rhs_ok:
+    cmp dword [last_expr_type], VAL_FLOAT
+    je .mul_rhs_f
     call ensure_int
+.mul_rhs_f:
     mov cl, REG_RCX
     mov edx, r12d
     call emit_mov_reg_rbp
     call pop_temp
+    cmp r13d, TOK_PERCENT
+    je .do_mod
+    cmp r15d, VAL_FLOAT
+    je .flt_muldiv
+    cmp dword [last_expr_type], VAL_FLOAT
+    je .flt_muldiv
     cmp r13d, TOK_STAR
     je .do_mul
-    cmp r13d, TOK_SLASH
-    je .do_div
+    lea rsi, [blob_div]
+    mov rcx, blob_div_end - blob_div
+    call emit_bytes
+    jmp .next
+.do_mod:
     lea rsi, [blob_mod]
     mov rcx, blob_mod_end - blob_mod
     call emit_bytes
@@ -2313,15 +2541,29 @@ parse_mul:
     lea rsi, [blob_mul]
     mov rcx, blob_mul_end - blob_mul
     call emit_bytes
-    jmp .next
-.do_div:
-    lea rsi, [blob_div]
-    mov rcx, blob_div_end - blob_div
-    call emit_bytes
 .next:
     mov dword [last_expr_type], VAL_INT
     jmp .loop
+.flt_muldiv:
+    mov ecx, r15d
+    mov edx, [last_expr_type]
+    call emit_sse2_load_pair
+    cmp r13d, TOK_STAR
+    je .f_mul
+    ; divsd xmm0, xmm1 -> F2 0F 5E C1
+    mov eax, 0xC15E0FF2
+    call emit_d
+    jmp .f_md_fin
+.f_mul:
+    ; mulsd xmm0, xmm1 -> F2 0F 59 C1
+    mov eax, 0xC1590FF2
+    call emit_d
+.f_md_fin:
+    call emit_xmm0_to_rax
+    mov dword [last_expr_type], VAL_FLOAT
+    jmp .loop
 .done:
+    pop r15
     pop r14
     pop r13
     pop r12
@@ -2337,11 +2579,24 @@ parse_unary:
 .neg:
     call advance_tok
     call parse_unary
+    cmp dword [last_expr_type], VAL_FLOAT
+    je .neg_float
     call ensure_int
     lea rsi, [blob_neg]
     mov rcx, blob_neg_end - blob_neg
     call emit_bytes
     mov dword [last_expr_type], VAL_INT
+    ret
+.neg_float:
+    ; Flip IEEE-754 sign bit (bit 63)
+    mov cl, REG_RCX
+    mov rdx, 0x8000000000000000
+    call emit_mov_reg_imm64
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xC831              ; xor rax, rcx
+    call emit_w
+    mov dword [last_expr_type], VAL_FLOAT
     ret
 .not:
     call advance_tok
@@ -2385,7 +2640,9 @@ parse_postfix:
     mov r14d, [rax + TOK.src_off]
     call advance_tok
 
-    ; Dispatch by receiver type: VAL_ARRAY, VAL_MAP, or string
+    ; Dispatch by receiver type: VAL_STRUCT, VAL_ARRAY, VAL_MAP, or string
+    cmp dword [last_expr_type], VAL_STRUCT
+    je .pf_struct
     cmp dword [last_expr_type], VAL_ARRAY
     je .pf_arr
     cmp dword [last_expr_type], VAL_MAP
@@ -2662,10 +2919,34 @@ parse_postfix:
     mov rcx, RT_STR_SPLIT
     call emit_call_rt
     mov dword [last_expr_type], VAL_ARRAY
+    mov dword [last_expr_elem_type], VAL_STR
     mov dword [last_expr_nullable], 0
     jmp .pf_lp
 
-; --- Array indexing: arr[idx] ---
+; --- Struct field read: expr.field (compile-time checked O(1) offset load!) ---
+.pf_struct:
+    mov ecx, [last_expr_elem_type]
+    mov rsi, r12
+    mov rdx, r13
+    call find_struct_field
+    test rax, rax
+    jz .pf_bad_mem
+    mov rbx, rax                ; FIELD*
+    ; mov rax, [rax + FIELD.offset] -> 48 8B 80 disp32
+    mov al, 0x48
+    call emit_b
+    mov ax, 0x808B
+    call emit_w
+    mov eax, [rbx + FIELD.offset]
+    call emit_d
+    mov eax, [rbx + FIELD.vtype]
+    mov [last_expr_type], eax
+    mov eax, [rbx + FIELD.elem_type]
+    mov [last_expr_elem_type], eax
+    mov dword [last_expr_nullable], 0
+    jmp .pf_lp
+
+; --- Array indexing: arr[idx] (propagates typed array element type T[]!) ---
 .pf_index:
     mov r15d, [rax + TOK.src_off]
     cmp dword [last_expr_nullable], 0
@@ -2674,6 +2955,8 @@ parse_postfix:
     mov ecx, 1
     call emit_err_null_deref
 .pfi_nn:
+    mov eax, [last_expr_elem_type]
+    push rax                    ; preserve array element type across index expr
     call advance_tok            ; consume '['
     call emit_save_rax_temp
     mov r12d, eax               ; temp slot for array handle
@@ -2690,7 +2973,27 @@ parse_postfix:
     call pop_temp
     mov rcx, RT_ARR_GET
     call emit_call_rt
+    pop rdx                     ; saved elem_type
+    cmp edx, VAL_ANY
+    je .pfi_untyped
+    mov [last_expr_type], edx
+    cmp edx, VAL_STR
+    jne .pfi_done
+    ; Guard empty/null string slot -> ""
+    call emit_test_rax_rax
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    push rax
+    mov cl, REG_RAX
+    mov rdx, [off_s_empty]
+    call emit_lea_rdata
+    pop rcx
+    call patch_rel32_here
+    jmp .pfi_done
+.pfi_untyped:
     mov dword [last_expr_type], VAL_INT
+.pfi_done:
+    mov dword [last_expr_elem_type], VAL_ANY
     mov dword [last_expr_nullable], 0
     jmp .pf_lp
 
@@ -2963,9 +3266,14 @@ parse_primary:
     push r15
 
     mov dword [last_expr_nullable], 0
+    mov dword [last_expr_elem_type], VAL_ANY
     call peek_tok
     cmp edx, TOK_INT
     je .lit_int
+    cmp edx, TOK_FLOAT
+    je .lit_float
+    cmp edx, KW_NEW
+    je .lit_new
     cmp edx, KW_TRUE
     je .lit_true
     cmp edx, KW_FALSE
@@ -2992,6 +3300,18 @@ parse_primary:
     mov cl, REG_RAX
     call emit_mov_reg_imm64
     mov dword [last_expr_type], VAL_INT
+    jmp .done
+
+.lit_float:
+    mov rdx, [rax + TOK.ival]
+    call advance_tok
+    mov cl, REG_RAX
+    call emit_mov_reg_imm64
+    mov dword [last_expr_type], VAL_FLOAT
+    jmp .done
+
+.lit_new:
+    call parse_new_expr
     jmp .done
 
 .lit_true:
@@ -3115,7 +3435,7 @@ parse_primary:
     cmp eax, TOK_DOT
     jne .plain_var
 
-    ; Check Math.random(max)
+    ; Check Math.* (random, sqrt, abs, floor, ceil, round, sin, cos)
     ident_is r12, r13, js_Math
     jz .chk_Date
     call advance_tok            ; consume '.'
@@ -3128,7 +3448,147 @@ parse_primary:
     call advance_tok
     ident_is r12, r13, js_random
     jnz .bi_random
+    ident_is r12, r13, js_sqrt
+    jnz .bi_math_sqrt
+    ident_is r12, r13, js_abs
+    jnz .bi_math_abs
+    ident_is r12, r13, js_floor
+    jnz .bi_math_floor
+    ident_is r12, r13, js_ceil
+    jnz .bi_math_ceil
+    ident_is r12, r13, js_round
+    jnz .bi_math_round
+    ident_is r12, r13, js_sin
+    jnz .bi_math_sin
+    ident_is r12, r13, js_cos
+    jnz .bi_math_cos
     call emit_err_bad_member
+    jmp .done
+
+.bi_math_sqrt:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    call ensure_float
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    ; movq xmm0, rax; sqrtsd xmm0, xmm0; movq rax, xmm0
+    mov eax, 0x6E0F4866
+    call emit_d
+    mov al, 0xC0
+    call emit_b
+    mov eax, 0xC0510FF2         ; sqrtsd xmm0, xmm0
+    call emit_d
+    call emit_xmm0_to_rax
+    mov dword [last_expr_type], VAL_FLOAT
+    jmp .done
+
+.bi_math_abs:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    cmp dword [last_expr_type], VAL_FLOAT
+    je .abs_flt
+    call ensure_int
+    ; cqo; xor rax, rdx; sub rax, rdx
+    mov ax, 0x9948
+    call emit_w
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xD031
+    call emit_w
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xD029
+    call emit_w
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+.abs_flt:
+    mov cl, REG_RCX
+    mov rdx, 0x7FFFFFFFFFFFFFFF
+    call emit_mov_reg_imm64
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xC821              ; and rax, rcx
+    call emit_w
+    mov dword [last_expr_type], VAL_FLOAT
+    jmp .done
+
+.bi_math_floor:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    call ensure_float
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_MATH_FLOOR
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_FLOAT
+    jmp .done
+
+.bi_math_ceil:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    call ensure_float
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_MATH_CEIL
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_FLOAT
+    jmp .done
+
+.bi_math_round:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    call ensure_float
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_MATH_ROUND
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_FLOAT
+    jmp .done
+
+.bi_math_sin:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    call ensure_float
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_MATH_SIN
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_FLOAT
+    jmp .done
+
+.bi_math_cos:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    call ensure_float
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_MATH_COS
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_FLOAT
     jmp .done
 
 .chk_Date:
@@ -4035,6 +4495,7 @@ parse_primary:
 include 'json_http_parser.inc'
 include 'task_arena_parser.inc'
 include 'db_parser.inc'
+include 'os_gfx_parser.inc'
 
 ; Namespaced Module Function Call: ns.fnName(args...)
 .chk_ns_call:
@@ -4207,6 +4668,10 @@ include 'db_parser.inc'
     jnz .bi_number
     ident_is r12, r13, js_parseInt
     jnz .bi_number
+    ident_is r12, r13, js_Float
+    jnz .bi_float
+    ident_is r12, r13, js_parseFloat
+    jnz .bi_float
     ident_is r12, r13, js_String
     jnz .bi_string
     ident_is r12, r13, js_len
@@ -4398,6 +4863,8 @@ include 'db_parser.inc'
     mov [last_expr_type], edx
     mov edx, [rax + FN.ret_nullable]
     mov [last_expr_nullable], edx
+    mov edx, [rax + FN.ret_sub_type]
+    mov [last_expr_elem_type], edx
     jmp .done
 
 .too_many_args:
@@ -4988,6 +5455,14 @@ include 'db_parser.inc'
     call ensure_int
     jmp .done
 
+.bi_float:
+    call advance_tok
+    call parse_expr
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    call ensure_float
+    jmp .done
+
 .bi_string:
     call advance_tok
     call parse_expr
@@ -5146,11 +5621,17 @@ parse_stmt:
     je .stmt_import
     cmp edx, KW_EXTERN
     je .stmt_extern
+    cmp edx, KW_STRUCT
+    je .stmt_struct
     cmp edx, TOK_IDENT
     je .stmt_ident
 
     call parse_expr
     call skip_semi
+    jmp .done
+
+.stmt_struct:
+    call parse_struct_def
     jmp .done
 
 .stmt_extern:
@@ -5195,6 +5676,7 @@ parse_stmt:
     ; Optional TypeScript-style type annotation (: int | string | bool | array | map | ptr + optional ?)
     mov dword [cur_decl_has_type], 0
     mov dword [cur_decl_nullable], 0
+    mov dword [cur_decl_elem_type], VAL_ANY
     call peek_type
     cmp eax, TOK_COLON
     jne .let_no_type
@@ -5210,7 +5692,9 @@ parse_stmt:
     push qword [cur_decl_has_type]
     push qword [cur_decl_type]
     push qword [cur_decl_nullable]
+    push qword [cur_decl_elem_type]
     call parse_expr
+    pop qword [cur_decl_elem_type]
     pop qword [cur_decl_nullable]
     pop qword [cur_decl_type]
     pop qword [cur_decl_has_type]
@@ -5263,6 +5747,8 @@ parse_stmt:
 .let_inf_ok:
     mov eax, [last_expr_nullable]
     mov [cur_decl_nullable], eax
+    mov eax, [last_expr_elem_type]
+    mov [cur_decl_elem_type], eax
     mov edx, [last_expr_type]
 
 .let_do_add:
@@ -5392,6 +5878,14 @@ parse_stmt:
     ident_is r12, r13, js_task
     jnz .fb_do_expr
     ident_is r12, r13, js_arena
+    jnz .fb_do_expr
+    ident_is r12, r13, js_env
+    jnz .fb_do_expr
+    ident_is r12, r13, js_fs
+    jnz .fb_do_expr
+    ident_is r12, r13, js_clipboard
+    jnz .fb_do_expr
+    ident_is r12, r13, js_process
     jnz .fb_do_expr
     ; Namespaced module statement call (e.g. math.logIt(...))
     mov rsi, r12
@@ -5576,10 +6070,36 @@ parse_stmt:
     jmp .done
 
 .cm_clr:
-    ; ctrl.clear()
+    ; ctrl.clear() or canvas.clear([rgb])
     ident_is r12, r13, js_clear
     jz .cm_show
     call advance_tok
+    cmp dword [rbx + CTRL.kind], CTRL_CANVAS
+    jne .cm_clr_list
+    call peek_type
+    cmp eax, TOK_RPAREN
+    je .cm_clr_cv_def
+    call parse_expr
+    call ensure_int
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    jmp .cm_clr_cv_go
+.cm_clr_cv_def:
+    mov cl, REG_RDX
+    mov edx, 0x00FFFFFF
+    call emit_mov_reg_imm32
+.cm_clr_cv_go:
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_mov_reg_imm32
+    mov rcx, RT_CANVAS_CLEAR
+    call emit_call_rt
+    call skip_semi
+    jmp .done
+.cm_clr_list:
     mov ecx, TOK_RPAREN
     call expect_tok
     mov cl, REG_RCX
@@ -5714,7 +6234,7 @@ parse_stmt:
 
 .cm_tip:
     ident_is r12, r13, ha_tip
-    jz .bad_mem_stmt
+    jz .cm_canvas_fillrect
     call advance_tok
     call parse_expr
     call ensure_str
@@ -5727,6 +6247,294 @@ parse_stmt:
     mov edx, [rbx + CTRL.index]
     call emit_load_ctrl_hwnd
     mov rcx, RT_ADD_TIP
+    call emit_call_rt
+    call skip_semi
+    jmp .done
+
+; --- 2D <canvas> Drawing Methods ---
+.cm_canvas_fillrect:
+    ident_is r12, r13, js_fillRect
+    jz .cm_canvas_drawrect
+    mov r15d, 1                 ; filled = 1
+    jmp .cm_canvas_rect_go
+.cm_canvas_drawrect:
+    ident_is r12, r13, js_drawRect
+    jz .cm_canvas_line
+    xor r15d, r15d              ; filled = 0
+.cm_canvas_rect_go:
+    ; fillRect/drawRect(x, y, w, h, rgb)
+    call advance_tok            ; '('
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    push rax                    ; [rsp] = t_x
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    push rax                    ; t_y
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    push rax                    ; t_w
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    push rax                    ; t_h
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    ; [rsp+0x30] = filled, [rsp+0x28] = rgb (rax), [rsp+0x20] = h
+    mov ecx, 0x28
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg
+    mov ecx, 0x30
+    mov edx, r15d
+    call emit_mov_rsp_imm32
+    pop rdx                     ; t_h
+    mov cl, REG_RAX
+    call emit_mov_reg_rbp
+    mov ecx, 0x20
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg
+    pop rdx                     ; t_w
+    mov cl, REG_R9
+    call emit_mov_reg_rbp
+    pop rdx                     ; t_y
+    mov cl, REG_R8
+    call emit_mov_reg_rbp
+    pop rdx                     ; t_x
+    mov cl, REG_RDX
+    call emit_mov_reg_rbp
+    rept 4 { call pop_temp }
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_mov_reg_imm32
+    mov rcx, RT_CANVAS_RECT
+    call emit_call_rt
+    call skip_semi
+    jmp .done
+
+.cm_canvas_line:
+    ident_is r12, r13, js_drawLine
+    jz .cm_canvas_circle
+    ; drawLine(x1, y1, x2, y2, rgb)
+    call advance_tok
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    push rax                    ; t_x1
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    push rax                    ; t_y1
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    push rax                    ; t_x2
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    push rax                    ; t_y2
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov ecx, 0x28
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg       ; rgb
+    pop rdx
+    mov cl, REG_RAX
+    call emit_mov_reg_rbp
+    mov ecx, 0x20
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg       ; y2
+    pop rdx
+    mov cl, REG_R9
+    call emit_mov_reg_rbp       ; x2
+    pop rdx
+    mov cl, REG_R8
+    call emit_mov_reg_rbp       ; y1
+    pop rdx
+    mov cl, REG_RDX
+    call emit_mov_reg_rbp       ; x1
+    rept 4 { call pop_temp }
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_mov_reg_imm32
+    mov rcx, RT_CANVAS_LINE
+    call emit_call_rt
+    call skip_semi
+    jmp .done
+
+.cm_canvas_circle:
+    ident_is r12, r13, js_fillCircle
+    jz .cm_canvas_text
+    ; fillCircle(cx, cy, r, rgb)
+    call advance_tok
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    push rax                    ; t_cx
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    push rax                    ; t_cy
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    push rax                    ; t_r
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov ecx, 0x20
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg       ; rgb
+    pop rdx
+    mov cl, REG_R9
+    call emit_mov_reg_rbp       ; r
+    pop rdx
+    mov cl, REG_R8
+    call emit_mov_reg_rbp       ; cy
+    pop rdx
+    mov cl, REG_RDX
+    call emit_mov_reg_rbp       ; cx
+    rept 3 { call pop_temp }
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_mov_reg_imm32
+    mov rcx, RT_CANVAS_CIRCLE
+    call emit_call_rt
+    call skip_semi
+    jmp .done
+
+.cm_canvas_text:
+    ident_is r12, r13, js_drawText
+    jz .cm_canvas_image
+    ; drawText(x, y, text, rgb)
+    call advance_tok
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    push rax                    ; t_x
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    push rax                    ; t_y
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_str
+    call emit_save_rax_temp
+    push rax                    ; t_text
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov ecx, 0x20
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg       ; rgb
+    pop rdx
+    mov cl, REG_R9
+    call emit_mov_reg_rbp       ; text
+    pop rdx
+    mov cl, REG_R8
+    call emit_mov_reg_rbp       ; y
+    pop rdx
+    mov cl, REG_RDX
+    call emit_mov_reg_rbp       ; x
+    rept 3 { call pop_temp }
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_mov_reg_imm32
+    mov rcx, RT_CANVAS_TEXT
+    call emit_call_rt
+    call skip_semi
+    jmp .done
+
+.cm_canvas_image:
+    ident_is r12, r13, js_drawImage
+    jz .bad_mem_stmt
+    ; drawImage(x, y, w, h, path)
+    call advance_tok
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    push rax                    ; t_x
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    push rax                    ; t_y
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    push rax                    ; t_w
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    push rax                    ; t_h
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_str
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov ecx, 0x28
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg       ; path
+    pop rdx
+    mov cl, REG_RAX
+    call emit_mov_reg_rbp
+    mov ecx, 0x20
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg       ; h
+    pop rdx
+    mov cl, REG_R9
+    call emit_mov_reg_rbp       ; w
+    pop rdx
+    mov cl, REG_R8
+    call emit_mov_reg_rbp       ; y
+    pop rdx
+    mov cl, REG_RDX
+    call emit_mov_reg_rbp       ; x
+    rept 4 { call pop_temp }
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_mov_reg_imm32
+    mov rcx, RT_CANVAS_IMAGE
     call emit_call_rt
     call skip_semi
     jmp .done
@@ -5759,6 +6567,23 @@ parse_stmt:
     jmp .done
 
 .ctrl_prop_write:
+    ; img.src = path
+    ident_is r12, r13, ha_src
+    jz .cpw_not_src
+    call advance_tok            ; '='
+    call parse_expr
+    call ensure_str
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_mov_reg_imm32
+    mov rcx, RT_IMG_SET_SRC
+    call emit_call_rt
+    call skip_semi
+    jmp .done
+.cpw_not_src:
     ; Validate property name is one of text/value/checked/index/selected/selectedIndex
     ident_is r12, r13, ha_text
     jnz .cpw_ok
@@ -5783,12 +6608,109 @@ parse_stmt:
     jmp .done
 
 .fallback_expr:
-    ; Check if ident.prop = expr where ident is NOT a control and NOT a known var -> helpful E0301!
+    ; Check if ident.prop = expr where ident is a struct var or NOT a control/known var
     mov rsi, r12
     mov rcx, r13
     call find_sym
     test rax, rax
-    jnz .fb_do_expr
+    jz .fb_undef
+    mov rbx, rax
+    cmp dword [rbx + SYM.vtype], VAL_STRUCT
+    jne .fb_do_expr
+    ; Check if structVar.field = expr (peek 3 tokens ahead: ident . field =)
+    mov rdx, [tok_cur]
+    add rdx, 3
+    cmp rdx, [tok_count]
+    jae .fb_do_expr
+    imul rax, rdx, TOK_SIZE
+    add rax, [tok_buf]
+    cmp dword [rax + TOK.type], TOK_ASSIGN
+    jne .fb_do_expr
+    ; Struct field mutation: s.field = expr;
+    call advance_tok            ; consume ident
+    call advance_tok            ; consume '.'
+    call peek_tok
+    mov r12, [rax + TOK.ptr]
+    mov r13, [rax + TOK.len]
+    mov r14d, [rax + TOK.src_off]
+    call advance_tok            ; consume field
+    call advance_tok            ; consume '='
+    mov ecx, [rbx + SYM.elem_type]
+    mov rsi, r12
+    mov rdx, r13
+    call find_struct_field
+    test rax, rax
+    jnz .sf_found
+    call emit_err_bad_member
+    call parse_expr
+    call skip_semi
+    jmp .done
+.sf_found:
+    mov r15, rax                ; FIELD*
+    call emit_load_sym          ; RAX = struct ptr
+    call emit_save_rax_temp
+    push rax                    ; [rsp] = ptr_temp
+    push r15
+    push r14
+    call parse_expr
+    pop r14
+    pop r15
+    ; Check type compatibility
+    mov ecx, [r15 + FIELD.vtype]
+    mov edx, [last_expr_type]
+    call types_compatible
+    test eax, eax
+    jnz .sf_t_ok
+    mov edx, r14d
+    mov ecx, dword [r15 + FIELD.name_len]
+    call emit_err_type_mis
+.sf_t_ok:
+    cmp dword [r15 + FIELD.vtype], VAL_FLOAT
+    jne .sf_chk_str
+    call ensure_float
+    jmp .sf_raw_store
+.sf_chk_str:
+    cmp dword [r15 + FIELD.vtype], VAL_STR
+    jne .sf_raw_store
+    call ensure_str
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_STR_DUP
+    call emit_call_rt
+    ; Save new_str, free old_str at [ptr + off], store new_str
+    call emit_save_rax_temp
+    push rax                    ; [rsp] = new_str_temp, [rsp+8] = ptr_temp
+    mov cl, REG_RAX
+    mov edx, [rsp + 8]
+    call emit_mov_reg_rbp       ; ptr
+    mov al, 0x48
+    call emit_b
+    mov ax, 0x888B              ; mov rcx, [rax + disp32]
+    call emit_w
+    mov eax, [r15 + FIELD.offset]
+    call emit_d
+    mov rcx, RT_STR_FREE
+    call emit_call_rt
+    pop rdx                     ; new_str_temp
+    mov cl, REG_RAX
+    call emit_mov_reg_rbp
+    call pop_temp
+.sf_raw_store:
+    pop rdx                     ; ptr_temp
+    mov cl, REG_RCX
+    call emit_mov_reg_rbp
+    call pop_temp
+    ; mov [rcx + FIELD.offset], rax -> 48 89 81 disp32
+    mov al, 0x48
+    call emit_b
+    mov ax, 0x8189
+    call emit_w
+    mov eax, [r15 + FIELD.offset]
+    call emit_d
+    call skip_semi
+    jmp .done
+.fb_undef:
     call emit_err_undef_var
     ; Skip to ';' or '}' to recover
 .fb_skip:
@@ -6213,6 +7135,8 @@ parse_stmt:
     mov [rbx + FN.ret_type], eax
     mov eax, [last_expr_nullable]
     mov [rbx + FN.ret_nullable], eax
+    mov eax, [last_expr_elem_type]
+    mov [rbx + FN.ret_sub_type], eax
     jmp .ret_emit
 .ret_void:
     mov cl, REG_RAX
@@ -6549,10 +7473,13 @@ parse_fn_def:
     call parse_type_annot       ; eax = VAL_*, edx = is_nullable
     mov byte [rbx + FN.param_types + r12], al
     mov byte [rbx + FN.param_null + r12], dl
+    mov ecx, [cur_decl_elem_type]
+    mov byte [rbx + FN.param_sub + r12], cl
     mov [cur_decl_nullable], edx
     mov edx, eax
     jmp .p_do_add
 .p_no_type:
+    mov dword [cur_decl_elem_type], VAL_ANY
     mov edx, VAL_INT
 .p_do_add:
     pop rcx
@@ -6613,6 +7540,7 @@ parse_fn_def:
     ; Optional return type annotation: ): int | string | ... [?]
     mov dword [rbx + FN.has_ret_type], 0
     mov dword [rbx + FN.ret_nullable], 0
+    mov dword [rbx + FN.ret_sub_type], VAL_ANY
     call peek_type
     cmp eax, TOK_COLON
     jne .fn_no_ret_t
@@ -6620,6 +7548,8 @@ parse_fn_def:
     call parse_type_annot       ; eax = VAL_*, edx = is_nullable
     mov [rbx + FN.ret_type], eax
     mov [rbx + FN.ret_nullable], edx
+    mov eax, [cur_decl_elem_type]
+    mov [rbx + FN.ret_sub_type], eax
     mov dword [rbx + FN.has_ret_type], 1
 .fn_no_ret_t:
 
@@ -7079,6 +8009,30 @@ compile_js_and_glue:
     mov ax, 0x0289              ; mov dword [rdx], eax
     call emit_w
 .cc_no_anc:
+    ; Initialize 2D graphics controls (<canvas> backbuffer & <img> initial src)
+    cmp dword [rbx + CTRL.kind], CTRL_CANVAS
+    jne .cc_chk_img
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_mov_reg_imm32
+    mov rcx, RT_CANVAS_INIT
+    call emit_call_rt
+    jmp .cc_next
+.cc_chk_img:
+    cmp dword [rbx + CTRL.kind], CTRL_IMG
+    jne .cc_next
+    mov rax, [rbx + CTRL.text_off]
+    cmp rax, [off_s_empty]
+    je .cc_next
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_mov_reg_imm32
+    mov cl, REG_RDX
+    mov rdx, [rbx + CTRL.text_off]
+    call emit_lea_rdata
+    mov rcx, RT_IMG_SET_SRC
+    call emit_call_rt
+.cc_next:
     inc r12
     jmp .cc_loop
 .cc_done:
@@ -7237,7 +8191,7 @@ compile_js_and_glue:
     mov ecx, 0x50
     call emit_prologue
     cmp qword [menu_count], 0
-    je .cm_done
+    je .cm_ctx_check
     mov rcx, IMP_CreateMenu
     call emit_call_iat
     mov ecx, 8
@@ -7334,6 +8288,64 @@ compile_js_and_glue:
     call emit_mov_reg_rbp
     mov rcx, IMP_SetMenu
     call emit_call_iat
+.cm_ctx_check:
+    ; Build right-click / tray popup menu G_CTX_MENU when <contextmenu> is present
+    cmp dword [ctx_item_count], 0
+    je .cm_done
+    mov rcx, IMP_CreatePopupMenu
+    call emit_call_iat
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov rcx, G_CTX_MENU
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+    mov r13d, [ctx_first_item]
+    mov r14d, [ctx_item_count]
+.cm_ctx_lp:
+    test r14d, r14d
+    jz .cm_done
+    imul r15, r13, MITEM_SIZE
+    add r15, [mitem_table]
+    cmp dword [r15 + MITEM.is_sep], 0
+    jne .cm_ctx_sep
+    mov cl, REG_RCX
+    mov rdx, [r15 + MITEM.title_off]
+    call emit_lea_rdata
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov cl, REG_R9
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    movsxd rdx, dword [r15 + MITEM.id]
+    call emit_mov_reg_imm64
+    jmp .cm_ctx_app
+.cm_ctx_sep:
+    mov cl, REG_RCX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov rdx, 0x0800
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+.cm_ctx_app:
+    mov rcx, IMP_AppendMenuW
+    call emit_call_iat
+    inc r13d
+    dec r14d
+    jmp .cm_ctx_lp
 .cm_done:
     call emit_epilogue
 
@@ -7895,10 +8907,41 @@ js_resets        db 'resets', 0
 js_freeArr       db 'freeArr', 0
 js_freeMap       db 'freeMap', 0
 js_liveStrings   db 'liveStrings', 0
+js_env           db 'env', 0
+js_args          db 'args', 0
+js_fs            db 'fs', 0
+js_exists        db 'exists', 0
+js_isDir         db 'isDir', 0
+js_mkdir         db 'mkdir', 0
+js_listDir       db 'listDir', 0
+js_read          db 'read', 0
+js_write         db 'write', 0
+js_clipboard     db 'clipboard', 0
+js_process       db 'process', 0
+js_exitCode      db 'exitCode', 0
+js_fillRect      db 'fillRect', 0
+js_drawRect      db 'drawRect', 0
+js_drawLine      db 'drawLine', 0
+js_fillCircle    db 'fillCircle', 0
+js_drawText      db 'drawText', 0
+js_drawImage     db 'drawImage', 0
+js_Float         db 'Float', 0
+js_parseFloat    db 'parseFloat', 0
+js_getFloat      db 'getFloat', 0
+js_sqrt          db 'sqrt', 0
+js_abs           db 'abs', 0
+js_floor         db 'floor', 0
+js_ceil          db 'ceil', 0
+js_round         db 'round', 0
+js_sin           db 'sin', 0
+js_cos           db 'cos', 0
 
 ty_int           db 'int', 0
 ty_number        db 'number', 0
 ty_i64           db 'i64', 0
+ty_float         db 'float', 0
+ty_f64           db 'f64', 0
+ty_double        db 'double', 0
 ty_string        db 'string', 0
 ty_str           db 'str', 0
 ty_bool          db 'bool', 0

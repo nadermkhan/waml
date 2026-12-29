@@ -1,16 +1,23 @@
 ; ============================================================================
-; Waml Compiler - Hanson (1990) Lifetime Arena & Perceus-Style Collection Frees
-; Grounded in:
-;   - Hanson (1990), "Fast Allocation and Deallocation of Memory Based on Object
-;     Lifetimes" (SPE 20(1)): O(1) bump-pointer slabs reset after every event/tick.
-;   - Reinking et al. (PLDI 2021), "Perceus: Garbage Free Reference Counting with
-;     Reuse": deterministic reclamation with zero stop-the-world GC pauses.
+; Waml Compiler - Hoard/TLS Thread-Local Hanson (1990) Lifetime Arena &
+;                 Perceus-Style (Reinking et al. 2021) Collection Destructors
 ;
-; Slab header layout (24 bytes + data[]):
-;   [0]  = next_slab (dq)
-;   [8]  = cap       (dq, usable data bytes)
-;   [16] = used      (dq, bump offset)
-;   [24] = data...
+; Grounded in:
+;   - Berger et al. (ASPLOS 2000), "Hoard": per-thread TLS arena descriptors so
+;     concurrent task.spawn/task.run workers NEVER race on bump pointers!
+;   - Hanson (SPE 1990): O(1) 64KB bump-pointer slabs reset per event/tick.
+;   - Reinking et al. (PLDI 2021): deterministic heap reclamation.
+;
+; Per-thread ArenaCtx (24 bytes on G_HEAP, stored in TLS slot G_ARENA_TLS_IDX-1):
+;   [ctx + 0]  = head_slab (dq)
+;   [ctx + 8]  = cur_slab  (dq)
+;   [ctx + 16] = resets    (dq)
+;
+; Slab header (24 bytes + data[]):
+;   [slab + 0]  = next_slab (dq)
+;   [slab + 8]  = cap       (dq, usable data bytes)
+;   [slab + 16] = used      (dq, bump offset)
+;   [slab + 24] = data...
 ; ============================================================================
 
 ; Pure PIC blob: zero-fill rcx bytes at rdx (rcx is multiple of 8), returns rax = rdx
@@ -82,19 +89,185 @@ emit_arena_runtime:
     call patch_rel32_here
 
     ; ========================================================================
-    ; 152. RT_ARENA_ALLOC(rcx = size) -> rax = 8-byte aligned zeroed arena ptr
+    ; 158. RT_ARENA_GET_CTX() -> rax = current thread's ArenaCtx* (lazy TLS!)
+    ; ========================================================================
+    mov rcx, RT_ARENA_GET_CTX
+    call set_rt_entry
+    mov ecx, 0x40
+    call emit_prologue
+    ; Ensure G_ARENA_TLS_IDX != 0 (normally initialized in RT_INIT_RUNTIME, safe fallback here)
+    mov cl, REG_RAX
+    mov rdx, G_ARENA_TLS_IDX
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov rcx, IMP_TlsAlloc
+    call emit_call_iat
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xC0FF              ; idx + 1
+    call emit_w
+    mov rcx, G_ARENA_TLS_IDX
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+    mov rcx, r12
+    call patch_rel32_here
+
+    ; rcx = G_ARENA_TLS_IDX - 1 -> TlsGetValue(rcx)
+    mov cl, REG_RCX
+    mov rdx, G_ARENA_TLS_IDX
+    call emit_mov_reg_data
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xC9FF              ; dec rcx
+    call emit_w
+    mov ecx, 8
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg       ; [rbp-8] = tls_idx
+    mov rcx, IMP_TlsGetValue
+    call emit_call_iat
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r12, rax
+    call emit_epilogue          ; fast path: ctx already exists!
+
+    mov rcx, r12
+    call patch_rel32_here
+    ; Allocate 24-byte ArenaCtx for this thread and bind to TLS
+    mov cl, REG_RCX
+    mov rdx, G_HEAP
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    mov rdx, 8
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    mov rdx, 24
+    call emit_mov_reg_imm64
+    mov rcx, IMP_HeapAlloc
+    call emit_call_iat
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-16] = ctx
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp       ; tls_idx
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg       ; ctx
+    mov rcx, IMP_TlsSetValue
+    call emit_call_iat
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    call emit_epilogue
+
+    ; ========================================================================
+    ; 160. RT_ARENA_THREAD_CLEANUP() -> frees ALL slabs + TLS ArenaCtx for exiting worker
+    ; ========================================================================
+    mov rcx, RT_ARENA_THREAD_CLEANUP
+    call set_rt_entry
+    mov ecx, 0x40
+    call emit_prologue
+    mov cl, REG_RAX
+    mov rdx, G_ARENA_TLS_IDX
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xC8FF              ; dec rax
+    call emit_w
+    mov ecx, 8
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; tls_idx
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, IMP_TlsGetValue
+    call emit_call_iat
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r13, rax
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; ctx
+    ; Free all slabs starting at [ctx + 0]
+    mov al, 0x48
+    call emit_b
+    mov ax, 0x008B              ; head
+    call emit_w
+    mov ecx, 24
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; p
+    mov r14, [text_len]
+    mov cl, REG_RAX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r15, rax
+    mov al, 0x48
+    call emit_b
+    mov ax, 0x088B              ; next = [p]
+    call emit_w
+    mov ecx, 32
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov rcx, RT_STR_FREE
+    call emit_call_rt
+    mov cl, REG_RAX
+    mov edx, 32
+    call emit_mov_reg_rbp
+    mov ecx, 24
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov rcx, r14
+    call emit_jmp_to
+    mov rcx, r15
+    call patch_rel32_here
+    mov cl, REG_RCX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov rcx, RT_STR_FREE
+    call emit_call_rt
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_TlsSetValue
+    call emit_call_iat
+    mov rcx, r13
+    call patch_rel32_here
+    mov rcx, r12
+    call patch_rel32_here
+    call emit_epilogue
+
+    ; ========================================================================
+    ; 152. RT_ARENA_ALLOC(rcx = size) -> rax = 8-byte aligned zeroed thread-local arena ptr
     ; ========================================================================
     mov rcx, RT_ARENA_ALLOC
     call set_rt_entry
-    mov ecx, 0x50
+    mov ecx, 0x60
     call emit_prologue
     ; aligned = (size + 7) & ~7, min 8 -> [rbp-8]
     mov cl, REG_RAX
     mov dl, REG_RCX
     call emit_mov_reg_reg
-    mov eax, 0x07C08348         ; add rax, 7
+    mov eax, 0x07C08348
     call emit_d
-    mov eax, 0xF8E08348         ; and rax, -8
+    mov eax, 0xF8E08348
     call emit_d
     call emit_test_rax_rax
     mov cl, CC_NE
@@ -109,17 +282,23 @@ emit_arena_runtime:
     mov dl, REG_RAX
     call emit_mov_rbp_reg       ; [rbp-8] = aligned
 
-    ; Fast path: check G_ARENA_CUR != 0 && (cur.used + aligned <= cur.cap)
-    mov cl, REG_RCX
-    mov rdx, G_ARENA_CUR
-    call emit_mov_reg_data
+    ; Load per-thread ArenaCtx* -> [rbp-40]
+    mov rcx, RT_ARENA_GET_CTX
+    call emit_call_rt
+    mov ecx, 40
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-40] = ctx
+
+    ; Fast path: cur = [ctx + 8]; if cur != 0 && cur.used + aligned <= cur.cap
+    mov eax, 0x08488B48         ; rcx = [ctx + 8] (cur)
+    call emit_d
     mov cl, REG_RAX
     mov dl, REG_RCX
     call emit_mov_reg_reg
     call emit_test_rax_rax
     mov cl, CC_E
     call emit_jcc_placeholder
-    mov r12, rax                ; -> slow_path (no slab yet)
+    mov r12, rax                ; -> slow_path
 
     mov eax, 0x10418B48         ; rax = cur.used
     call emit_d
@@ -134,18 +313,19 @@ emit_arena_runtime:
     mov ax, 0xD001              ; rax = old_used + aligned
     call emit_w
     mov cl, REG_RCX
-    mov rdx, G_ARENA_CUR
-    call emit_mov_reg_data
+    mov edx, 40
+    call emit_mov_reg_rbp
+    mov eax, 0x08498B48         ; rcx = [ctx + 8] (cur)
+    call emit_d
     mov eax, 0x08518B48         ; rdx = cur.cap
     call emit_d
-    ; cmp rax, rdx; ja slow_path
     mov al, 0x48
     call emit_b
     mov ax, 0xD039              ; cmp rax, rdx
     call emit_w
     mov cl, CC_A
     call emit_jcc_placeholder
-    mov r13, rax                ; -> slow_path (slab full)
+    mov r13, rax                ; -> slow_path
 
     ; Commit fast-path bump: cur.used = rax, ptr = cur + 24 + old_used
     mov eax, 0x10418948         ; cur.used = rax
@@ -159,12 +339,11 @@ emit_arena_runtime:
     call emit_w
     mov eax, 0x18C28348         ; add rdx, 24
     call emit_d
-    ; Zero the allocated qwords (for clean reuse after RT_ARENA_RESET!)
     mov cl, REG_RCX
     mov edx, 8
-    call emit_mov_reg_rbp       ; aligned
+    call emit_mov_reg_rbp
     mov ecx, [arena_off_zero]
-    call emit_call_text_off     ; returns ptr in rax
+    call emit_call_text_off
     call emit_epilogue
 
     ; Slow path: allocate new slab of cap = max(65536, aligned)
@@ -174,25 +353,24 @@ emit_arena_runtime:
     call patch_rel32_here
     mov cl, REG_RAX
     mov edx, 8
-    call emit_mov_reg_rbp       ; aligned
+    call emit_mov_reg_rbp
     mov cl, REG_RCX
     mov rdx, 65536
     call emit_mov_reg_imm64
-    call emit_cmp_rcx_rax       ; cmp 65536, aligned
+    call emit_cmp_rcx_rax
     mov cl, CC_L
     call emit_jcc_placeholder
     push rax
     mov cl, REG_RAX
     mov dl, REG_RCX
-    call emit_mov_reg_reg       ; cap = 65536
+    call emit_mov_reg_reg
     pop rcx
     call patch_rel32_here
     mov ecx, 24
     mov dl, REG_RAX
     call emit_mov_rbp_reg       ; [rbp-24] = slab_cap
 
-    ; HeapAlloc(G_HEAP, HEAP_ZERO_MEMORY=8, slab_cap + 24)
-    mov eax, 0x18C08348         ; add rax, 24
+    mov eax, 0x18C08348         ; slab_cap + 24
     call emit_d
     mov cl, REG_R8
     mov dl, REG_RAX
@@ -209,7 +387,6 @@ emit_arena_runtime:
     mov dl, REG_RAX
     call emit_mov_rbp_reg       ; [rbp-32] = new_slab
 
-    ; Init header: [new+8] = slab_cap, [new+16] = aligned
     mov cl, REG_RCX
     mov edx, 24
     call emit_mov_reg_rbp
@@ -221,13 +398,14 @@ emit_arena_runtime:
     mov eax, 0x10488948
     call emit_d
 
-    ; Link into G_ARENA_HEAD / G_ARENA_CUR
+    ; Link into ctx->head ([ctx+0]) / ctx->cur ([ctx+8])
     mov cl, REG_RCX
-    mov rdx, G_ARENA_HEAD
-    call emit_mov_reg_data
-    mov cl, REG_RAX
-    mov dl, REG_RCX
-    call emit_mov_reg_reg
+    mov edx, 40
+    call emit_mov_reg_rbp       ; ctx
+    mov al, 0x48
+    call emit_b
+    mov ax, 0x018B              ; rax = ctx->head
+    call emit_w
     call emit_test_rax_rax
     mov cl, CC_NE
     call emit_jcc_placeholder
@@ -235,71 +413,70 @@ emit_arena_runtime:
     mov cl, REG_RAX
     mov edx, 32
     call emit_mov_reg_rbp
-    mov rcx, G_ARENA_HEAD
-    mov dl, REG_RAX
-    call emit_mov_data_reg
+    mov al, 0x48
+    call emit_b
+    mov ax, 0x0189              ; ctx->head = new_slab
+    call emit_w
     call emit_jmp_placeholder
     mov r15, rax
     mov rcx, r14
     call patch_rel32_here
-    mov cl, REG_RCX
-    mov rdx, G_ARENA_CUR
-    call emit_mov_reg_data
+    mov eax, 0x08498B48         ; rcx = ctx->cur
+    call emit_d
     mov cl, REG_RAX
     mov edx, 32
     call emit_mov_reg_rbp
     mov al, 0x48
     call emit_b
-    mov ax, 0x0189              ; cur.next = new_slab
+    mov ax, 0x0189              ; cur->next = new_slab
     call emit_w
     mov rcx, r15
     call patch_rel32_here
+    mov cl, REG_RCX
+    mov edx, 40
+    call emit_mov_reg_rbp       ; ctx
     mov cl, REG_RAX
     mov edx, 32
-    call emit_mov_reg_rbp
-    mov rcx, G_ARENA_CUR
-    mov dl, REG_RAX
-    call emit_mov_data_reg
-    ; Return new_slab + 24
-    mov eax, 0x18C08348
+    call emit_mov_reg_rbp       ; new_slab
+    mov eax, 0x08418948         ; ctx->cur = new_slab
+    call emit_d
+    mov eax, 0x18C08348         ; return new_slab + 24
     call emit_d
     call emit_epilogue
 
     ; ========================================================================
-    ; 153. RT_ARENA_RESET() -> frees overflow slabs, resets head.used = 0 in O(1)
+    ; 153. RT_ARENA_RESET() -> frees overflow slabs, resets thread head.used = 0
     ; ========================================================================
     mov rcx, RT_ARENA_RESET
     call set_rt_entry
-    mov ecx, 0x40
+    mov ecx, 0x50
     call emit_prologue
-    ; Increment G_ARENA_RESETS
-    mov cl, REG_RAX
-    mov rdx, G_ARENA_RESETS
-    call emit_mov_reg_data
+    mov rcx, RT_ARENA_GET_CTX
+    call emit_call_rt
+    mov ecx, 24
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-24] = ctx
+    ; ctx->resets++
+    mov eax, 0x1040FF48         ; inc qword [rax+16] (48 FF 40 10)
+    call emit_d
+
     mov al, 0x48
     call emit_b
-    mov ax, 0xC0FF
+    mov ax, 0x008B              ; rax = ctx->head
     call emit_w
-    mov rcx, G_ARENA_RESETS
-    mov dl, REG_RAX
-    call emit_mov_data_reg
-
-    mov cl, REG_RAX
-    mov rdx, G_ARENA_HEAD
-    call emit_mov_reg_data
     call emit_test_rax_rax
     mov cl, CC_E
     call emit_jcc_placeholder
     mov r12, rax
 
-    ; Walk overflow slabs starting at head.next ([rax])
+    ; Walk overflow slabs starting at head.next
     mov al, 0x48
     call emit_b
-    mov ax, 0x008B              ; rax = head.next
+    mov ax, 0x008B
     call emit_w
     mov ecx, 8
     mov dl, REG_RAX
-    call emit_mov_rbp_reg       ; [rbp-8] = p
+    call emit_mov_rbp_reg
     mov r13, [text_len]
     mov cl, REG_RAX
     mov edx, 8
@@ -310,11 +487,11 @@ emit_arena_runtime:
     mov r14, rax
     mov al, 0x48
     call emit_b
-    mov ax, 0x088B              ; rcx = p.next
+    mov ax, 0x088B
     call emit_w
     mov ecx, 16
     mov dl, REG_RCX
-    call emit_mov_rbp_reg       ; save next
+    call emit_mov_rbp_reg
     mov cl, REG_RCX
     mov edx, 8
     call emit_mov_reg_rbp
@@ -331,10 +508,13 @@ emit_arena_runtime:
 
     mov rcx, r14
     call patch_rel32_here
-    ; Reset head.next = 0, head.used = 0, G_ARENA_CUR = head
-    mov cl, REG_RAX
-    mov rdx, G_ARENA_HEAD
-    call emit_mov_reg_data
+    mov cl, REG_RDX
+    mov edx, 24
+    call emit_mov_reg_rbp       ; ctx
+    mov al, 0x48
+    call emit_b
+    mov ax, 0x028B              ; rax = ctx->head
+    call emit_w
     mov cl, REG_RCX
     xor rdx, rdx
     call emit_mov_reg_imm64
@@ -344,40 +524,55 @@ emit_arena_runtime:
     call emit_w
     mov eax, 0x10488948         ; head.used = 0
     call emit_d
-    mov rcx, G_ARENA_CUR
-    mov dl, REG_RAX
-    call emit_mov_data_reg
+    mov cl, REG_RDX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov eax, 0x08428948         ; ctx->cur = head
+    call emit_d
 
     mov rcx, r12
     call patch_rel32_here
     call emit_epilogue
 
     ; ========================================================================
-    ; 154. RT_ARENA_USED() -> rax = total bytes used across arena slabs
+    ; 154. RT_ARENA_USED() / 155. RT_ARENA_SLABS() / 159. RT_ARENA_RESETS_GET()
     ; ========================================================================
     mov rcx, RT_ARENA_USED
     call set_rt_entry
     mov ecx, 0x30
     call emit_prologue
-    mov cl, REG_RCX
-    mov rdx, G_ARENA_HEAD
-    call emit_mov_reg_data
+    mov rcx, RT_ARENA_GET_CTX
+    call emit_call_rt
+    mov al, 0x48
+    call emit_b
+    mov ax, 0x088B              ; rcx = ctx->head
+    call emit_w
     mov ecx, [arena_off_used]
     call emit_call_text_off
     call emit_epilogue
 
-    ; ========================================================================
-    ; 155. RT_ARENA_SLABS() -> rax = active slab count
-    ; ========================================================================
     mov rcx, RT_ARENA_SLABS
     call set_rt_entry
     mov ecx, 0x30
     call emit_prologue
-    mov cl, REG_RCX
-    mov rdx, G_ARENA_HEAD
-    call emit_mov_reg_data
+    mov rcx, RT_ARENA_GET_CTX
+    call emit_call_rt
+    mov al, 0x48
+    call emit_b
+    mov ax, 0x088B
+    call emit_w
     mov ecx, [arena_off_slabs]
     call emit_call_text_off
+    call emit_epilogue
+
+    mov rcx, RT_ARENA_RESETS_GET
+    call set_rt_entry
+    mov ecx, 0x30
+    call emit_prologue
+    mov rcx, RT_ARENA_GET_CTX
+    call emit_call_rt
+    mov eax, 0x10408B48         ; rax = ctx->resets
+    call emit_d
     call emit_epilogue
 
     ; ========================================================================
@@ -400,14 +595,14 @@ emit_arena_runtime:
 
     mov ecx, 16
     xor edx, edx
-    call emit_mov_rbp_q_imm     ; i = 0
+    call emit_mov_rbp_q_imm
     mov r13, [text_len]
     mov cl, REG_RAX
     mov edx, 8
     call emit_mov_reg_rbp
     mov al, 0x48
     call emit_b
-    mov ax, 0x008B              ; count
+    mov ax, 0x008B
     call emit_w
     mov cl, REG_RCX
     mov edx, 16
@@ -419,12 +614,11 @@ emit_arena_runtime:
     mov cl, REG_RAX
     mov edx, 8
     call emit_mov_reg_rbp
-    mov eax, 0x18508B48         ; rdx = arr.tags
+    mov eax, 0x18508B48
     call emit_d
     mov cl, REG_RCX
     mov edx, 16
-    call emit_mov_reg_rbp       ; i
-    ; movzx eax, byte [rdx + rcx] (0F B6 04 0A)
+    call emit_mov_reg_rbp
     mov eax, 0x0A04B60F
     call emit_d
     mov al, 0x3D
@@ -437,12 +631,12 @@ emit_arena_runtime:
     mov cl, REG_RAX
     mov edx, 8
     call emit_mov_reg_rbp
-    mov eax, 0x10508B48         ; rdx = arr.data
+    mov eax, 0x10508B48
     call emit_d
     mov cl, REG_RCX
     mov edx, 16
     call emit_mov_reg_rbp
-    mov eax, 0xCA0C8B48         ; mov rcx, [rdx + rcx*8] (48 8B 0C CA)
+    mov eax, 0xCA0C8B48
     call emit_d
     mov rcx, RT_STR_FREE
     call emit_call_rt
@@ -466,14 +660,14 @@ emit_arena_runtime:
     mov cl, REG_RAX
     mov edx, 8
     call emit_mov_reg_rbp
-    mov eax, 0x18488B48         ; arr.tags
+    mov eax, 0x18488B48
     call emit_d
     mov rcx, RT_STR_FREE
     call emit_call_rt
     mov cl, REG_RAX
     mov edx, 8
     call emit_mov_reg_rbp
-    mov eax, 0x10488B48         ; arr.data
+    mov eax, 0x10488B48
     call emit_d
     mov rcx, RT_STR_FREE
     call emit_call_rt
@@ -506,12 +700,12 @@ emit_arena_runtime:
 
     mov ecx, 16
     xor edx, edx
-    call emit_mov_rbp_q_imm     ; i = 0
+    call emit_mov_rbp_q_imm
     mov r13, [text_len]
     mov cl, REG_RAX
     mov edx, 8
     call emit_mov_reg_rbp
-    mov eax, 0x08408B48         ; cap
+    mov eax, 0x08408B48
     call emit_d
     mov cl, REG_RCX
     mov edx, 16
@@ -520,7 +714,6 @@ emit_arena_runtime:
     mov cl, CC_GE
     call emit_jcc_placeholder
     mov r14, rax
-    ; entry = entries + i * 24 -> [rbp-24]
     mov eax, 0x18C96B48
     call emit_d
     mov cl, REG_RAX
@@ -535,12 +728,12 @@ emit_arena_runtime:
     mov ecx, 24
     mov dl, REG_RDX
     call emit_mov_rbp_reg
-    mov eax, 0x10428B48         ; tag
+    mov eax, 0x10428B48
     call emit_d
     call emit_test_rax_rax
     mov cl, CC_E
     call emit_jcc_placeholder
-    push rax                    ; -> mf_next_1
+    push rax
     mov al, 0x48
     call emit_b
     mov ax, 0xF883
@@ -549,8 +742,7 @@ emit_arena_runtime:
     call emit_b
     mov cl, CC_E
     call emit_jcc_placeholder
-    push rax                    ; -> mf_next_2
-    ; Free key
+    push rax
     mov cl, REG_RAX
     mov edx, 24
     call emit_mov_reg_rbp
@@ -560,7 +752,6 @@ emit_arena_runtime:
     call emit_w
     mov rcx, RT_STR_FREE
     call emit_call_rt
-    ; If tag == 2, free val
     mov cl, REG_RAX
     mov edx, 24
     call emit_mov_reg_rbp
@@ -584,9 +775,9 @@ emit_arena_runtime:
     call emit_call_rt
     pop rcx
     call patch_rel32_here
-    pop rcx                     ; mf_next_2
+    pop rcx
     call patch_rel32_here
-    pop rcx                     ; mf_next_1
+    pop rcx
     call patch_rel32_here
     mov cl, REG_RAX
     mov edx, 16
@@ -606,7 +797,7 @@ emit_arena_runtime:
     mov cl, REG_RAX
     mov edx, 8
     call emit_mov_reg_rbp
-    mov eax, 0x10488B48         ; map.entries
+    mov eax, 0x10488B48
     call emit_d
     mov rcx, RT_STR_FREE
     call emit_call_rt

@@ -759,7 +759,9 @@ emit_map_runtime:
             mov cl, REG_RAX
             mov edx, 32
             call emit_mov_reg_rbp
-            mov eax, 0x08408B48
+            mov eax, 0x10508B48 ; mov rdx, [rax+16] (tag)
+            call emit_d
+            mov eax, 0x08408B48 ; mov rax, [rax+8] (val)
             call emit_d
         else if mode = 1
             mov cl, REG_RAX
@@ -860,6 +862,10 @@ emit_map_runtime:
         mov cl, REG_RAX
         xor rdx, rdx
         call emit_mov_reg_imm64
+        if mode = 0
+            mov cl, REG_RDX
+            call emit_xor_reg_reg
+        end if
         call emit_epilogue
     }
     emit_map_lookup RT_MAP_GET, 0

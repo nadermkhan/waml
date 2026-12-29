@@ -1,0 +1,92 @@
+<console />
+<script>
+// 64-Bit SSE2 Float, Typed Arrays (T[]), & Compile-Time Structs E2E Suite
+let passed: int = 0;
+let failed: int = 0;
+
+function check(cond: bool, msg: string) {
+    if (cond) {
+        passed = passed + 1;
+        console.log("[PASS] " + msg);
+    } else {
+        failed = failed + 1;
+        console.log("[FAIL] " + msg);
+    }
+}
+
+// 1. 64-bit IEEE-754 SSE2 float literals, arithmetic, comparisons, widening, & string formatting
+let pi: float = 3.14159;
+let r: float = 2.0;
+let area: float = pi * r * r;
+check(area > 12.56 && area < 12.57, "SSE2 float multiply & comparison (pi * r * r)");
+
+let mixed: float = 10 + 2.5;
+check(mixed == 12.5, "Int + float automatic widening (10 + 2.5 == 12.5)");
+
+let neg: float = -3.25;
+check(neg < 0.0 && Math.abs(neg) == 3.25, "Unary float negation and Math.abs(float)");
+
+let divRes: float = 7.0 / 2.0;
+check(divRes == 3.5, "SSE2 float division (7.0 / 2.0 == 3.5)");
+check(String(divRes) == "3.5", "RT_FTOA String(3.5) == '3.5'");
+check("val=" + divRes == "val=3.5", "String + float concatenation");
+check(Float("42.75") == 42.75, "Float('42.75') parses exact binary64");
+
+// 2. Math.* SSE2 functions
+check(Math.sqrt(2.25) == 1.5, "Math.sqrt(2.25) == 1.5");
+check(Math.floor(-2.3) == -3.0, "Math.floor(-2.3) == -3.0");
+check(Math.ceil(2.1) == 3.0, "Math.ceil(2.1) == 3.0");
+check(Math.round(2.6) == 3.0, "Math.round(2.6) == 3.0");
+let s90: float = Math.sin(1.57079632679);
+let c0: float = Math.cos(0.0);
+check(s90 > 0.999999 && s90 <= 1.000001, "Math.sin(pi/2) ~= 1.0");
+check(c0 > 0.999999 && c0 <= 1.000001, "Math.cos(0) ~= 1.0");
+
+// 3. JSON float roundtrip + json.getFloat & json.getInt compatibility
+let jdoc: map = json.parse("{\"pi\":3.14,\"n\":42,\"neg\":-1.5}");
+check(json.ok(), "json.parse accepts floats & ints");
+check(json.getFloat(jdoc, "pi") == 3.14, "json.getFloat reads exact 3.14");
+check(json.getFloat(jdoc, "neg") == -1.5, "json.getFloat reads exact -1.5");
+check(json.getFloat(jdoc, "n") == 42.0, "json.getFloat widens int 42 -> 42.0");
+check(json.getInt(jdoc, "pi") == 3, "json.getInt truncates float 3.14 -> 3");
+let jstr: string = json.stringify(jdoc);
+check(jstr.contains("3.14") && jstr.contains("-1.5"), "json.stringify formats float tag 8 cleanly");
+
+// 4. Typed arrays (string[], float[], int[]) & .split() typed inference
+let names: string[] = ["alice", "bob", "charlie"];
+check(names[0] == "alice" && names[2] == "charlie", "string[] direct indexing compares strings without .getStr()");
+check(names[1].toUpperCase() == "BOB", "string[] element chains string methods directly");
+
+let parts: string[] = "alpha,beta,gamma".split(",");
+check(parts[1] == "beta", "split() infers string[] for direct string indexing");
+
+let weights: float[] = [1.5, 2.25, 3.75];
+check(weights[0] + weights[1] == 3.75, "float[] direct indexing preserves VAL_FLOAT");
+
+// 5. Compile-time nominal structs: definition, construction, typed reads, mutations, fn params & returns
+struct Task {
+    title: string;
+    score: float;
+    priority: int;
+}
+
+function boostTask(t: Task, delta: float): Task {
+    t.score = t.score + delta;
+    t.priority = t.priority + 1;
+    return t;
+}
+
+let t1: Task = new Task("Ship Waml", 9.5, 2);
+check(t1.title == "Ship Waml", "struct string field read exact");
+check(t1.title.toUpperCase() == "SHIP WAML", "struct string field chains string methods");
+check(t1.score == 9.5 && t1.priority == 2, "struct float & int field reads exact");
+
+let t2: Task = boostTask(t1, 0.5);
+check(t2.score == 10.0 && t2.priority == 3, "struct passed to & returned from typed function");
+
+t2.title = "Shipped";
+check(t1.title == "Shipped", "struct reference mutation frees old string & stores new string");
+
+console.log("--- Float, Typed Array & Struct Summary: " + passed + " passed, " + failed + " failed ---");
+if (failed > 0) { exit(1); }
+</script>

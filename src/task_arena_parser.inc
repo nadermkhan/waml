@@ -224,9 +224,8 @@
     call expect_tok
     mov ecx, TOK_RPAREN
     call expect_tok
-    mov cl, REG_RAX
-    mov rdx, G_ARENA_RESETS
-    call emit_mov_reg_data
+    mov rcx, RT_ARENA_RESETS_GET
+    call emit_call_rt
     mov dword [last_expr_type], VAL_INT
     mov dword [last_expr_nullable], 0
     jmp .done

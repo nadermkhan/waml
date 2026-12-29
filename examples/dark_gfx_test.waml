@@ -1,0 +1,52 @@
+<window title="Waml Dark & 2D Graphics E2E" width=420 height=320 theme="dark" onload="runGfxTest()">
+    <contextmenu>
+        <item title="Ctx Ping" onclick="onCtxPing()" />
+        <hr />
+        <item title="Ctx Close" onclick="close()" />
+    </contextmenu>
+    <label id="lbl" x=16 y=16 w=380 h=24>Dark Mode + 2D Canvas + GDI+ Image</label>
+    <canvas id="cv" x=16 y=48 w=220 h=180 />
+    <img id="pic" x=252 y=48 w=140 h=140 />
+</window>
+
+<script>
+extern "user32.dll" function FindWindowA(cls: ptr?, title: string): ptr;
+extern "user32.dll" function SendMessageW(h: ptr, m: int, w: int, l: int): int;
+extern "user32.dll" function UpdateWindow(h: ptr): int;
+
+let trace: string = "";
+
+function onCtxPing() {
+    trace = trace + "|CTX_PING";
+}
+
+function runGfxTest() {
+    trace = "DARK_LOAD";
+
+    // Draw full 2D primitive suite on double-buffered <canvas>
+    cv.clear(0x1E1E2E);
+    cv.fillRect(10, 10, 80, 50, 0x89B4FA);
+    cv.drawRect(10, 10, 80, 50, 0xCDD6F4);
+    cv.drawLine(10, 80, 200, 160, 0xA6E3A1);
+    cv.fillCircle(150, 55, 28, 0xF38BA8);
+    cv.drawText(16, 145, "Waml 2D Canvas", 0xF9E2AF);
+
+    // Load test BMP image into <img> and draw onto <canvas> via gdiplus.dll
+    if (fs.exists("_waml_test_img.bmp")) {
+        pic.src = "_waml_test_img.bmp";
+        cv.drawImage(110, 90, 48, 48, "_waml_test_img.bmp");
+        trace = trace + "|IMG_LOADED";
+    }
+
+    // Trigger live repaint + verify contextmenu item command ID 2000 dispatches
+    let hwnd: ptr = FindWindowA(null, "Waml Dark & 2D Graphics E2E");
+    if (hwnd != 0) {
+        UpdateWindow(hwnd);
+        SendMessageW(hwnd, 0x0111, 2000, 0);
+        trace = trace + "|PAINT_OK";
+    }
+
+    writeFile("_waml_dark_gfx_e2e.txt", trace);
+    close();
+}
+</script>

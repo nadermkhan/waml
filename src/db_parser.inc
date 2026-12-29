@@ -5,7 +5,7 @@
 
 .chk_db_mod:
     ident_is r12, r13, js_db
-    jz .chk_ns_call
+    jz .chk_env_mod
     call advance_tok            ; consume '.'
     call peek_tok
     cmp edx, TOK_IDENT

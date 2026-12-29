@@ -1840,12 +1840,13 @@ wh_uac_admin    db 'prefer default `uac="asInvoker"` with `<button shield>` and 
 sugg_list_tags:
     db 'window',0,'daemon',0,'service',0,'script',0,'console',0,'import',0,'row',0,'hstack',0,'col',0,'vstack',0
     db 'div',0,'section',0,'form',0,'main',0,'header',0,'footer',0,'br',0
-    db 'menu',0,'item',0,'option',0,'timer',0
+    db 'menu',0,'contextmenu',0,'item',0,'option',0,'timer',0
     db 'label',0,'button',0,'input',0,'password',0,'textarea',0,'checkbox',0,'radio',0
     db 'progress',0,'slider',0,'range',0,'listbox',0,'select',0,'dropdown',0
     db 'group',0,'fieldset',0,'hr',0,'divider',0,'scrollbar',0,'statusbar',0
     db 'tabs',0,'spinner',0,'datepicker',0,'calendar',0,'tree',0,'treeview',0
-    db 'table',0,'listview',0,'grid',0,'a',0,'link',0,'ip',0,'hotkey',0,'shortcut',0,0
+    db 'table',0,'listview',0,'grid',0,'a',0,'link',0,'ip',0,'hotkey',0,'shortcut',0
+    db 'img',0,'image',0,'canvas',0,0
 
 sugg_list_attrs:
     db 'id',0,'type',0,'x',0,'y',0,'w',0,'h',0,'width',0,'height',0,'left',0,'top',0
@@ -1855,21 +1856,21 @@ sugg_list_attrs:
     db 'onresize',0,'onkeydown',0,'onfocus',0,'onblur',0,'ondrop',0,'onstart',0,'onstop',0
     db 'resizable',0,'resizeable',0,'fixed',0
     db 'icon',0,'app',0,'name',0,'version',0,'ver',0,'author',0,'company',0,'description',0,'desc',0
-    db 'uac',0,'shield',0,'tray',0
+    db 'uac',0,'shield',0,'tray',0,'theme',0,'dark',0,'src',0
     db 'ms',0,'interval',0,'ontick',0,0
 
 sugg_list_types:
     db 'text',0,'password',0,'checkbox',0,'radio',0,'range',0,'date',0,'button',0,0
 
 sugg_list_objs:
-    db 'console',0,'window',0,'document',0,'Math',0,'Date',0,'mem',0,'ffi',0,'uac',0,'daemon',0,'db',0,'event',0,'json',0,'http',0,'task',0,'arena',0,0
+    db 'console',0,'window',0,'document',0,'Math',0,'Date',0,'mem',0,'ffi',0,'uac',0,'daemon',0,'db',0,'event',0,'json',0,'http',0,'task',0,'arena',0,'env',0,'fs',0,'clipboard',0,'process',0,0
 
 sugg_list_builtins:
     db 'alert',0,'info',0,'warn',0,'error',0,'confirm',0,'confirmCancel',0,'askYesNoCancel',0
     db 'retryCancel',0,'msgBox',0,'prompt',0,'print',0,'openFile',0,'saveFile',0,'pickFolder',0
     db 'pickColor',0,'pickFont',0,'printDialog',0,'aboutDialog',0
     db 'readFile',0,'writeFile',0,'openUrl',0,'openPath',0,'beep',0,'close',0
-    db 'exit',0,'stopTimer',0,'Number',0,'parseInt',0,'String',0,'len',0,'random',0,'ticks',0,0
+    db 'exit',0,'stopTimer',0,'Number',0,'parseInt',0,'Float',0,'parseFloat',0,'String',0,'len',0,'random',0,'ticks',0,0
 
 sugg_list_members:
     db 'text',0,'value',0,'checked',0,'index',0,'selected',0,'selectedIndex',0,'length',0,'size',0
@@ -1885,6 +1886,9 @@ sugg_list_members:
     db 'parse',0,'parseArray',0,'stringify',0,'ok',0,'getStr',0,'getObj',0,'getArray',0
     db 'post',0,'request',0,'status',0,'setHeader',0,'clearHeaders',0
     db 'run',0,'spawn',0,'join',0,'wait',0,'joinStr',0,'active',0,'reset',0,'used',0,'slabs',0,'resets',0,'freeArr',0,'freeMap',0,'liveStrings',0
+    db 'args',0,'exists',0,'isDir',0,'mkdir',0,'listDir',0,'read',0,'write',0,'exitCode',0
+    db 'fillRect',0,'drawRect',0,'drawLine',0,'fillCircle',0,'drawText',0,'drawImage',0,'src',0
+    db 'getFloat',0,'sqrt',0,'abs',0,'floor',0,'ceil',0,'round',0,'sin',0,'cos',0
     db 'title',0,'log',0,'random',0,'now',0,0
 
 ; Debug Report Strings

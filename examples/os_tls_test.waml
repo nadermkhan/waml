@@ -1,0 +1,96 @@
+<console />
+<script>
+// Hoard/TLS Thread-Local Hanson Arena + OS Essentials E2E Verification Suite
+let passed: int = 0;
+let failed: int = 0;
+
+function check(cond: bool, msg: string) {
+    if (cond) {
+        passed = passed + 1;
+        console.log("[PASS] " + msg);
+    } else {
+        failed = failed + 1;
+        console.log("[FAIL] " + msg);
+    }
+}
+
+// 1. Concurrent Hoard/TLS thread-local arena stress across 2 worker threads
+function workerA(): string {
+    let acc: string = "";
+    let i: int = 0;
+    while (i < 40) {
+        acc = "  alpha-worker  ".trim().replace("alpha", "TLS_A").toUpperCase();
+        i = i + 1;
+    }
+    return acc;
+}
+
+function workerB(): string {
+    let acc: string = "";
+    let i: int = 0;
+    while (i < 40) {
+        acc = "  beta-worker  ".trim().replace("beta", "TLS_B").toUpperCase();
+        i = i + 1;
+    }
+    return acc;
+}
+
+let h1: int = task.spawn(workerA);
+let h2: int = task.spawn(workerB);
+let r1: string = task.joinStr(h1);
+let r2: string = task.joinStr(h2);
+check(r1 == "TLS_A-WORKER", "Worker thread A TLS arena string pipeline exact");
+check(r2 == "TLS_B-WORKER", "Worker thread B TLS arena string pipeline exact");
+
+// 2. Command-line arguments & environment variables
+let argv: string[] = env.args();
+check(argv.length >= 1, "env.args() returns executable argv[0]");
+check(argv[0].toLowerCase().contains("os_tls_test"), "env.args()[0] typed string[] indexing works directly");
+let pathVal: string = env.get("PATH");
+check(pathVal.length > 5, "env.get(\"PATH\") reads live Windows environment");
+let missingEnv: string = env.get("WAML_NONEXISTENT_VAR_9999");
+check(missingEnv == "", "env.get(missing) returns empty string safely");
+
+// 3. Filesystem helpers: fs.mkdir, fs.exists, fs.isDir, fs.write, fs.read, fs.listDir, fs.remove
+let testDir: string = "_waml_fs_e2e_dir";
+let testFile: string = "_waml_fs_e2e_dir\\hello.txt";
+if (fs.exists(testFile)) { fs.remove(testFile); }
+if (fs.exists(testDir)) { fs.remove(testDir); }
+
+check(fs.mkdir(testDir), "fs.mkdir creates directory");
+check(fs.exists(testDir), "fs.exists detects directory");
+check(fs.isDir(testDir), "fs.isDir returns true for directory");
+fs.write(testFile, "Waml FS UTF-8 OK");
+check(fs.exists(testFile), "fs.exists detects created file");
+check(fs.isDir(testFile) == false, "fs.isDir returns false for regular file");
+check(fs.read(testFile) == "Waml FS UTF-8 OK", "fs.read/write roundtrip exact");
+
+let entries: string[] = fs.listDir(testDir);
+check(entries.length == 1, "fs.listDir skips '.' and '..' and finds 1 file");
+check(entries[0] == "hello.txt", "fs.listDir()[0] typed string[] returns 'hello.txt'");
+
+check(fs.remove(testFile), "fs.remove deletes file");
+check(fs.remove(testDir), "fs.remove deletes empty directory");
+check(fs.exists(testDir) == false, "fs.exists returns false after cleanup");
+
+// 4. Process runner with piped stdout + exit code
+let out: string = process.run("cmd /c echo WAML_PROC_OK");
+check(out.trim() == "WAML_PROC_OK", "process.run captures child stdout cleanly");
+check(process.exitCode() == 0, "process.exitCode() reports 0 for success");
+
+let failOut: string = process.run("cmd /c exit 7");
+check(failOut.length >= 0, "process.run handles non-zero exit without hanging");
+check(process.exitCode() == 7, "process.exitCode() reports exact non-zero exit code 7");
+
+// 5. Win32 UTF-16LE Clipboard roundtrip
+let clipOk: bool = clipboard.set("Waml Clipboard 2026");
+if (clipOk) {
+    check(clipboard.get() == "Waml Clipboard 2026", "clipboard.set/get UTF-16LE roundtrip exact");
+} else {
+    // Headless CI sessions without window station may reject OpenClipboard; skip gracefully
+    check(true, "clipboard.set handled headless session safely");
+}
+
+console.log("--- OS & TLS Arena Summary: " + passed + " passed, " + failed + " failed ---");
+if (failed > 0) { exit(1); }
+</script>

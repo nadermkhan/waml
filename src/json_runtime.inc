@@ -192,14 +192,18 @@ rt_json_parse_str_blob:
     ret
 rt_json_parse_str_blob_end:
 
-; Pure PIC blob: rt_json_parse_num_blob(rcx = cursor, rdx = &out_end, r8 = &out_ok) -> rax = int64
+; Pure PIC blob: rt_json_parse_num_blob(rcx = cursor, rdx = &out_end, r8 = &out_ok, r9 = &out_is_float)
+; Returns int64 (with [r9]=0) for integer literals, or IEEE-754 double bits (with [r9]=1) for fractional/exp numbers!
 rt_json_parse_num_blob:
+    push rbx
+    push r12
     xor rax, rax
-    xor r9d, r9d                ; neg = 0
+    xor ebx, ebx                ; neg = 0
     xor r10d, r10d              ; digit count = 0
+    mov qword [r9], 0           ; is_float = 0
     cmp byte [rcx], '-'
     jne .digs
-    mov r9d, 1
+    mov ebx, 1
     inc rcx
 .digs:
     movzx r11d, byte [rcx]
@@ -214,61 +218,120 @@ rt_json_parse_num_blob:
 .after_int:
     test r10d, r10d
     jz .bad
-    ; Optional fractional part .digits (validate syntax, truncate to int64)
+    ; Check if fractional '.' or exponent 'e'/'E' -> switch to SSE2 float!
+    cmp byte [rcx], '.'
+    je .to_float
+    cmp byte [rcx], 'e'
+    je .to_float
+    cmp byte [rcx], 'E'
+    je .to_float
+    ; Pure integer
+    test ebx, ebx
+    jz .pos_int
+    neg rax
+.pos_int:
+    mov [rdx], rcx
+    mov qword [r8], 1
+    pop r12
+    pop rbx
+    ret
+
+.to_float:
+    mov qword [r9], 1           ; is_float = 1
+    cvtsi2sd xmm0, rax
+    mov r12, 0x4024000000000000 ; 10.0
+    movq xmm3, r12
+    mov r12, 0x3FF0000000000000 ; 1.0
+    movq xmm4, r12
     cmp byte [rcx], '.'
     jne .chk_exp
     inc rcx
     xor r10d, r10d
+    xorpd xmm1, xmm1            ; frac = 0.0
+    movapd xmm2, xmm4           ; pow10 = 1.0
 .frac:
     movzx r11d, byte [rcx]
     sub r11d, '0'
     cmp r11d, 9
     ja .frac_done
+    mulsd xmm1, xmm3
+    cvtsi2sd xmm5, r11d
+    addsd xmm1, xmm5
+    mulsd xmm2, xmm3
     inc r10d
     inc rcx
     jmp .frac
 .frac_done:
     test r10d, r10d
     jz .bad
+    divsd xmm1, xmm2
+    addsd xmm0, xmm1
 .chk_exp:
     mov r11b, [rcx]
     cmp r11b, 'e'
     je .do_exp
     cmp r11b, 'E'
-    jne .fin
+    jne .fin_fl
 .do_exp:
     inc rcx
+    xor r12d, r12d              ; exp_neg = 0
     mov r11b, [rcx]
     cmp r11b, '+'
     je .exp_s
     cmp r11b, '-'
     jne .exp_d
+    mov r12d, 1
 .exp_s:
     inc rcx
 .exp_d:
     xor r10d, r10d
+    xor eax, eax                ; exp_val
 .exp_lp:
     movzx r11d, byte [rcx]
     sub r11d, '0'
     cmp r11d, 9
     ja .exp_done
+    cmp eax, 308
+    jae .exp_sk
+    imul eax, eax, 10
+    add eax, r11d
+.exp_sk:
     inc r10d
     inc rcx
     jmp .exp_lp
 .exp_done:
     test r10d, r10d
     jz .bad
-.fin:
-    test r9d, r9d
-    jz .pos
-    neg rax
-.pos:
+    test eax, eax
+    jz .fin_fl
+    test r12d, r12d
+    jnz .exp_div
+.exp_mul:
+    mulsd xmm0, xmm3
+    dec eax
+    jnz .exp_mul
+    jmp .fin_fl
+.exp_div:
+    divsd xmm0, xmm3
+    dec eax
+    jnz .exp_div
+.fin_fl:
+    movq rax, xmm0
+    test ebx, ebx
+    jz .pos_fl
+    mov r12, 0x8000000000000000
+    xor rax, r12
+.pos_fl:
     mov [rdx], rcx
     mov qword [r8], 1
+    pop r12
+    pop rbx
     ret
 .bad:
     mov qword [r8], 0
     xor eax, eax
+    pop r12
+    pop rbx
     ret
 rt_json_parse_num_blob_end:
 
@@ -1181,12 +1244,35 @@ emit_json_runtime:
     mov rcx, r12
     call patch_rel32_here
 
-    ; Default (tag == 1 int): RT_ITOA(val) -> append
+    ; Default (tag == 8 float -> RT_FTOA, else tag == 1 int -> RT_ITOA)
+    mov cl, REG_RAX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xF883
+    call emit_w
+    mov al, 8
+    call emit_b
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RCX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov rcx, RT_FTOA
+    call emit_call_rt
+    call emit_jmp_placeholder
+    mov r13, rax
+    mov rcx, r12
+    call patch_rel32_here
     mov cl, REG_RCX
     mov edx, 16
     call emit_mov_reg_rbp
     mov rcx, RT_ITOA
     call emit_call_rt
+    mov rcx, r13
+    call patch_rel32_here
     mov ecx, 48
     mov dl, REG_RAX
     call emit_mov_rbp_reg
@@ -2117,7 +2203,7 @@ emit_json_runtime:
     mov rcx, r12
     call patch_rel32_here
 
-    ; --- Case 7: number (or syntax error!) ---
+    ; --- Case 7: number (int tag=1 or float tag=8, or syntax error!) ---
     mov cl, REG_RCX
     mov rdx, G_JSON_CUR
     call emit_mov_reg_data
@@ -2127,6 +2213,9 @@ emit_json_runtime:
     mov cl, REG_R8
     mov edx, 32
     call emit_lea_rbp           ; [rbp-32] = ok
+    mov cl, REG_R9
+    mov edx, 40
+    call emit_lea_rbp           ; [rbp-40] = is_float
     mov ecx, [json_off_parse_num]
     call emit_call_text_off
     mov ecx, 24
@@ -2149,9 +2238,21 @@ emit_json_runtime:
     pop rcx
     push rax
     call patch_rel32_here
+    ; tag = is_float ? 8 : 1
     mov cl, REG_RAX
-    mov rdx, 1                  ; tag = 1 (int)
+    mov rdx, 1
     call emit_mov_reg_imm64
+    mov cl, REG_RCX
+    mov edx, 40
+    call emit_mov_reg_rbp
+    mov cl, REG_RCX
+    call emit_test_reg_reg
+    mov ax, 0x0574              ; jz +5
+    call emit_w
+    mov al, 0xB8                ; mov eax, 8
+    call emit_b
+    mov eax, 8
+    call emit_d
     mov cl, REG_RCX
     mov edx, 8
     call emit_mov_reg_rbp
@@ -2320,13 +2421,54 @@ emit_json_runtime:
     call patch_rel32_here
     call emit_epilogue
 
-    ; 136. RT_JSON_GET_INT(rcx=map, rdx=key) -> rax (int64)
+    ; 136. RT_JSON_GET_INT(rcx=map, rdx=key) -> rax (int64; truncates float tag 8)
     mov rcx, RT_JSON_GET_INT
     call set_rt_entry
     mov ecx, 0x30
     call emit_prologue
     mov rcx, RT_MAP_GET
     call emit_call_rt
+    ; If tag (rdx) == 8 (float) -> cvttsd2si rax, xmm0
+    mov eax, 0x08FA8348         ; cmp rdx, 8
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov eax, 0x6E0F4866         ; movq xmm0, rax
+    call emit_d
+    mov al, 0xC0
+    call emit_b
+    mov eax, 0x2C0F48F2         ; cvttsd2si rax, xmm0
+    call emit_d
+    mov al, 0xC0
+    call emit_b
+    mov rcx, r12
+    call patch_rel32_here
+    call emit_epilogue
+
+    ; 190. RT_JSON_GET_FLOAT(rcx=map, rdx=key) -> rax (double bits; promotes int tag 1)
+    mov rcx, RT_JSON_GET_FLOAT
+    call set_rt_entry
+    mov ecx, 0x30
+    call emit_prologue
+    mov rcx, RT_MAP_GET
+    call emit_call_rt
+    ; If tag (rdx) == 8 -> already float; else cvtsi2sd xmm0, rax; movq rax, xmm0
+    mov eax, 0x08FA8348         ; cmp rdx, 8
+    call emit_d
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov eax, 0x2A0F48F2         ; cvtsi2sd xmm0, rax
+    call emit_d
+    mov al, 0xC0
+    call emit_b
+    mov eax, 0x7E0F4866         ; movq rax, xmm0
+    call emit_d
+    mov al, 0xC0
+    call emit_b
+    mov rcx, r12
+    call patch_rel32_here
     call emit_epilogue
 
     ; 137. RT_JSON_GET_BOOL(rcx=map, rdx=key) -> rax (0 or 1)

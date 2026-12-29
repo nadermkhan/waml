@@ -49,7 +49,7 @@ if ($LASTEXITCODE -ne 0) { throw "FASM assembly failed for tests/unit_lifecycle_
 if ($LASTEXITCODE -ne 0) { throw "Pure FASM assembly unit test suite failed with exit code $LASTEXITCODE" }
 
 Write-Host "==> Running native CLI verification suites..." -ForegroundColor Cyan
-foreach ($suite in @('cli_test.exe', 'v2_test.exe', 'ffi_test.exe', 'unicode_ns_test.exe', 'db_test.exe', 'regression_test.exe', 'str_json_test.exe', 'arena_mem_test.exe')) {
+foreach ($suite in @('cli_test.exe', 'v2_test.exe', 'ffi_test.exe', 'unicode_ns_test.exe', 'db_test.exe', 'regression_test.exe', 'str_json_test.exe', 'arena_mem_test.exe', 'os_tls_test.exe', 'float_struct_test.exe')) {
     & (Join-Path build $suite)
     if ($LASTEXITCODE -ne 0) { throw "Native $suite failed with exit code $LASTEXITCODE" }
 }
@@ -102,6 +102,27 @@ if ($procTl.ExitCode -ne 0 -or $actualTl -ne $expectedTl) {
     throw "task_layout_test.exe failed (exit=$($procTl.ExitCode))`n  expected: $expectedTl`n  actual:   $actualTl"
 }
 Write-Host "[PASS] Win32 Responsive Layout & Background Task Actor E2E: $actualTl"
+
+Write-Host "==> Running Win32 Dark Mode, ContextMenu & 2D Canvas/Img E2E test (dark_gfx_test.exe)..." -ForegroundColor Cyan
+Remove-Item -ErrorAction SilentlyContinue _waml_dark_gfx_e2e.txt, _waml_test_img.bmp
+# Generate a minimal valid 2x2 24-bit BMP for GDI+ <img> and canvas.drawImage verification
+$bmpBytes = [byte[]]@(
+    0x42,0x4D, 0x46,0x00,0x00,0x00, 0x00,0x00,0x00,0x00, 0x36,0x00,0x00,0x00,
+    0x28,0x00,0x00,0x00, 0x02,0x00,0x00,0x00, 0x02,0x00,0x00,0x00, 0x01,0x00,0x18,0x00,
+    0x00,0x00,0x00,0x00, 0x10,0x00,0x00,0x00, 0x13,0x0B,0x00,0x00, 0x13,0x0B,0x00,0x00,
+    0x00,0x00,0x00,0x00, 0x00,0x00,0x00,0x00,
+    0xFF,0x00,0x00, 0x00,0xFF,0x00, 0x00,0x00,
+    0x00,0x00,0xFF, 0xFF,0xFF,0xFF, 0x00,0x00
+)
+[System.IO.File]::WriteAllBytes((Join-Path (Get-Location) '_waml_test_img.bmp'), $bmpBytes)
+$procGfx = Start-Process -FilePath (Resolve-Path build\dark_gfx_test.exe) -PassThru -Wait
+$expectedGfx = 'DARK_LOAD|IMG_LOADED|CTX_PING|PAINT_OK'
+$actualGfx = if (Test-Path _waml_dark_gfx_e2e.txt) { (Get-Content _waml_dark_gfx_e2e.txt -Raw).Trim() } else { '<missing>' }
+Remove-Item -ErrorAction SilentlyContinue _waml_test_img.bmp
+if ($procGfx.ExitCode -ne 0 -or $actualGfx -ne $expectedGfx) {
+    throw "dark_gfx_test.exe failed (exit=$($procGfx.ExitCode))`n  expected: $expectedGfx`n  actual:   $actualGfx"
+}
+Write-Host "[PASS] Win32 Dark Mode, ContextMenu & 2D Canvas/Img E2E: $actualGfx"
 
 Write-Host "==> Running live WinHTTP + JSON E2E test against local loopback server (http_test.exe)..." -ForegroundColor Cyan
 Remove-Item -ErrorAction SilentlyContinue _waml_http_url.txt
@@ -198,7 +219,16 @@ if ($rc1 -ne 0 -or $rc2 -ne 0) {
 }
 Write-Host "[PASS] Inline onclose idioms ('return false;' and void call) verified under --Werror"
 
-Remove-Item -ErrorAction SilentlyContinue _waml_tmp_test.txt, _waml_big_test.txt, _waml_*_test.txt, _waml_gui_12kb_ok.txt, _waml_lifecycle_e2e.txt, _waml_daemon_lifecycle_e2e.txt, _waml_events_accel_e2e.txt, _waml_task_layout_e2e.txt, _waml_http_url.txt
+# 6. Unknown struct field must fail at compile time with E0305
+Set-Content -Encoding UTF8 _neg_bad_struct.waml "<console />`n<script>`nstruct Pt { x: float; y: float; }`nlet p: Pt = new Pt(1.0, 2.0);`nconsole.log(String(p.z));`n</script>"
+$stDiag = & .\waml.exe --no-color --check _neg_bad_struct.waml 2>&1 | Out-String
+Remove-Item -ErrorAction SilentlyContinue _neg_bad_struct.waml
+if ($LASTEXITCODE -eq 0 -or $stDiag -notmatch 'E0305') {
+    throw "Expected compile-time E0305 on unknown struct field p.z, got:`n$stDiag"
+}
+Write-Host "[PASS] Compile-time struct field safety rejects unknown field with E0305"
+
+Remove-Item -ErrorAction SilentlyContinue _waml_tmp_test.txt, _waml_big_test.txt, _waml_*_test.txt, _waml_gui_12kb_ok.txt, _waml_lifecycle_e2e.txt, _waml_daemon_lifecycle_e2e.txt, _waml_events_accel_e2e.txt, _waml_task_layout_e2e.txt, _waml_dark_gfx_e2e.txt, _waml_http_url.txt
 
 Write-Host "==> Build & full verification succeeded!" -ForegroundColor Green
 exit 0

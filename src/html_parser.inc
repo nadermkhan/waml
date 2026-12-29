@@ -429,6 +429,9 @@ html_lookup_ctrl_tag:
     tag_match ht_ipinput,    CTRL_IP
     tag_match ht_hotkey,     CTRL_HOTKEY
     tag_match ht_shortcut,   CTRL_HOTKEY
+    tag_match ht_img,        CTRL_IMG
+    tag_match ht_image,      CTRL_IMG
+    tag_match ht_canvas,     CTRL_CANVAS
     mov eax, -1
     ret
 
@@ -1209,6 +1212,10 @@ parse_html_document:
     mov qword [mod_buf_len], 0
     mov dword [accel_count], 0
     mov dword [has_anchors], 0
+    mov dword [win_dark_mode], 0
+    mov dword [has_gfx_ctrls], 0
+    mov dword [ctx_first_item], 0
+    mov dword [ctx_item_count], 0
     mov dword [hp_auto_x], 16
     mov dword [hp_auto_y], 16
     mov dword [hp_row_mode], 0
@@ -1982,7 +1989,7 @@ parse_html_document:
     jmp .win_attr_lp
 .wa_uac:
     attr_is ha_uac
-    jz .wa_unknown
+    jz .wa_theme
     mov eax, [hp_val_src_off]
     mov [uac_src_off], eax
     push rsi
@@ -1990,6 +1997,19 @@ parse_html_document:
     mov rcx, r9
     call parse_uac_level_str
     pop rsi
+    jmp .win_attr_lp
+.wa_theme:
+    attr_is ha_theme
+    jz .wa_unknown
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ha_dark]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jz .win_attr_lp
+    mov dword [win_dark_mode], 1
     jmp .win_attr_lp
 .win_bool_attr:
     attr_is ha_fixed
@@ -2000,9 +2020,14 @@ parse_html_document:
     attr_is ha_resizable
     jnz .wba_set_res
     attr_is ha_resizeable
-    jz .win_attr_lp
+    jz .wba_dark
 .wba_set_res:
     mov dword [win_resizable], 1
+    jmp .win_attr_lp
+.wba_dark:
+    attr_is ha_dark
+    jz .win_attr_lp
+    mov dword [win_dark_mode], 1
     jmp .win_attr_lp
 .wa_unknown:
     ; E0202: Unknown attribute on <window>
@@ -2253,6 +2278,16 @@ parse_html_document:
     pop rsi
     test eax, eax
     jnz .parse_html_menu
+
+    ; Check <contextmenu>
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_contextmenu]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .parse_html_ctxmenu
 
     ; Check <timer>
     push rsi
@@ -2676,6 +2711,154 @@ parse_html_document:
     call html_skip_tag_end
     jmp .m_child_lp
 
+; --- <contextmenu> <item title="..." onclick="..." /> <hr /> </contextmenu> ---
+.parse_html_ctxmenu:
+    mov eax, dword [mitem_count]
+    mov [ctx_first_item], eax
+    mov dword [ctx_item_count], 0
+    call html_skip_tag_end
+    test eax, eax
+    jnz .win_child_lp
+.cm_child_lp:
+    call html_skip_ws
+    cmp rsi, r12
+    jae .done
+    cmp byte [rsi], '<'
+    jne .cmc_skip1
+    inc rsi
+    cmp byte [rsi], '/'
+    jne .cmc_open
+    inc rsi
+    call html_read_ident
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_contextmenu]
+    call html_ieq
+    pop rsi
+    push rax
+    call html_skip_tag_end
+    pop rax
+    test eax, eax
+    jnz .win_child_lp
+    jmp .cm_child_lp
+.cmc_skip1:
+    inc rsi
+    jmp .cm_child_lp
+.cmc_open:
+    call html_read_ident
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_hr]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .cmi_sep
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_sep]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .cmi_sep
+
+    mov r14, [mitem_count]
+    cmp r14, MITEM_CAP - 1
+    jae .cmi_skip_rest
+    imul r14, r14, MITEM_SIZE
+    add r14, [mitem_table]
+    mov rax, [off_s_empty]
+    mov [r14 + MITEM.title_off], rax
+    mov eax, dword [mitem_count]
+    add eax, 2000
+    mov [r14 + MITEM.id], eax
+    mov dword [r14 + MITEM.is_sep], 0
+    mov dword [r14 + MITEM.has_handler], 0
+    mov qword [r14 + MITEM.ev_ptr], 0
+    mov qword [r14 + MITEM.ev_len], 0
+    mov word [r14 + MITEM.accel_fvirt], 0
+    mov word [r14 + MITEM.accel_key], 0
+    inc qword [mitem_count]
+    inc dword [ctx_item_count]
+.cmia_lp:
+    call html_skip_ws
+    cmp rsi, r12
+    jae .done
+    cmp byte [rsi], '>'
+    je .cmi_inner
+    cmp byte [rsi], '/'
+    je .cmi_self
+    call html_read_ident
+    test r9, r9
+    jz .cmia_s1
+    mov [hp_attr_ptr], r8
+    mov [hp_attr_len], r9
+    call html_skip_ws
+    cmp byte [rsi], '='
+    jne .cmia_lp
+    inc rsi
+    call html_read_attr_val
+    attr_is ha_title
+    jnz .cmia_t
+    attr_is ha_text
+    jnz .cmia_t
+    attr_is ha_label
+    jnz .cmia_t
+    attr_is ha_onclick
+    jz .cmia_lp
+    mov [r14 + MITEM.ev_ptr], r8
+    mov [r14 + MITEM.ev_len], r9
+    mov eax, [hp_val_src_off]
+    mov [r14 + MITEM.ev_src_off], eax
+    jmp .cmia_lp
+.cmia_t:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    call rdata_add_cstr
+    pop rsi
+    mov [r14 + MITEM.title_off], rax
+    jmp .cmia_lp
+.cmia_s1:
+    inc rsi
+    jmp .cmia_lp
+.cmi_self:
+    call html_skip_tag_end
+    jmp .cm_child_lp
+.cmi_inner:
+    inc rsi
+    call html_read_inner_text
+    test r9, r9
+    jz .cm_child_lp
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    call rdata_add_cstr
+    pop rsi
+    mov [r14 + MITEM.title_off], rax
+    jmp .cm_child_lp
+.cmi_sep:
+    call html_skip_tag_end
+    mov r14, [mitem_count]
+    cmp r14, MITEM_CAP - 1
+    jae .cm_child_lp
+    imul r14, r14, MITEM_SIZE
+    add r14, [mitem_table]
+    mov dword [r14 + MITEM.is_sep], 1
+    mov dword [r14 + MITEM.has_handler], 0
+    mov qword [r14 + MITEM.ev_ptr], 0
+    mov qword [r14 + MITEM.ev_len], 0
+    mov word [r14 + MITEM.accel_fvirt], 0
+    mov word [r14 + MITEM.accel_key], 0
+    inc qword [mitem_count]
+    inc dword [ctx_item_count]
+    jmp .cm_child_lp
+.cmi_skip_rest:
+    call html_skip_tag_end
+    jmp .cm_child_lp
+
 ; --- <timer ms=1000 ontick="tick()" /> ---
 .parse_html_timer:
     mov rbx, [timer_count]
@@ -2813,9 +2996,19 @@ parse_html_document:
     jmp .def_done
 .def_memo:
     cmp r14d, CTRL_MEMO
-    jne .def_done
+    jne .def_gfx
     mov dword [rbx + CTRL.w], 280
     mov dword [rbx + CTRL.h], 140
+    jmp .def_done
+.def_gfx:
+    cmp r14d, CTRL_IMG
+    je .def_gfx_set
+    cmp r14d, CTRL_CANVAS
+    jne .def_done
+.def_gfx_set:
+    mov dword [has_gfx_ctrls], 1
+    mov dword [rbx + CTRL.w], 320
+    mov dword [rbx + CTRL.h], 200
 .def_done:
 
     ; Temporary state for deferred value/checked/tip attributes (resolved after 'type' is known!)
@@ -3043,6 +3236,8 @@ parse_html_document:
     attr_is ha_title
     jnz .set_text
     attr_is ha_label
+    jnz .set_text
+    attr_is ha_src
     jz .ca_val
 .set_text:
     mov dword [hp_has_text], 1
@@ -3914,6 +4109,7 @@ ht_header       db 'header', 0
 ht_footer       db 'footer', 0
 ht_br           db 'br', 0
 ht_menu         db 'menu', 0
+ht_contextmenu  db 'contextmenu', 0
 ht_item         db 'item', 0
 ht_option       db 'option', 0
 ht_timer        db 'timer', 0
@@ -3971,6 +4167,9 @@ ht_ip           db 'ip', 0
 ht_ipinput      db 'ipinput', 0
 ht_hotkey       db 'hotkey', 0
 ht_shortcut     db 'shortcut', 0
+ht_img          db 'img', 0
+ht_image        db 'image', 0
+ht_canvas       db 'canvas', 0
 
 ha_id           db 'id', 0
 ha_type         db 'type', 0
@@ -4035,6 +4234,8 @@ ha_ontick       db 'ontick', 0
 ha_src          db 'src', 0
 ha_from         db 'from', 0
 ha_as           db 'as', 0
+ha_theme        db 'theme', 0
+ha_dark         db 'dark', 0
 
 ht_a_open       db '<a href="#">'
 ht_a_close      db '</a>'

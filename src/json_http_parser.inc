@@ -32,6 +32,8 @@
     jnz .jsn_get_str
     ident_is r12, r13, js_getInt
     jnz .jsn_get_int
+    ident_is r12, r13, js_getFloat
+    jnz .jsn_get_float
     ident_is r12, r13, js_getBool
     jnz .jsn_get_bool
     ident_is r12, r13, js_getObj
@@ -135,9 +137,10 @@ macro emit_json_getter rt_fn, res_vtype {
     jmp .done
 }
 
-.jsn_get_str:  emit_json_getter RT_JSON_GET_STR,  VAL_STR
-.jsn_get_int:  emit_json_getter RT_JSON_GET_INT,  VAL_INT
-.jsn_get_bool: emit_json_getter RT_JSON_GET_BOOL, VAL_BOOL
+.jsn_get_str:   emit_json_getter RT_JSON_GET_STR,   VAL_STR
+.jsn_get_int:   emit_json_getter RT_JSON_GET_INT,   VAL_INT
+.jsn_get_float: emit_json_getter RT_JSON_GET_FLOAT, VAL_FLOAT
+.jsn_get_bool:  emit_json_getter RT_JSON_GET_BOOL,  VAL_BOOL
 .jsn_get_obj:  emit_json_getter RT_JSON_GET_OBJ,  VAL_MAP
 .jsn_get_arr:  emit_json_getter RT_JSON_GET_ARR,  VAL_ARRAY
 .jsn_has:      emit_json_getter RT_MAP_HAS,       VAL_BOOL

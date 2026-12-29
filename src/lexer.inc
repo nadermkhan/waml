@@ -31,6 +31,8 @@ kw_table:
     kw_entry 'import',   KW_IMPORT
     kw_entry 'extern',   KW_EXTERN
     kw_entry 'as',       KW_AS
+    kw_entry 'struct',   KW_STRUCT
+    kw_entry 'new',      KW_NEW
     db 0
 
 ; lookup_keyword(rsi = ptr, rcx = len) -> eax = KW_* or TOK_IDENT
@@ -638,14 +640,113 @@ lex_js_range:
     jae .num_done
     movzx eax, byte [rsi]
     cmp al, '0'
-    jb .num_done
+    jb .chk_float_dot
     cmp al, '9'
-    ja .num_done
+    ja .chk_float_dot
     imul r10, r10, 10
     sub eax, '0'
     add r10, rax
     inc rsi
     jmp .dec_loop
+.chk_float_dot:
+    cmp al, '.'
+    jne .num_done
+    lea rbx, [rsi + 1]
+    cmp rbx, r12
+    jae .num_done
+    mov al, [rbx]
+    cmp al, '0'
+    jb .num_done
+    cmp al, '9'
+    ja .num_done
+    ; Float literal! Convert integer part r10 -> xmm0, then scan fractional digits
+    cvtsi2sd xmm0, r10
+    mov rax, 0x4024000000000000 ; 10.0
+    movq xmm3, rax
+    mov rax, 0x3FF0000000000000 ; 1.0
+    movq xmm2, rax              ; pow10 = 1.0
+    xorpd xmm1, xmm1            ; frac = 0.0
+    inc rsi                     ; skip '.'
+.fl_frac:
+    cmp rsi, r12
+    jae .fl_exp
+    movzx eax, byte [rsi]
+    sub eax, '0'
+    cmp eax, 9
+    ja .fl_exp
+    mulsd xmm1, xmm3
+    cvtsi2sd xmm4, eax
+    addsd xmm1, xmm4
+    mulsd xmm2, xmm3
+    inc rsi
+    jmp .fl_frac
+.fl_exp:
+    divsd xmm1, xmm2
+    addsd xmm0, xmm1
+    ; Optional scientific exponent [eE][+-]digits
+    cmp rsi, r12
+    jae .fl_emit
+    mov al, [rsi]
+    cmp al, 'e'
+    je .fl_do_exp
+    cmp al, 'E'
+    jne .fl_emit
+.fl_do_exp:
+    inc rsi
+    xor ecx, ecx                ; exp_neg = 0
+    cmp rsi, r12
+    jae .fl_emit
+    cmp byte [rsi], '-'
+    jne .fl_ep
+    mov ecx, 1
+    inc rsi
+    jmp .fl_ed
+.fl_ep:
+    cmp byte [rsi], '+'
+    jne .fl_ed
+    inc rsi
+.fl_ed:
+    xor edx, edx
+.fl_elp:
+    cmp rsi, r12
+    jae .fl_eapply
+    movzx eax, byte [rsi]
+    sub eax, '0'
+    cmp eax, 9
+    ja .fl_eapply
+    cmp edx, 308
+    jae .fl_esk
+    imul edx, edx, 10
+    add edx, eax
+.fl_esk:
+    inc rsi
+    jmp .fl_elp
+.fl_eapply:
+    test edx, edx
+    jz .fl_emit
+    test ecx, ecx
+    jnz .fl_ediv
+.fl_emul:
+    mulsd xmm0, xmm3
+    dec edx
+    jnz .fl_emul
+    jmp .fl_emit
+.fl_ediv:
+    divsd xmm0, xmm3
+    dec edx
+    jnz .fl_ediv
+.fl_emit:
+    movq r10, xmm0              ; store raw IEEE-754 double bits in TOK.ival
+    mov r9, rsi
+    sub r9, r14
+    mov rdx, r14
+    sub rdx, [lex_slice_base]
+    add edx, [lex_base_off]
+    mov r11d, r9d
+    mov eax, TOK_FLOAT
+    mov r8, r14
+    call lex_push_tok
+    jmp .loop
 .hex_start:
     add rsi, 2
 .hex_loop:

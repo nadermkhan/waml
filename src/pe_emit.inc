@@ -13,9 +13,9 @@
 
 ; Import table descriptor data for 8 system DLLs (90 total Win32 APIs, Unicode *W GUI)
 pe_import_spec:
-    ; DLL 0: kernel32.dll (31 APIs: 0..30)
+    ; DLL 0: kernel32.dll (51 APIs: 0..50)
     db 'kernel32.dll', 0
-    dd 31
+    dd 51
     db 'ExitProcess', 0
     db 'GetModuleHandleA', 0
     db 'GetProcAddress', 0
@@ -47,10 +47,30 @@ pe_import_spec:
     db 'GetFileSizeEx', 0
     db 'CreateThread', 0
     db 'WaitForSingleObject', 0
+    db 'TlsAlloc', 0
+    db 'TlsGetValue', 0
+    db 'TlsSetValue', 0
+    db 'GetCommandLineW', 0
+    db 'LocalFree', 0
+    db 'GetEnvironmentVariableW', 0
+    db 'GetFileAttributesW', 0
+    db 'CreateDirectoryW', 0
+    db 'DeleteFileW', 0
+    db 'RemoveDirectoryW', 0
+    db 'FindFirstFileW', 0
+    db 'FindNextFileW', 0
+    db 'FindClose', 0
+    db 'CreatePipe', 0
+    db 'SetHandleInformation', 0
+    db 'CreateProcessW', 0
+    db 'GetExitCodeProcess', 0
+    db 'GlobalAlloc', 0
+    db 'GlobalLock', 0
+    db 'GlobalUnlock', 0
 
-    ; DLL 1: user32.dll (41 APIs: 31..71 — Unicode *W!)
+    ; DLL 1: user32.dll (54 APIs: 51..104 — Unicode *W!)
     db 'user32.dll', 0
-    dd 41
+    dd 54
     db 'RegisterClassExW', 0
     db 'CreateWindowExW', 0
     db 'ShowWindow', 0
@@ -92,24 +112,50 @@ pe_import_spec:
     db 'BeginDeferWindowPos', 0
     db 'DeferWindowPos', 0
     db 'EndDeferWindowPos', 0
+    db 'OpenClipboard', 0
+    db 'CloseClipboard', 0
+    db 'EmptyClipboard', 0
+    db 'GetClipboardData', 0
+    db 'SetClipboardData', 0
+    db 'GetCursorPos', 0
+    db 'TrackPopupMenuEx', 0
+    db 'SetForegroundWindow', 0
+    db 'BeginPaint', 0
+    db 'EndPaint', 0
+    db 'GetClientRect', 0
+    db 'FillRect', 0
+    db 'DrawTextW', 0
 
-    ; DLL 2: gdi32.dll (5 APIs: 72..76)
+    ; DLL 2: gdi32.dll (18 APIs: 105..122)
     db 'gdi32.dll', 0
-    dd 5
+    dd 18
     db 'CreateFontA', 0
     db 'DeleteObject', 0
     db 'GetDeviceCaps', 0
     db 'SetBkMode', 0
     db 'GetStockObject', 0
+    db 'CreateSolidBrush', 0
+    db 'SetTextColor', 0
+    db 'SetBkColor', 0
+    db 'CreateCompatibleDC', 0
+    db 'CreateCompatibleBitmap', 0
+    db 'SelectObject', 0
+    db 'DeleteDC', 0
+    db 'BitBlt', 0
+    db 'CreatePen', 0
+    db 'MoveToEx', 0
+    db 'LineTo', 0
+    db 'Rectangle', 0
+    db 'Ellipse', 0
 
-    ; DLL 3: comctl32.dll (1 API: 59)
+    ; DLL 3: comctl32.dll (1 API: 123)
     db 'comctl32.dll', 0
     dd 1
     db 'InitCommonControlsEx', 0
 
-    ; DLL 4: shell32.dll (8 APIs: 70..77)
+    ; DLL 4: shell32.dll (9 APIs: 124..132)
     db 'shell32.dll', 0
-    dd 8
+    dd 9
     db 'ShellExecuteW', 0
     db 'SHBrowseForFolderA', 0
     db 'SHGetPathFromIDListA', 0
@@ -118,6 +164,7 @@ pe_import_spec:
     db 'DragAcceptFiles', 0
     db 'DragQueryFileW', 0
     db 'DragFinish', 0
+    db 'CommandLineToArgvW', 0
 
     ; DLL 5: comdlg32.dll (5 APIs: 69..73)
     db 'comdlg32.dll', 0

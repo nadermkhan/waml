@@ -114,6 +114,18 @@ emit_task_runtime:
     call patch_rel32_here
     mov rcx, r12
     call patch_rel32_here
+    ; Clean up this worker thread's TLS Hanson arena if allocated (zero thread-exit leak!)
+    mov cl, REG_RAX
+    mov rdx, G_ARENA_TLS_IDX
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    push rax
+    mov rcx, RT_ARENA_THREAD_CLEANUP
+    call emit_call_rt
+    pop rcx
+    call patch_rel32_here
     mov cl, REG_RAX
     xor rdx, rdx
     call emit_mov_reg_imm64

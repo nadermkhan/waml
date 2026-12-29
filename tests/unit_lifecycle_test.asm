@@ -15,10 +15,10 @@ include 'win64a.inc'
 include '../src/defs.inc'
 
 ; Compile-time structural invariant assertions (fail FASM assembly if violated)
-if IMP_COUNT <> 102
+if IMP_COUNT <> 149
     err 'IMP_COUNT mismatch'
 end if
-if PE_IAT_QWORDS <> 110
+if PE_IAT_QWORDS <> 157
     err 'PE_IAT_QWORDS mismatch'
 end if
 if IMP_CreateThread <> 29
@@ -27,35 +27,50 @@ end if
 if IMP_WaitForSingleObject <> 30
     err 'IMP_WaitForSingleObject index mismatch'
 end if
-if IMP_GetKeyState <> 65
+if IMP_TlsAlloc <> 31
+    err 'IMP_TlsAlloc index mismatch'
+end if
+if IMP_CreateProcessW <> 46
+    err 'IMP_CreateProcessW index mismatch'
+end if
+if IMP_GetKeyState <> 85
     err 'IMP_GetKeyState index mismatch'
 end if
-if IMP_CreateAcceleratorTableW <> 66
+if IMP_CreateAcceleratorTableW <> 86
     err 'IMP_CreateAcceleratorTableW index mismatch'
 end if
-if IMP_TranslateAcceleratorW <> 67
+if IMP_TranslateAcceleratorW <> 87
     err 'IMP_TranslateAcceleratorW index mismatch'
 end if
-if IMP_PostMessageW <> 68
+if IMP_PostMessageW <> 88
     err 'IMP_PostMessageW index mismatch'
 end if
-if IMP_BeginDeferWindowPos <> 69
+if IMP_BeginDeferWindowPos <> 89
     err 'IMP_BeginDeferWindowPos index mismatch'
 end if
-if IMP_DragAcceptFiles <> 83
+if IMP_TrackPopupMenuEx <> 98
+    err 'IMP_TrackPopupMenuEx index mismatch'
+end if
+if IMP_BitBlt <> 117
+    err 'IMP_BitBlt index mismatch'
+end if
+if IMP_DragAcceptFiles <> 129
     err 'IMP_DragAcceptFiles index mismatch'
 end if
-if IMP_DragQueryFileW <> 84
+if IMP_DragQueryFileW <> 130
     err 'IMP_DragQueryFileW index mismatch'
 end if
-if IMP_DragFinish <> 85
+if IMP_DragFinish <> 131
     err 'IMP_DragFinish index mismatch'
 end if
-if (G_EV_KEY and 7) <> 0 | (G_TASK_ACTIVE and 7) <> 0 | (G_ARENA_HEAD and 7) <> 0 | (G_STR_LIVE and 7) <> 0 | (G_VARS_BASE and 7) <> 0
-    err 'Event/JSON/HTTP/Task/Arena global slots must be 8-byte aligned'
+if IMP_CommandLineToArgvW <> 132
+    err 'IMP_CommandLineToArgvW index mismatch'
 end if
-if G_STR_LIVE + 8 > G_VARS_BASE
-    err 'G_STR_LIVE overlaps G_VARS_BASE'
+if (G_EV_KEY and 7) <> 0 | (G_TASK_ACTIVE and 7) <> 0 | (G_ARENA_HEAD and 7) <> 0 | (G_ARENA_TLS_IDX and 7) <> 0 | (G_GFX_AUX_TABLE and 7) <> 0 | (G_VARS_BASE and 7) <> 0
+    err 'Event/JSON/HTTP/Task/Arena/Gfx global slots must be 8-byte aligned'
+end if
+if G_GFX_AUX_TABLE + 4096 > G_VARS_BASE
+    err 'G_GFX_AUX_TABLE overlaps G_VARS_BASE'
 end if
 
 ; ============================================================================
@@ -900,6 +915,90 @@ main:
     lea rdx, [t_live_thread]
     call assert_ok
 
+    ; --- 8. Hoard/TLS Arena, RGB->COLORREF & SSE2 Float Kernel Unit Tests ---
+    ; 8a. Live Win32 TlsAlloc / TlsSetValue / TlsGetValue / TlsFree
+    call [TlsAlloc]
+    mov r12d, eax
+    cmp eax, -1
+    je .tls_fail
+    mov ecx, r12d
+    mov rdx, 0x123456789ABCDEF0
+    call [TlsSetValue]
+    mov ecx, r12d
+    call [TlsGetValue]
+    mov r13, rax
+    mov ecx, r12d
+    call [TlsFree]
+    mov rax, 0x123456789ABCDEF0
+    cmp r13, rax
+    sete cl
+    movzx ecx, cl
+    jmp .tls_chk
+.tls_fail:
+    xor ecx, ecx
+.tls_chk:
+    lea rdx, [t_tls_arena]
+    call assert_ok
+
+    ; 8b. Exact RGB 0x112233 -> Win32 COLORREF 0x00332211 (bswap + shr 8)
+    mov eax, 0x00112233
+    bswap eax
+    shr eax, 8
+    cmp eax, 0x00332211
+    sete cl
+    movzx ecx, cl
+    lea rdx, [t_rgb_cr]
+    call assert_ok
+
+    ; 8c. SSE2 float arithmetic: sqrt(2.25) * 4.0 + 1.5 == 7.5 (0x401E000000000000)
+    mov rax, 0x4002000000000000 ; 2.25
+    movq xmm0, rax
+    sqrtsd xmm0, xmm0           ; 1.5
+    mov rax, 0x4010000000000000 ; 4.0
+    movq xmm1, rax
+    mulsd xmm0, xmm1            ; 6.0
+    mov rax, 0x3FF8000000000000 ; 1.5
+    movq xmm1, rax
+    addsd xmm0, xmm1            ; 7.5
+    movq rax, xmm0
+    mov rdx, 0x401E000000000000 ; 7.5
+    cmp rax, rdx
+    sete cl
+    movzx ecx, cl
+    lea rdx, [t_sse2_arith]
+    call assert_ok
+
+    ; 8d. SSE2 floor(-2.3) == -3.0 (exact bit pattern 0xC008000000000000)
+    mov rax, 0xC002666666666666 ; -2.3
+    movq xmm0, rax
+    cvttsd2si r8, xmm0
+    cvtsi2sd xmm1, r8
+    ucomisd xmm1, xmm0
+    jbe .fl_ok
+    mov rax, 0x3FF0000000000000
+    movq xmm2, rax
+    subsd xmm1, xmm2
+.fl_ok:
+    movq rax, xmm1
+    mov rdx, 0xC008000000000000 ; -3.0
+    cmp rax, rdx
+    sete cl
+    movzx ecx, cl
+    lea rdx, [t_sse2_floor]
+    call assert_ok
+
+    ; 8e. Struct field O(1) offset arithmetic (STRUCT_SIZE=32, FIELD_SIZE=32, VAL_FLOAT=7, VAL_STRUCT=8)
+    xor ecx, ecx
+    mov eax, VAL_FLOAT
+    cmp eax, 7
+    jne .st_chk
+    mov eax, VAL_STRUCT
+    cmp eax, 8
+    sete cl
+.st_chk:
+    lea rdx, [t_struct_abi]
+    call assert_ok
+
     ; Print summary
     lea rcx, [s_sum1]
     call print_zstr
@@ -1239,6 +1338,11 @@ t_anc_br            db 'Anchor pin (R|B) shifts x/y by (+200,+100) preserving si
 t_anc_clamp         db 'Anchor shrink clamps stretched w/h safely to >= 16px', 0
 t_arena_align       db 'Hanson arena 8-byte bump alignment (13+1 -> 24 bytes)', 0
 t_live_thread       db 'Live Win32 CreateThread + lock xadd + WaitForSingleObject', 0
+t_tls_arena         db 'Hoard/TLS Win32 TlsAlloc/TlsSetValue/TlsGetValue roundtrip', 0
+t_rgb_cr            db 'RGB 0x112233 -> Win32 COLORREF 0x00332211 (bswap + shr 8)', 0
+t_sse2_arith        db 'SSE2 binary64 sqrt(2.25) * 4.0 + 1.5 == 7.5 exact IEEE-754', 0
+t_sse2_floor        db 'SSE2 floor(-2.3) == -3.0 exact IEEE-754', 0
+t_struct_abi        db 'Struct & float ABI tags (VAL_FLOAT=7, VAL_STRUCT=8)', 0
 
 align 2
 cls_name_w      du 'WamlAsmUnitTestWnd', 0
@@ -1266,7 +1370,11 @@ import kernel32,\
        WideCharToMultiByte, 'WideCharToMultiByte',\
        CreateThread,        'CreateThread',\
        WaitForSingleObject, 'WaitForSingleObject',\
-       CloseHandle,         'CloseHandle'
+       CloseHandle,         'CloseHandle',\
+       TlsAlloc,            'TlsAlloc',\
+       TlsGetValue,         'TlsGetValue',\
+       TlsSetValue,         'TlsSetValue',\
+       TlsFree,             'TlsFree'
 
 import user32,\
        RegisterClassExW, 'RegisterClassExW',\

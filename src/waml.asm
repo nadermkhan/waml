@@ -637,6 +637,14 @@ main:
     call alloc_mem
     mov [script_table], rax
 
+    mov rcx, STRUCT_CAP * STRUCT_SIZE
+    call alloc_mem
+    mov [struct_table], rax
+
+    mov rcx, FIELD_CAP * FIELD_SIZE
+    call alloc_mem
+    mov [field_table], rax
+
     mov rcx, 512
     call alloc_mem
     mov [diag_line_buf], rax
@@ -1084,6 +1092,37 @@ in_close_handler    dd 0
 accel_count         dd 0
 has_anchors         dd 0
 has_local_str       dd 0
+win_dark_mode       dd 0
+has_gfx_ctrls       dd 0
+ctx_first_item      dd 0
+ctx_item_count      dd 0
+struct_table        dq 0
+struct_count        dq 0
+field_table         dq 0
+field_count         dq 0
+cur_decl_elem_type  dd VAL_ANY
+last_expr_elem_type dd VAL_ANY
+cur_fn_ret_sub      dd VAL_ANY
+float_off_ftoa      dd 0
+float_off_atof      dd 0
+float_off_sin       dd 0
+float_off_cos       dd 0
+off_s_dwmapi        dq 0
+off_s_dwm_attr      dq 0
+off_s_uxtheme       dq 0
+off_s_set_theme     dq 0
+off_s_dark_expl     dq 0
+off_s_gdip_dll      dq 0
+off_s_gdip_start    dq 0
+off_s_gdip_load     dq 0
+off_s_gdip_fromhdc  dq 0
+off_s_gdip_draw     dq 0
+off_s_gdip_delg     dq 0
+off_s_gdip_disp     dq 0
+off_s_cls_gfx       dq 0
+off_s_fs_wild       dq 0
+off_s_dot           dq 0
+off_s_dotdot        dq 0
 json_off_skip_ws    dd 0
 json_off_parse_str  dd 0
 json_off_parse_num  dd 0

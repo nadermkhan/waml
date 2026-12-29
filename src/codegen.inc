@@ -30,6 +30,7 @@ CC_LE = 0x0E    ; signed <=
 CC_G  = 0x0F    ; signed >
 CC_B  = 0x02    ; unsigned <
 CC_AE = 0x03    ; unsigned >=
+CC_BE = 0x06    ; unsigned <=
 
 ; ----------------------------------------------------------------------------
 ; Low-level byte/word/dword/qword emitters into text_buf
@@ -732,3 +733,51 @@ emit_setcc_rax:
     mov al, 0xC0
     call emit_b
     ret
+
+; Convenience emitter aliases used by modular runtime backends
+emit_call_imp:
+    jmp emit_call_iat
+
+emit_mov_rr:
+    jmp emit_mov_reg_reg
+
+emit_mov_reg_imm32:
+    movsxd rdx, edx
+    jmp emit_mov_reg_imm64
+
+emit_xor_reg_reg:
+    xor rdx, rdx
+    jmp emit_mov_reg_imm64
+
+; emit_test_reg_reg(cl = reg) : test reg64, reg64
+emit_test_reg_reg:
+    mov al, cl
+    shr al, 3
+    mov ah, al
+    shl al, 2
+    or al, ah
+    or al, 0x48
+    call emit_b
+    mov al, 0x85
+    call emit_b
+    mov al, cl
+    and al, 7
+    mov ah, al
+    shl al, 3
+    or al, ah
+    or al, 0xC0
+    call emit_b
+    ret
+
+emit_jz_rel32:
+emit_je_rel32:
+    mov cl, CC_E
+    jmp emit_jcc_placeholder
+
+emit_jnz_rel32:
+emit_jne_rel32:
+    mov cl, CC_NE
+    jmp emit_jcc_placeholder
+
+emit_jmp_rel32:
+    jmp emit_jmp_placeholder

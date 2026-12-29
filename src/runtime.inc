@@ -750,6 +750,15 @@ emit_runtime_code:
     mov dl, REG_RAX
     call emit_mov_data_reg
 
+    ; Allocate TLS slot once on main thread for Hoard/TLS thread-local Hanson arenas
+    mov rcx, IMP_TlsAlloc
+    call emit_call_iat
+    mov eax, 0x01C08348         ; add rax, 1 (store idx+1 so 0 means uninitialized)
+    call emit_d
+    mov rcx, G_ARENA_TLS_IDX
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+
     ; Enable UTF-8 console output (CP_UTF8 = 65001) & install Win64 Vectored Crash Handler
     mov cl, REG_RCX
     mov rdx, 65001
@@ -1381,6 +1390,16 @@ emit_runtime_code:
     call patch_rel32_here
 
     ; Create menu bar, child controls, run win init { ... }, and start timers
+    cmp dword [win_dark_mode], 0
+    je .cmw_no_dark
+    mov rcx, RT_DARK_INIT
+    call emit_call_rt
+.cmw_no_dark:
+    cmp dword [has_gfx_ctrls], 0
+    je .cmw_no_gfx
+    mov rcx, RT_GFX_INIT
+    call emit_call_rt
+.cmw_no_gfx:
     mov rcx, RT_CREATE_MENUS
     call emit_call_rt
     cmp dword [accel_count], 0
@@ -1578,6 +1597,15 @@ emit_runtime_code:
     emit_ctrl_case CTRL_LINK,   off_s_cls_link,   0x50010000, 0
     emit_ctrl_case CTRL_IP,     off_s_cls_ip,     0x50010000, 0
     emit_ctrl_case CTRL_HOTKEY, off_s_cls_hotkey, 0x50010000, 0
+    cmp dword [has_gfx_ctrls], 0
+    je .cc_no_gfx_cases
+    lea rsi, [gfx_s_cls]
+    mov rcx, 12
+    call rdata_add_cstr
+    mov [off_s_cls_gfx], rax
+    emit_ctrl_case CTRL_IMG,    off_s_cls_gfx,    0x50000000, 0
+    emit_ctrl_case CTRL_CANVAS, off_s_cls_gfx,    0x50000000, 0
+.cc_no_gfx_cases:
 
     ; Scale x,y,w,h -> [rbp-88], [rbp-96], [rbp-104], [rbp-112]
     mov cl, REG_RCX
@@ -1828,6 +1856,16 @@ emit_runtime_code:
     mov rcx, IMP_SendMessageW
     call emit_call_iat
 
+    ; Apply Windows 11 DarkMode_Explorer theme to control when theme="dark"
+    cmp dword [win_dark_mode], 0
+    je .cc_no_dark_ctrl
+    mov cl, REG_RCX
+    mov edx, 120
+    call emit_mov_reg_rbp
+    mov rcx, RT_DARK_APPLY_CTRL
+    call emit_call_rt
+.cc_no_dark_ctrl:
+
     ; --- Post-creation initialization for specialized controls ---
     ; 1) CTRL_SLIDER: TBM_SETRANGE(1, MAKELONG(0, 100) = 0x00640000)
     mov cl, REG_RAX
@@ -2018,7 +2056,7 @@ emit_runtime_code:
     ; ========================================================================
     mov rcx, RT_WNDPROC
     call set_rt_entry
-    mov ecx, 0x80
+    mov ecx, 0x90
     call emit_prologue
 
     mov ecx, 8
@@ -2545,6 +2583,219 @@ emit_runtime_code:
     call emit_epilogue
     mov rcx, r12
     call patch_rel32_here
+
+    ; Windows 11 Dark Mode WM_ERASEBKGND & WM_CTLCOLOR* (emitted ONLY when theme="dark"!)
+    cmp dword [win_dark_mode], 0
+    je .wp_skip_dark
+
+    ; WM_ERASEBKGND (0x0014) -> FillRect(hdc, &rc, G_DARK_BRUSH), return 1
+    mov cl, REG_RDX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov ax, 0xFA81
+    call emit_w
+    mov eax, 0x0014
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov edx, 64
+    call emit_lea_rbp           ; &[rbp-64] = RECT
+    mov rcx, IMP_GetClientRect
+    call emit_call_iat
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp       ; hdc (wParam)
+    mov cl, REG_RDX
+    mov edx, 64
+    call emit_lea_rbp
+    mov cl, REG_R8
+    mov rdx, G_DARK_BRUSH
+    call emit_mov_reg_data
+    mov rcx, IMP_FillRect
+    call emit_call_iat
+    mov cl, REG_RAX
+    mov rdx, 1
+    call emit_mov_reg_imm64
+    call emit_epilogue
+    mov rcx, r12
+    call patch_rel32_here
+
+    ; WM_CTLCOLORSTATIC (0x0138) / WM_CTLCOLORBTN (0x0135) -> white text, #202020 bg
+    mov cl, REG_RDX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov ax, 0xFA81
+    call emit_w
+    mov eax, 0x0138
+    call emit_d
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r13, rax
+    mov ax, 0xFA81
+    call emit_w
+    mov eax, 0x0135
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov rcx, r13
+    call patch_rel32_here
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp       ; hdc
+    mov cl, REG_RDX
+    mov edx, 0x00F0F0F0
+    call emit_mov_reg_imm32
+    mov rcx, IMP_SetTextColor
+    call emit_call_iat
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov edx, 0x00202020
+    call emit_mov_reg_imm32
+    mov rcx, IMP_SetBkColor
+    call emit_call_iat
+    mov cl, REG_RAX
+    mov rdx, G_DARK_BRUSH
+    call emit_mov_reg_data
+    call emit_epilogue
+    mov rcx, r12
+    call patch_rel32_here
+
+    ; WM_CTLCOLOREDIT (0x0133) / WM_CTLCOLORLISTBOX (0x0134) -> white text, #2D2D2D bg
+    mov cl, REG_RDX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov ax, 0xFA81
+    call emit_w
+    mov eax, 0x0133
+    call emit_d
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r13, rax
+    mov ax, 0xFA81
+    call emit_w
+    mov eax, 0x0134
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov rcx, r13
+    call patch_rel32_here
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov edx, 0x00F0F0F0
+    call emit_mov_reg_imm32
+    mov rcx, IMP_SetTextColor
+    call emit_call_iat
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov edx, 0x002D2D2D
+    call emit_mov_reg_imm32
+    mov rcx, IMP_SetBkColor
+    call emit_call_iat
+    mov cl, REG_RAX
+    mov rdx, G_DARK_EDIT_BRUSH
+    call emit_mov_reg_data
+    call emit_epilogue
+    mov rcx, r12
+    call patch_rel32_here
+.wp_skip_dark:
+
+    ; Right-Click <contextmenu> (WM_CONTEXTMENU = 0x007B, plus tray WM_APP+2 = 0x8002)
+    cmp dword [ctx_item_count], 0
+    je .wp_skip_ctx
+    mov cl, REG_RDX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov ax, 0xFA81
+    call emit_w
+    mov eax, 0x007B
+    call emit_d
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r13, rax
+    ; Also match WM_APP+2 (0x8002) when lParam == WM_RBUTTONUP (0x0205)
+    mov ax, 0xFA81
+    call emit_w
+    mov eax, 0x8002
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RAX
+    mov edx, 32
+    call emit_mov_reg_rbp
+    mov al, 0x3D
+    call emit_b
+    mov eax, 0x0205
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r14, rax
+    mov rcx, r13
+    call patch_rel32_here
+    mov cl, REG_RAX
+    mov rdx, G_CTX_MENU
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r15, rax
+    mov cl, REG_RCX
+    mov edx, 64
+    call emit_lea_rbp           ; &pt ([rbp-64]=x, [rbp-60]=y)
+    mov rcx, IMP_GetCursorPos
+    call emit_call_iat
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov rcx, IMP_SetForegroundWindow
+    call emit_call_iat
+    ; TrackPopupMenuEx(G_CTX_MENU, TPM_RIGHTBUTTON=0x0100, pt.x, pt.y, hwnd, 0)
+    mov cl, REG_RAX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov ecx, 0x20
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg
+    mov ecx, 0x28
+    xor edx, edx
+    call emit_mov_rsp_imm32
+    mov cl, REG_RCX
+    mov rdx, G_CTX_MENU
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    mov edx, 0x0100
+    call emit_mov_reg_imm32
+    ; mov r8d, [rbp-64] (44 8B 45 C0); mov r9d, [rbp-60] (44 8B 4D C4)
+    mov eax, 0xC0458B44
+    call emit_d
+    mov eax, 0xC44D8B44
+    call emit_d
+    mov rcx, IMP_TrackPopupMenuEx
+    call emit_call_iat
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    call emit_epilogue
+    mov rcx, r15
+    call patch_rel32_here
+    mov rcx, r14
+    call patch_rel32_here
+    mov rcx, r12
+    call patch_rel32_here
+.wp_skip_ctx:
 
     ; WM_CLOSE (0x0010) -> vetoable close lifecycle hook (event.preventDefault() or return false)
     cmp dword [win_close_fn_off], 0
@@ -7744,13 +7995,51 @@ emit_runtime_code:
     call emit_anchor_layout_runtime
 .skip_rt_anchor:
 
-    ; Hanson (1990) Arena & Perceus Collection Destructors (emitted ONLY if arena/str/json/drops used!)
+    ; OS Essentials (Debray tree-shaken: emitted ONLY when env/fs/clipboard/process used!)
+    xor eax, eax
+    mov rcx, RT_ENV_ARGS
+.chk_os_used:
+    or al, [rt_used + rcx]
+    inc rcx
+    cmp rcx, RT_PROC_RUN
+    jbe .chk_os_used
+    test al, al
+    jz .skip_rt_os
+    call emit_os_runtime
+.skip_rt_os:
+
+    ; Windows 11 Dark Mode (emitted ONLY when theme="dark"!)
+    cmp dword [win_dark_mode], 0
+    je .skip_rt_dark
+    call emit_dark_runtime
+.skip_rt_dark:
+
+    ; 2D Graphics Runtime <img> & <canvas> (emitted ONLY when graphics controls used!)
+    cmp dword [has_gfx_ctrls], 0
+    je .skip_rt_gfx
+    call emit_gfx_runtime
+.skip_rt_gfx:
+
+    ; 64-Bit SSE2 Float & Math Runtime (Debray tree-shaken!)
+    xor eax, eax
+    mov rcx, RT_FTOA
+.chk_flt_used:
+    or al, [rt_used + rcx]
+    inc rcx
+    cmp rcx, RT_MATH_ROUND
+    jbe .chk_flt_used
+    test al, al
+    jz .skip_rt_flt
+    call emit_float_runtime
+.skip_rt_flt:
+
+    ; Hanson (1990) Hoard/TLS Arena & Perceus Collection Destructors
     xor eax, eax
     mov rcx, RT_ARENA_ALLOC
 .chk_arena_used:
     or al, [rt_used + rcx]
     inc rcx
-    cmp rcx, RT_MAP_FREE
+    cmp rcx, RT_ARENA_THREAD_CLEANUP
     jbe .chk_arena_used
     test al, al
     jz .skip_rt_arena
@@ -8041,6 +8330,9 @@ include 'json_runtime.inc'
 include 'http_runtime.inc'
 include 'task_runtime.inc'
 include 'arena_runtime.inc'
+include 'os_runtime.inc'
+include 'gfx_runtime.inc'
+include 'float_runtime.inc'
 
 ; Runtime constant strings
 rt_s_wndclass    db 'WamlWndClass', 0
