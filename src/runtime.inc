@@ -3267,49 +3267,94 @@ emit_runtime_code:
     call emit_setcc_rax
     call emit_epilogue
 
-    ; RT_GET_TEXT(rcx=ctrl_idx) -> rax (UTF-8 converted from GetWindowTextW!)
+    ; RT_GET_TEXT(rcx=ctrl_idx) -> rax (Dynamic WM_GETTEXTLENGTH + GetWindowTextW -> UTF-8!)
     mov rcx, RT_GET_TEXT
     call set_rt_entry
-    mov ecx, 0x40
+    mov ecx, 0x60
     call emit_prologue
-    mov ecx, 8
-    mov dl, REG_RCX
-    call emit_mov_rbp_reg
-    ; Grab a 8 KB UTF-16LE wide slot via RT_UTF8_TO_WIDE("")
-    mov cl, REG_RCX
-    mov rdx, [off_s_empty]
-    call emit_lea_rdata
-    mov rcx, RT_UTF8_TO_WIDE
-    call emit_call_rt
-    mov ecx, 16
-    mov dl, REG_RAX
-    call emit_mov_rbp_reg       ; wide_buf
+    ; Resolve hwnd = G_CTRL_TABLE[ctrl_idx].hwnd -> [rbp-8]
     mov cl, REG_RDX
     mov rdx, G_CTRL_TABLE
     call emit_lea_data
+    mov eax, 0x05E1C148         ; shl rcx, 5
+    call emit_d
+    mov eax, 0x0A0C8B48         ; mov rcx, [rdx + rcx]
+    call emit_d
+    mov ecx, 8
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg       ; [rbp-8] = hwnd
+    ; len_wchars = SendMessageW(hwnd, WM_GETTEXTLENGTH=0x000E, 0, 0)
+    mov cl, REG_RDX
+    mov rdx, 0x000E
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageW
+    call emit_call_iat
+    ; cap_wchars = len_wchars + 1 -> [rbp-16]
+    mov al, 0x48
+    call emit_b
+    mov al, 0xFF
+    call emit_b
+    mov al, 0xC0                ; inc rax
+    call emit_b
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; cap_wchars
+    ; HeapAlloc(G_HEAP, HEAP_ZERO_MEMORY=8, cap_wchars * 2) -> [rbp-24]
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov eax, 0x01E0C149         ; shl r8, 1
+    call emit_d
+    mov cl, REG_RCX
+    mov rdx, G_HEAP
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    mov rdx, 8
+    call emit_mov_reg_imm64
+    mov rcx, IMP_HeapAlloc
+    call emit_call_iat
+    mov ecx, 24
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; wide_buf
+    ; GetWindowTextW(hwnd, wide_buf, cap_wchars)
     mov cl, REG_RCX
     mov edx, 8
     call emit_mov_reg_rbp
-    mov eax, 0x05E1C148
-    call emit_d
-    mov eax, 0x0A0C8B48
-    call emit_d
     mov cl, REG_RDX
-    mov edx, 16
+    mov edx, 24
     call emit_mov_reg_rbp
     mov cl, REG_R8
-    mov rdx, 4095
-    call emit_mov_reg_imm64
+    mov edx, 16
+    call emit_mov_reg_rbp
     mov rcx, IMP_GetWindowTextW
     call emit_call_iat
+    ; utf8_ptr = RT_WIDE_TO_UTF8(wide_buf) -> [rbp-32]
     mov cl, REG_RCX
-    mov edx, 16
+    mov edx, 24
     call emit_mov_reg_rbp
     mov rcx, RT_WIDE_TO_UTF8
     call emit_call_rt
+    mov ecx, 32
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    ; HeapFree(G_HEAP, 0, wide_buf)
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov rcx, RT_STR_FREE
+    call emit_call_rt
+    mov cl, REG_RAX
+    mov edx, 32
+    call emit_mov_reg_rbp
     call emit_epilogue
 
-    ; RT_SET_TEXT(rcx=ctrl_idx, rdx=utf8_str) -> SetWindowTextW
+    ; RT_SET_TEXT(rcx=ctrl_idx, rdx=utf8_str) -> SetWindowTextW + free large wide buf
     mov rcx, RT_SET_TEXT
     call set_rt_entry
     mov ecx, 0x40
@@ -3322,6 +3367,9 @@ emit_runtime_code:
     call emit_mov_reg_reg
     mov rcx, RT_UTF8_TO_WIDE
     call emit_call_rt
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; wide_ptr
     mov cl, REG_RDX
     mov dl, REG_RAX
     call emit_mov_reg_reg
@@ -3337,6 +3385,11 @@ emit_runtime_code:
     call emit_d
     mov rcx, IMP_SetWindowTextW
     call emit_call_iat
+    mov cl, REG_RCX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov rcx, RT_WIDE_FREE_IF_HEAP
+    call emit_call_rt
     call emit_epilogue
 
     ; RT_READ_FILE(rcx=utf8_path) -> rax (CreateFileW + dynamic GetFileSizeEx + HeapAlloc!)
@@ -4269,7 +4322,7 @@ emit_runtime_code:
     call emit_epilogue
 
     ; ========================================================================
-    ; 39. RT_MAP_SET(rcx=map, rdx=key, r8=val)
+    ; 39. RT_MAP_SET(rcx=map, rdx=key, r8=val, r9=vtype_tag: 1=non-str, 2=str)
     ; ========================================================================
     mov rcx, RT_MAP_SET
     call set_rt_entry
@@ -4284,6 +4337,9 @@ emit_runtime_code:
     mov ecx, 24
     mov dl, REG_R8              ; val = [rbp-24]
     call emit_mov_rbp_reg
+    mov ecx, 72
+    mov dl, REG_R9              ; vtype_tag = [rbp-72] (1=int/other, 2=heap str)
+    call emit_mov_rbp_reg
     ; guard map != 0 && key != 0
     mov cl, REG_RAX
     mov dl, REG_RCX
@@ -4292,6 +4348,30 @@ emit_runtime_code:
     mov cl, CC_E
     call emit_jcc_placeholder
     mov r12, rax
+
+    ; If vtype_tag == 2 (VAL_STR), duplicate string value onto heap so scratch overwrites cannot corrupt it!
+    mov cl, REG_RAX
+    mov edx, 72
+    call emit_mov_reg_rbp
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xF883
+    call emit_w
+    mov al, 2
+    call emit_b
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    push rax
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov rcx, RT_STR_DUP
+    call emit_call_rt
+    mov ecx, 24
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    pop rcx
+    call patch_rel32_here
 
     ; Pass 1: find existing key -> [rbp-32]=idx, [rbp-40]=first_free_ptr
     mov ecx, 32
@@ -4385,7 +4465,31 @@ emit_runtime_code:
     mov cl, CC_NE
     call emit_jcc_placeholder
     push rax
-    ; Match! Update entry.val = [rbp-24] and return!
+    ; Match! If old entry tag == 2 (heap string), free old value before overwriting!
+    mov cl, REG_RAX
+    mov edx, 48
+    call emit_mov_reg_rbp
+    mov eax, 0x10408B48         ; mov rax, [rax+16] (old tag)
+    call emit_d
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xF883
+    call emit_w
+    mov al, 2
+    call emit_b
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    push rax
+    mov cl, REG_RAX
+    mov edx, 48
+    call emit_mov_reg_rbp
+    mov eax, 0x08488B48         ; mov rcx, [rax+8] (old str ptr)
+    call emit_d
+    mov rcx, RT_STR_FREE
+    call emit_call_rt
+    pop rcx
+    call patch_rel32_here
+    ; Update entry.val = [rbp-24] and entry.tag = [rbp-72] and return!
     mov cl, REG_RAX
     mov edx, 48
     call emit_mov_reg_rbp
@@ -4393,6 +4497,11 @@ emit_runtime_code:
     mov edx, 24
     call emit_mov_reg_rbp
     mov eax, 0x08488948         ; mov [rax+8], rcx
+    call emit_d
+    mov cl, REG_RCX
+    mov edx, 72
+    call emit_mov_reg_rbp
+    mov eax, 0x10488948         ; mov [rax+16], rcx
     call emit_d
     call emit_epilogue
     pop rcx
@@ -4486,8 +4595,8 @@ emit_runtime_code:
     mov eax, 0x08488948         ; mov [rax+8], rcx
     call emit_d
     mov cl, REG_RCX
-    mov rdx, 1
-    call emit_mov_reg_imm64
+    mov edx, 72
+    call emit_mov_reg_rbp       ; vtype_tag (1=non-str, 2=str)
     mov eax, 0x10488948         ; mov [rax+16], rcx
     call emit_d
     mov cl, REG_RAX
@@ -6873,9 +6982,11 @@ emit_runtime_code:
     ; ========================================================================
     ; 82. RT_UTF8_TO_WIDE(rcx = utf8_ptr) -> rax = UTF-16LE ptr in 4x8KB ring (0 if NULL)
     ; ========================================================================
+    ; 82. RT_UTF8_TO_WIDE(rcx = utf8_ptr) -> rax = UTF-16LE ptr (dynamic >4KB!)
+    ; ========================================================================
     mov rcx, RT_UTF8_TO_WIDE
     call set_rt_entry
-    mov ecx, 0x50
+    mov ecx, 0x60
     call emit_prologue
     mov cl, REG_RAX
     mov dl, REG_RCX
@@ -6886,42 +6997,10 @@ emit_runtime_code:
     mov r12, rax
     mov ecx, 8
     mov dl, REG_RCX
-    call emit_mov_rbp_reg       ; utf8_ptr
-    ; Allocate next 8 KB slot from G_WIDE_BASE[0..3]
-    mov cl, REG_RAX
-    mov rdx, G_WIDE_IDX
-    call emit_mov_reg_data
+    call emit_mov_rbp_reg       ; [rbp-8] = utf8_ptr
+    ; Query exact required UTF-16 code units: MultiByteToWideChar(65001, 0, utf8, -1, 0, 0)
     mov cl, REG_RCX
-    mov dl, REG_RAX
-    call emit_mov_reg_reg
-    mov al, 0x48
-    call emit_b
-    mov al, 0xFF
-    call emit_b
-    mov al, 0xC1                ; inc rcx
-    call emit_b
-    mov eax, 0x03E18348         ; and rcx, 3
-    call emit_d
-    mov rcx, G_WIDE_IDX
-    mov dl, REG_RCX
-    call emit_mov_data_reg
-    mov eax, 0x0DE0C148         ; shl rax, 13 (8192 bytes per slot)
-    call emit_d
-    mov cl, REG_RDX
-    mov rdx, G_WIDE_BASE
-    call emit_lea_data
-    mov al, 0x48
-    call emit_b
-    mov al, 0x01
-    call emit_b
-    mov al, 0xD0                ; add rax, rdx
-    call emit_b
-    mov ecx, 16
-    mov dl, REG_RAX
-    call emit_mov_rbp_reg       ; [rbp-16] = wide_buf
-    ; MultiByteToWideChar(65001, 0, utf8, -1, wide_buf, 4095)
-    mov cl, REG_RCX
-    mov rdx, 65001              ; CP_UTF8
+    mov rdx, 65001
     call emit_mov_reg_imm64
     mov cl, REG_RDX
     xor rdx, rdx
@@ -6932,44 +7011,99 @@ emit_runtime_code:
     mov cl, REG_R9
     mov rdx, -1
     call emit_mov_reg_imm64
-    mov cl, REG_RAX
-    mov edx, 16
-    call emit_mov_reg_rbp
     mov ecx, 0x20
-    mov dl, REG_RAX
-    call emit_mov_rsp_reg
+    xor edx, edx
+    call emit_mov_rsp_imm32
     mov ecx, 0x28
-    mov edx, 4095
+    xor edx, edx
     call emit_mov_rsp_imm32
     mov rcx, IMP_MultiByteToWideChar
     call emit_call_iat
+    mov ax, 0xC089              ; zero-extend eax -> rax
+    call emit_w
+    ; Guarantee at least 1 wchar
+    call emit_test_rax_rax
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    push rax
     mov cl, REG_RAX
-    mov edx, 16
-    call emit_mov_reg_rbp
-    mov rcx, r12
+    mov rdx, 1
+    call emit_mov_reg_imm64
+    pop rcx
     call patch_rel32_here
-    call emit_epilogue
-
-    ; ========================================================================
-    ; 83. RT_WIDE_TO_UTF8(rcx = utf16le_ptr) -> rax = UTF-8 ptr in 4KB scratch
-    ; ========================================================================
-    mov rcx, RT_WIDE_TO_UTF8
-    call set_rt_entry
-    mov ecx, 0x60
-    call emit_prologue
-    mov ecx, 8
+    mov ecx, 24
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-24] = needed_wchars
+    ; Fast path: needed_wchars <= 4096 -> G_WIDE_BASE[0..3], else HeapAlloc(needed*2)
+    mov cl, REG_RCX
+    mov rdx, 4096
+    call emit_mov_reg_imm64
+    ; cmp rax, rcx (48 39 C8)
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xC839
+    call emit_w
+    mov cl, CC_G
+    call emit_jcc_placeholder
+    mov r13, rax                ; -> heap_wide
+    ; Fast rotating slot
+    mov cl, REG_RAX
+    mov rdx, G_WIDE_IDX
+    call emit_mov_reg_data
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov al, 0x48
+    call emit_b
+    mov al, 0xFF
+    call emit_b
+    mov al, 0xC1
+    call emit_b
+    mov eax, 0x03E18348
+    call emit_d
+    mov rcx, G_WIDE_IDX
     mov dl, REG_RCX
-    call emit_mov_rbp_reg       ; wide_ptr
-    mov rcx, RT_ALLOC_SCRATCH
-    call emit_call_rt
+    call emit_mov_data_reg
+    mov eax, 0x0DE0C148         ; shl rax, 13 (8192 bytes)
+    call emit_d
+    mov cl, REG_RDX
+    mov rdx, G_WIDE_BASE
+    call emit_lea_data
+    mov al, 0x48
+    call emit_b
+    mov al, 0x01
+    call emit_b
+    mov al, 0xD0
+    call emit_b
     mov ecx, 16
     mov dl, REG_RAX
-    call emit_mov_rbp_reg       ; utf8_buf
-    mov al, 0xC6
-    call emit_b
-    mov ax, 0x0000
-    call emit_w
-    ; WideCharToMultiByte(65001, 0, wide_ptr, -1, utf8_buf, 4095, 0, 0)
+    call emit_mov_rbp_reg
+    call emit_jmp_placeholder
+    mov r14, rax                ; -> do_conv
+
+    ; heap_wide: HeapAlloc(G_HEAP, 8, needed_wchars * 2)
+    mov rcx, r13
+    call patch_rel32_here
+    mov cl, REG_R8
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov eax, 0x01E0C149         ; shl r8, 1
+    call emit_d
+    mov cl, REG_RCX
+    mov rdx, G_HEAP
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    mov rdx, 8
+    call emit_mov_reg_imm64
+    mov rcx, IMP_HeapAlloc
+    call emit_call_iat
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+
+    ; do_conv: MultiByteToWideChar(65001, 0, utf8, -1, wide_buf, needed_wchars)
+    mov rcx, r14
+    call patch_rel32_here
     mov cl, REG_RCX
     mov rdx, 65001
     call emit_mov_reg_imm64
@@ -6988,9 +7122,135 @@ emit_runtime_code:
     mov ecx, 0x20
     mov dl, REG_RAX
     call emit_mov_rsp_reg
+    mov cl, REG_RAX
+    mov edx, 24
+    call emit_mov_reg_rbp
     mov ecx, 0x28
-    mov edx, 4095
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg
+    mov rcx, IMP_MultiByteToWideChar
+    call emit_call_iat
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov rcx, r12
+    call patch_rel32_here
+    call emit_epilogue
+
+    ; ========================================================================
+    ; 83. RT_WIDE_TO_UTF8(rcx = utf16le_ptr) -> rax = UTF-8 ptr (dynamic >4KB!)
+    ; ========================================================================
+    mov rcx, RT_WIDE_TO_UTF8
+    call set_rt_entry
+    mov ecx, 0x60
+    call emit_prologue
+    mov ecx, 8
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg       ; wide_ptr
+    ; Query exact required UTF-8 bytes: WideCharToMultiByte(65001, 0, wide, -1, 0, 0, 0, 0)
+    mov cl, REG_RCX
+    mov rdx, 65001
+    call emit_mov_reg_imm64
+    mov cl, REG_RDX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_R9
+    mov rdx, -1
+    call emit_mov_reg_imm64
+    mov ecx, 0x20
+    xor edx, edx
     call emit_mov_rsp_imm32
+    mov ecx, 0x28
+    xor edx, edx
+    call emit_mov_rsp_imm32
+    mov ecx, 0x30
+    xor edx, edx
+    call emit_mov_rsp_imm32
+    mov ecx, 0x38
+    xor edx, edx
+    call emit_mov_rsp_imm32
+    mov rcx, IMP_WideCharToMultiByte
+    call emit_call_iat
+    mov ax, 0xC089              ; zero-extend eax -> rax
+    call emit_w
+    call emit_test_rax_rax
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    push rax
+    mov cl, REG_RAX
+    mov rdx, 1
+    call emit_mov_reg_imm64
+    pop rcx
+    call patch_rel32_here
+    mov ecx, 24
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-24] = needed_bytes
+    ; Fast path: <= 4096 -> RT_ALLOC_SCRATCH, else HeapAlloc(needed_bytes)
+    mov cl, REG_RCX
+    mov rdx, 4096
+    call emit_mov_reg_imm64
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xC839
+    call emit_w
+    mov cl, CC_G
+    call emit_jcc_placeholder
+    mov r13, rax                ; -> heap_utf8
+    mov rcx, RT_ALLOC_SCRATCH
+    call emit_call_rt
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    call emit_jmp_placeholder
+    mov r14, rax
+
+    mov rcx, r13
+    call patch_rel32_here
+    mov cl, REG_R8
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov cl, REG_RCX
+    mov rdx, G_HEAP
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    mov rdx, 8
+    call emit_mov_reg_imm64
+    mov rcx, IMP_HeapAlloc
+    call emit_call_iat
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+
+    mov rcx, r14
+    call patch_rel32_here
+    ; WideCharToMultiByte(65001, 0, wide_ptr, -1, utf8_buf, needed_bytes, 0, 0)
+    mov cl, REG_RCX
+    mov rdx, 65001
+    call emit_mov_reg_imm64
+    mov cl, REG_RDX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_R9
+    mov rdx, -1
+    call emit_mov_reg_imm64
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov ecx, 0x20
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg
+    mov cl, REG_RAX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov ecx, 0x28
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg
     mov ecx, 0x30
     xor edx, edx
     call emit_mov_rsp_imm32
@@ -7141,6 +7401,80 @@ emit_runtime_code:
     mov cl, REG_RAX
     mov edx, 24
     call emit_mov_reg_rbp
+    mov rcx, r12
+    call patch_rel32_here
+    call emit_epilogue
+
+    ; ========================================================================
+    ; 114. RT_STR_FREE(rcx = heap_ptr) -> HeapFree if non-null
+    ; ========================================================================
+    mov rcx, RT_STR_FREE
+    call set_rt_entry
+    mov ecx, 0x30
+    call emit_prologue
+    mov cl, REG_RAX
+    mov dl, REG_RCX
+    call emit_mov_reg_reg
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_R8
+    mov dl, REG_RCX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov rdx, G_HEAP
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_HeapFree
+    call emit_call_iat
+    mov rcx, r12
+    call patch_rel32_here
+    call emit_epilogue
+
+    ; ========================================================================
+    ; 115. RT_WIDE_FREE_IF_HEAP(rcx = wide_ptr) -> frees only if outside G_WIDE_BASE[0..3]
+    ; ========================================================================
+    mov rcx, RT_WIDE_FREE_IF_HEAP
+    call set_rt_entry
+    mov ecx, 0x30
+    call emit_prologue
+    mov cl, REG_RAX
+    mov dl, REG_RCX
+    call emit_mov_reg_reg
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RDX
+    mov rdx, G_WIDE_BASE
+    call emit_lea_data
+    ; if rcx >= G_WIDE_BASE && rcx < G_WIDE_BASE + 32768 -> skip free
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xD139              ; cmp rcx, rdx
+    call emit_w
+    mov cl, CC_B
+    call emit_jcc_placeholder
+    mov r13, rax                ; -> do_free
+    mov cl, REG_RDX
+    mov rdx, G_WIDE_BASE + 32768
+    call emit_lea_data
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xD139              ; cmp rcx, rdx
+    call emit_w
+    mov cl, CC_B
+    call emit_jcc_placeholder
+    mov r14, rax                ; -> skip_free
+    mov rcx, r13
+    call patch_rel32_here
+    mov rcx, RT_STR_FREE
+    call emit_call_rt
+    mov rcx, r14
+    call patch_rel32_here
     mov rcx, r12
     call patch_rel32_here
     call emit_epilogue

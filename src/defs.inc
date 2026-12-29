@@ -4,7 +4,7 @@
 ; ============================================================================
 
 ; Compiler buffer capacities
-SRC_CAP         = 1048576       ; 1 MB source buffer
+SRC_CAP         = 4194304       ; 4 MB source buffer
 TOK_CAP         = 32768         ; 32768 tokens * 32 bytes = 1 MB
 TEXT_CAP        = 524288        ; 512 KB emitted .text
 RDATA_CAP       = 524288        ; 512 KB emitted .rdata
@@ -18,7 +18,7 @@ TIMER_CAP       = 16            ; 16 timers
 MENU_CAP        = 16            ; 16 top-level menus
 MITEM_CAP       = 128           ; 128 menu items
 INITOP_CAP      = 512           ; 512 declarative HTML init ops (options, tips, values)
-SCRIPT_CAP      = 64            ; 64 <script> / imported module blocks
+SCRIPT_CAP      = 128           ; 128 <script> / imported module blocks
 RT_MAX          = 128           ; 128 runtime entry points
 
 ; Token structure (40 bytes -> exact source span tracking!)
@@ -143,13 +143,16 @@ UAC_AS_INVOKER  = 0             ; asInvoker (default, least privilege)
 UAC_HIGHEST     = 1             ; highestAvailable
 UAC_ADMIN       = 2             ; requireAdministrator
 
-; Script slice (40 bytes — supports module namespaces `import "m.waml" as ns;`)
-SLICE_SIZE      = 40
+; Script slice (64 bytes — supports module namespaces + per-module diagnostic source)
+SLICE_SIZE      = 64
 SLICE.ptr       = 0             ; dq
 SLICE.len       = 8             ; dq
-SLICE.src_off   = 16            ; dd (byte offset in src_buf)
+SLICE.src_off   = 16            ; dd (byte offset within file_buf / src_buf)
 SLICE.ns_ptr    = 24            ; dq (optional namespace alias ptr, 0 if global)
 SLICE.ns_len    = 32            ; dq (optional namespace alias len)
+SLICE.file_buf  = 40            ; dq (module buffer start, or 0 for main file)
+SLICE.file_len  = 48            ; dq (module byte length)
+SLICE.file_path = 56            ; dq (module path zstr ptr)
 
 ; Value types
 VAL_INT         = 0
@@ -473,6 +476,8 @@ RT_DB_ERROR              = 110
 RT_DB_SET_VER            = 111
 RT_DB_GET_TEXT           = 112
 RT_DB_GET_INT            = 113
+RT_STR_FREE              = 114
+RT_WIDE_FREE_IF_HEAP     = 115
 
 ; Target .data fixed layout
 G_HINST                  = 0

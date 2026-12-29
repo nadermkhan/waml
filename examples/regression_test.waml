@@ -1,0 +1,107 @@
+<console />
+<!-- Regression test suite for critical compiler & runtime fixes -->
+<script>
+let passed: int = 0;
+let failed: int = 0;
+
+function check(ok: bool, name: string) {
+    if (ok) {
+        passed++;
+        console.log("[PASS] " + name);
+    } else {
+        failed++;
+        console.log("[FAIL] " + name);
+    }
+}
+
+// Helper for Bug #3: burn 16 scratch slots inside callee before using string args
+function joinAfterScratchBurn(a: string, b: string, c: string): string {
+    let i: int = 0;
+    while (i < 16) {
+        let tmp: string = String(90000 + i);
+        if (tmp.length == 0) { return ""; }
+        i++;
+    }
+    return a + "-" + b + "-" + c;
+}
+
+// 1. Bug #2: Numbers (int) AND strings inside map passed to db.insert()
+check(db.open(":memory:"), "db.open(':memory:')");
+check(db.table("items", "id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, priority INTEGER NOT NULL"), "db.table('items')");
+
+let row: map = {};
+row.set("title", "x");
+row.set("priority", 2);
+let id1: int = db.insert("items", row);
+check(id1 == 1, "db.insert() with raw int value 2 succeeds without crash");
+
+let got: map = db.findById("items", id1);
+check(db.getText(got, "title") == "x", "db.insert() string field intact");
+check(db.getInt(got, "priority") == 2, "db.insert() integer field == 2");
+
+// Overwrite existing map string key with int, then back to string (exercises free-on-overwrite + tag update)
+row.set("title", 777);
+row.set("title", "updated");
+row.set("priority", 42);
+let id2: int = db.insert("items", row);
+check(id2 == 2 && db.getText(db.findById("items", id2), "title") == "updated" && db.getInt(db.findById("items", id2), "priority") == 42, "map overwrite string<->int updates tag & frees cleanly");
+db.close();
+
+// 2. Bug #3: Arrays, maps & function arguments survive >8 scratch rotations
+let arr: array = [];
+arr.push(String(101));
+arr.push(String(202));
+arr.push(String(303));
+let arrLit: array = [String(404), String(505)];
+let smap: map = {};
+smap.set("first", String(606));
+smap.set("second", String(707));
+
+// Burn 24 scratch slots to overwrite all 8 rotating scratch buffers 3x over
+for (let k: int = 0; k < 24; k++) {
+    let burn: string = String(50000 + k);
+    if (burn.length == 0) { failed++; }
+}
+
+check(ffi.cstr(arr[0]) == "101", "array.push(String(101)) survives 24 scratch rotations");
+check(ffi.cstr(arr[1]) == "202", "array.push(String(202)) survives 24 scratch rotations");
+check(ffi.cstr(arr[2]) == "303", "array.push(String(303)) survives 24 scratch rotations");
+arr[1] = String(808);
+for (let k2: int = 0; k2 < 16; k2++) {
+    let burn2: string = String(60000 + k2);
+    if (burn2.length == 0) { failed++; }
+}
+check(ffi.cstr(arr[1]) == "808", "arr[1] = String(808) survives 16 scratch rotations");
+check(ffi.cstr(arrLit[0]) == "404" && ffi.cstr(arrLit[1]) == "505", "array literal [String(...)] survives scratch rotations");
+check(db.getText(smap, "first") == "606" && db.getText(smap, "second") == "707", "map.set(k, String(...)) survives scratch rotations");
+check(joinAfterScratchBurn(String(7), String(8), String(9)) == "7-8-9", "function string args survive 16 scratch rotations in callee");
+
+// 3. Bug #4: String reassignment & map overwrite loop (frees old strings instead of leaking)
+let chunk: string = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
+let big1k: string = "";
+for (let r: int = 0; r < 16; r++) {
+    big1k += chunk;
+}
+let acc: string = "";
+let mloop: map = {};
+for (let step: int = 0; step < 2000; step++) {
+    acc = big1k + step;
+    mloop.set("k", big1k + step);
+}
+check(acc.length > 1024 && db.getText(mloop, "k") == acc, "2,000x 1KB string & map reassignments completed cleanly");
+
+// 4. Bug #1 (CLI part): >10KB multi-byte UTF-8 file roundtrip (no 4KB truncation!)
+let uniChunk: string = "বাংলা-日本語-Café-0123456789-";
+let bigUni: string = "";
+for (let u: int = 0; u < 300; u++) {
+    bigUni += uniChunk;
+}
+writeFile("_waml_10kb_uni_test.txt", bigUni);
+let readBack: string = readFile("_waml_10kb_uni_test.txt");
+check(bigUni.length > 10000 && readBack.length == bigUni.length && readBack == bigUni, ">10KB multi-byte UTF-8 file roundtrip exact (len=" + readBack.length + ")");
+
+console.log("=== Waml Regression Test Summary: " + passed + " passed, " + failed + " failed ===");
+if (failed > 0) {
+    exit(1);
+}
+</script>

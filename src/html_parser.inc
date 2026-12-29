@@ -628,7 +628,7 @@ load_module_file:
     push r13
     push r14
     push r15
-    sub rsp, 16                 ; [rbp-64] = hFile slot
+    sub rsp, 48                 ; [rbp-64]=hFile, [rbp-72]=saved_path, [rbp-80]=file_base, [rbp-88]=file_len
     and rsp, -16                ; guarantee 16-byte Win64 stack alignment!
     sub rsp, 0x50               ; shadow space + stack args for CreateFileA/ReadFile
 
@@ -724,12 +724,13 @@ load_module_file:
 .opened:
     mov [rbp - 64], rax         ; hFile (below 7 saved regs at rbp-8..rbp-56)
 
-    ; Record path in mod_paths
+    ; Record path in mod_paths (up to 128 modules; abort cleanly if exceeded)
     mov rbx, [mod_count]
-    cmp rbx, 31
-    jae .close_skip
+    cmp rbx, 128
+    jae .err_too_many_mods
     imul rbx, rbx, 256
     add rbx, [mod_paths]
+    mov [rbp - 72], rbx         ; saved_path ptr
     lea rsi, [mod_path_tmp]
     mov rdi, rbx
 .save_p:
@@ -741,18 +742,22 @@ load_module_file:
     jnz .save_p
     inc qword [mod_count]
 
-    ; Read module file into mod_buf + mod_buf_len
+    ; Read module file into mod_buf + mod_buf_len (2 MB capacity; abort if overflow)
     mov rbx, [mod_buf]
     add rbx, [mod_buf_len]
-    mov r8, 524280
+    mov r8, 2097140
     sub r8, [mod_buf_len]
     cmp r8, 16
-    jle .close_skip
+    jle .err_mod_too_big
     mov qword [io_bytes], 0
     invoke ReadFile, qword [rbp - 64], rbx, r8d, io_bytes, 0
     invoke CloseHandle, qword [rbp - 64]
     mov r15, [io_bytes]         ; bytes read
+    cmp r15, r8
+    jae .err_mod_too_big_closed
     mov byte [rbx + r15], 0
+    mov [rbp - 80], rbx         ; file_base
+    mov [rbp - 88], r15         ; file_len
     lea rax, [r15 + 1]
     add [mod_buf_len], rax
 
@@ -791,18 +796,26 @@ load_module_file:
     pop rsi
     mov rax, [script_count]
     cmp rax, SCRIPT_CAP - 1
-    jae .done
+    jae .err_too_many_slices
     imul rax, rax, SLICE_SIZE
     add rax, [script_table]
     mov [rax + SLICE.ptr], rsi
     mov rdx, r12
     sub rdx, rsi
     mov [rax + SLICE.len], rdx
-    mov dword [rax + SLICE.src_off], 0
+    mov rdx, rsi
+    sub rdx, [rbp - 80]
+    mov [rax + SLICE.src_off], edx
     mov rdx, [imp_ns_ptr]
     mov [rax + SLICE.ns_ptr], rdx
     mov rdx, [imp_ns_len]
     mov [rax + SLICE.ns_len], rdx
+    mov rdx, [rbp - 80]
+    mov [rax + SLICE.file_buf], rdx
+    mov rdx, [rbp - 88]
+    mov [rax + SLICE.file_len], rdx
+    mov rdx, [rbp - 72]
+    mov [rax + SLICE.file_path], rdx
     inc qword [script_count]
     jmp .done
 
@@ -861,18 +874,26 @@ load_module_file:
     pop rsi
     mov rax, [script_count]
     cmp rax, SCRIPT_CAP - 1
-    jae .done
+    jae .err_too_many_slices
     imul rax, rax, SLICE_SIZE
     add rax, [script_table]
     mov [rax + SLICE.ptr], r14
     mov rdx, r15
     sub rdx, r14
     mov [rax + SLICE.len], rdx
-    mov dword [rax + SLICE.src_off], 0
+    mov rdx, r14
+    sub rdx, [rbp - 80]
+    mov [rax + SLICE.src_off], edx
     mov rdx, [imp_ns_ptr]
     mov [rax + SLICE.ns_ptr], rdx
     mov rdx, [imp_ns_len]
     mov [rax + SLICE.ns_len], rdx
+    mov rdx, [rbp - 80]
+    mov [rax + SLICE.file_buf], rdx
+    mov rdx, [rbp - 88]
+    mov [rax + SLICE.file_len], rdx
+    mov rdx, [rbp - 72]
+    mov [rax + SLICE.file_path], rdx
     inc qword [script_count]
     jmp .mh_lp
 .mh_e1:
@@ -882,9 +903,18 @@ load_module_file:
     inc rsi
     jmp .mh_lp
 
-.close_skip:
+.err_too_many_mods:
     invoke CloseHandle, qword [rbp - 64]
-    jmp .done
+    lea rcx, [err_too_many_mods]
+    call fatal_error
+.err_mod_too_big:
+    invoke CloseHandle, qword [rbp - 64]
+.err_mod_too_big_closed:
+    lea rcx, [err_mod_too_big]
+    call fatal_error
+.err_too_many_slices:
+    lea rcx, [err_too_many_slices]
+    call fatal_error
 
 .done:
     lea rsp, [rbp - 56]
@@ -1228,6 +1258,9 @@ parse_html_document:
     mov [rax + SLICE.src_off], edx
     mov qword [rax + SLICE.ns_ptr], 0
     mov qword [rax + SLICE.ns_len], 0
+    mov qword [rax + SLICE.file_buf], 0
+    mov qword [rax + SLICE.file_len], 0
+    mov qword [rax + SLICE.file_path], 0
     inc qword [script_count]
     jmp .done
 
@@ -1615,6 +1648,9 @@ parse_html_document:
     mov [rax + SLICE.src_off], edx
     mov qword [rax + SLICE.ns_ptr], 0
     mov qword [rax + SLICE.ns_len], 0
+    mov qword [rax + SLICE.file_buf], 0
+    mov qword [rax + SLICE.file_len], 0
+    mov qword [rax + SLICE.file_path], 0
     inc qword [script_count]
     jmp .doc_loop
 
@@ -2258,6 +2294,9 @@ parse_html_document:
     mov [rax + SLICE.src_off], edx
     mov qword [rax + SLICE.ns_ptr], 0
     mov qword [rax + SLICE.ns_len], 0
+    mov qword [rax + SLICE.file_buf], 0
+    mov qword [rax + SLICE.file_len], 0
+    mov qword [rax + SLICE.file_path], 0
     inc qword [script_count]
     jmp .win_child_lp
 

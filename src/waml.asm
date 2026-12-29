@@ -156,11 +156,12 @@ parse_cmdline:
     jmp .next_arg
 
 .start_arg:
-    cmp r12d, 16
-    jae .done
+    cmp r12d, 64
+    jae .err_cmdline_args
     lea rbx, [argv_ptrs]
     mov [rbx + r12*8], rdi
     inc r12d
+    lea rdx, [arg_buf + 8190]
 
     cmp byte [rsi], '"'
     je .quoted
@@ -172,6 +173,8 @@ parse_cmdline:
     je .arg_end
     cmp al, 9
     je .arg_end
+    cmp rdi, rdx
+    jae .err_cmdline_long
     mov [rdi], al
     inc rdi
     inc rsi
@@ -185,6 +188,8 @@ parse_cmdline:
     jz .arg_end
     cmp al, '"'
     je .q_close
+    cmp rdi, rdx
+    jae .err_cmdline_long
     mov [rdi], al
     inc rdi
     inc rsi
@@ -196,6 +201,13 @@ parse_cmdline:
     mov byte [rdi], 0
     inc rdi
     jmp .next_arg
+
+.err_cmdline_args:
+    lea rcx, [err_too_many_cli]
+    call fatal_error
+.err_cmdline_long:
+    lea rcx, [err_cmdline_too_long]
+    call fatal_error
 
 .done:
     mov [argc_val], r12d
@@ -519,15 +531,33 @@ main:
     jmp .arg_loop
 
 .pos_arg:
+    ; Reject any unrecognized -flag / --flag instead of treating it as an output file!
+    cmp byte [rsi], '-'
+    je .err_bad_flag
     cmp qword [in_path_ptr], 0
     jne .pos_out
     mov [in_path_ptr], rsi
     inc ebx
     jmp .arg_loop
 .pos_out:
+    cmp qword [out_path_ptr], 0
+    jne .err_extra_pos
     mov [out_path_ptr], rsi
     inc ebx
     jmp .arg_loop
+.err_bad_flag:
+    lea rcx, [msg_err_prefix]
+    call print_zstr
+    lea rcx, [err_unknown_flag]
+    call print_zstr
+    mov rcx, rsi
+    call print_zstr
+    lea rcx, [msg_crlf]
+    call print_zstr
+    invoke ExitProcess, 1
+.err_extra_pos:
+    lea rcx, [err_extra_arg]
+    call fatal_error
 
 .args_parsed:
     call diag_init_console
@@ -611,11 +641,11 @@ main:
     call alloc_mem
     mov [diag_line_buf], rax
 
-    mov rcx, 524288
+    mov rcx, 2097152
     call alloc_mem
     mov [mod_buf], rax
 
-    mov rcx, 8192
+    mov rcx, 32768
     call alloc_mem
     mov [mod_paths], rax
 
@@ -623,16 +653,18 @@ main:
     call alloc_mem
     mov [ico_buf], rax
 
-    ; Read input .waml source file
+    ; Read input .waml source file (detect truncation if file >= SRC_CAP!)
     invoke CreateFileA, [in_path_ptr], GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0
     cmp rax, INVALID_HANDLE_VALUE
     je .err_open_in
     mov [h_file], rax
 
     mov qword [io_bytes], 0
-    invoke ReadFile, [h_file], [src_buf], SRC_CAP - 1, io_bytes, 0
+    invoke ReadFile, [h_file], [src_buf], SRC_CAP, io_bytes, 0
     invoke CloseHandle, [h_file]
     mov rax, [io_bytes]
+    cmp rax, SRC_CAP
+    jae .err_src_too_big
     mov [src_len], rax
     mov rdi, [src_buf]
     mov byte [rdi + rax], 0
@@ -739,6 +771,9 @@ main:
 
 .err_open_in:
     lea rcx, [err_read_file]
+    call fatal_error
+.err_src_too_big:
+    lea rcx, [err_src_too_big]
     call fatal_error
 
 .err_open_out:
@@ -882,7 +917,7 @@ flag_s_daemon       db '--daemon', 0
 
 def_app_name        db 'WamlApp', 0
 def_app_ver         db '1.0.0.0', 0
-def_app_author      db 'Nader Mahbub Khan', 0
+def_app_author      db '', 0
 def_app_desc        db 'waml Native Win32 Application', 0
 
 msg_about           db 'waml Compiler v3.0 (Production Unicode x86-64 PE64 Native Emitter)', 13, 10
@@ -955,17 +990,25 @@ err_expect_rbrace   db 'Expected closing brace }', 0
 err_expect_ident    db 'Expected identifier', 0
 err_ctrl_full       db 'Too many UI controls (max 256)', 0
 err_html_tag        db 'Unknown HTML tag inside <window>', 0
+err_unknown_flag    db 'Unknown command-line option: ', 0
+err_extra_arg       db 'Unexpected extra positional argument', 0
+err_too_many_cli    db 'Too many command-line arguments (max 64)', 0
+err_cmdline_too_long db 'Command line exceeds 8192-byte limit', 0
+err_src_too_big     db 'Input source file exceeds 4 MB compiler limit', 0
+err_too_many_mods   db 'Too many imported modules (max 128)', 0
+err_mod_too_big     db 'Imported modules exceed 2 MB buffer capacity', 0
+err_too_many_slices db 'Too many <script>/module blocks (max 128)', 0
 
 ; File & CLI state
 argc_val            dd 0
                     dd 0
-argv_ptrs           rq 16
+argv_ptrs           rq 64
 in_path_ptr         dq 0
 out_path_ptr        dq 0
 h_file              dq 0
 io_bytes            dq 0
 default_out_buf     rb 512
-arg_buf             rb 2048
+arg_buf             rb 8192
 
 ; Compiler arena pointers & lengths
 src_buf             dq 0

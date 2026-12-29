@@ -1,0 +1,23 @@
+<!-- Automated Win32 Textarea >10KB UTF-8 Roundtrip Test (RT_SET_TEXT + RT_GET_TEXT) -->
+<window title="Textarea 12KB Test" width=400 height=240 onload="runCheck()">
+  <textarea id="editor" x=10 y=10 w=380 h=180>init</textarea>
+</window>
+
+<script>
+function runCheck() {
+    let unit: string = "বাংলা-日本語-Café-LineData-0123456789\r\n";
+    let payload: string = "";
+    for (let i: int = 0; i < 260; i++) {
+        payload += unit;
+    }
+    editor.value = payload;
+    let roundtrip: string = editor.value;
+    if (payload.length > 10000 && roundtrip.length == payload.length && roundtrip == payload) {
+        writeFile("_waml_gui_12kb_ok.txt", "OK:" + roundtrip.length);
+        exit(0);
+    } else {
+        writeFile("_waml_gui_12kb_ok.txt", "FAIL:expected=" + payload.length + ",got=" + roundtrip.length);
+        exit(1);
+    }
+}
+</script>

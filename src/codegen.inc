@@ -569,6 +569,36 @@ emit_prologue:
     call emit_d
     ret
 
+; emit_zero_locals() : zeroes [rbp-0x200 .. rbp-8] (64 qwords) while preserving rcx,rdx,r8,r9,rdi
+emit_zero_locals:
+    push rcx
+    mov al, 0x57                ; push rdi
+    call emit_b
+    mov al, 0x51                ; push rcx
+    call emit_b
+    mov ax, 0xC031              ; xor eax, eax
+    call emit_w
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xBD8D              ; lea rdi, [rbp - 0x200]
+    call emit_w
+    mov eax, -0x200
+    call emit_d
+    mov al, 0xB9                ; mov ecx, 64
+    call emit_b
+    mov eax, 64
+    call emit_d
+    mov al, 0xF3                ; rep stosq
+    call emit_b
+    mov ax, 0xAB48
+    call emit_w
+    mov al, 0x59                ; pop rcx
+    call emit_b
+    mov al, 0x5F                ; pop rdi
+    call emit_b
+    pop rcx
+    ret
+
 ; emit_epilogue() : mov rsp, rbp; pop rbp; ret
 emit_epilogue:
     mov al, 0x48

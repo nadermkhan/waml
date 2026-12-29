@@ -1,0 +1,28 @@
+name: Windows CI (FASM Build & Regression Tests)
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download FASM for Windows
+        shell: pwsh
+        run: |
+          $fasmUrl = "https://flatassembler.net/fasmw17335.zip"
+          Invoke-WebRequest -Uri $fasmUrl -OutFile fasm.zip
+          Expand-Archive -Path fasm.zip -DestinationPath C:\fasm -Force
+          Remove-Item fasm.zip
+
+      - name: Assemble waml.exe, compile all examples (--Werror), and run test suites
+        shell: pwsh
+        run: |
+          .\build.ps1 -FasmPath C:\fasm\FASM.EXE

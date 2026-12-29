@@ -682,9 +682,10 @@ emit_store_sym:
     call emit_mov_data_reg
     ret
 .store_str:
-    ; Dynamic heap-backed string (unlimited length, safe recursion, native null support!)
+    ; Dynamic heap-backed string with old-value freeing (zero daemon leak!)
+    push r12
     cmp dword [last_expr_type], VAL_NULL
-    je .store_raw64
+    je .ss_have_new
     cmp dword [rbx + SYM.is_nullable], 0
     jne .ss_dup
     call ensure_str
@@ -694,7 +695,38 @@ emit_store_sym:
     call emit_mov_reg_reg
     mov rcx, RT_STR_DUP
     call emit_call_rt
-    jmp .store_raw64
+.ss_have_new:
+    ; Save new_ptr in temp [rbp-r12d], load old_ptr -> RCX, store new_ptr, free old_ptr
+    call emit_save_rax_temp
+    mov r12d, eax
+    cmp dword [rbx + SYM.is_local], 0
+    je .ss_glob
+    mov cl, REG_RCX
+    mov edx, dword [rbx + SYM.offset]
+    call emit_mov_reg_rbp       ; RCX = old_ptr
+    mov cl, REG_RAX
+    mov edx, r12d
+    call emit_mov_reg_rbp       ; RAX = new_ptr
+    mov ecx, dword [rbx + SYM.offset]
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; slot = new_ptr
+    jmp .ss_free_old
+.ss_glob:
+    mov cl, REG_RCX
+    mov rdx, [rbx + SYM.offset]
+    call emit_mov_reg_data      ; RCX = old_ptr
+    mov cl, REG_RAX
+    mov edx, r12d
+    call emit_mov_reg_rbp       ; RAX = new_ptr
+    mov rcx, [rbx + SYM.offset]
+    mov dl, REG_RAX
+    call emit_mov_data_reg      ; global = new_ptr
+.ss_free_old:
+    call pop_temp
+    pop r12
+    mov rcx, RT_STR_FREE
+    call emit_call_rt
+    ret
 
 emit_load_sym:
     inc dword [rbx + SYM.read_count]
@@ -2205,6 +2237,14 @@ parse_postfix:
     call emit_save_rax_temp
     mov r12d, eax
     call parse_expr
+    cmp dword [last_expr_type], VAL_STR
+    jne .pfa_push_go
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_STR_DUP
+    call emit_call_rt
+.pfa_push_go:
     mov ecx, TOK_RPAREN
     call expect_tok
     mov cl, REG_RDX
@@ -2289,6 +2329,13 @@ parse_postfix:
     mov cl, REG_R8
     mov dl, REG_RAX
     call emit_mov_reg_reg
+    mov rdx, 1                  ; tag 1 = non-string (int/bool/ptr)
+    cmp dword [last_expr_type], VAL_STR
+    jne .pfm_set_tag
+    mov rdx, 2                  ; tag 2 = heap-owned string
+.pfm_set_tag:
+    mov cl, REG_R9
+    call emit_mov_reg_imm64
     mov cl, REG_RDX
     mov edx, r13d
     call emit_mov_reg_rbp
@@ -2461,6 +2508,14 @@ parse_primary:
     je .arr_lit_end
 .arr_lit_lp:
     call parse_expr
+    cmp dword [last_expr_type], VAL_STR
+    jne .arr_lit_push
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_STR_DUP
+    call emit_call_rt
+.arr_lit_push:
     mov cl, REG_RDX
     mov dl, REG_RAX
     call emit_mov_reg_reg
@@ -3499,6 +3554,15 @@ include 'db_parser.inc'
     mov byte [rsp + 32 + r12], al
     mov eax, [last_expr_nullable]
     mov byte [rsp + 40 + r12], al
+    ; Dup VAL_STR arguments so rotating scratch buffers cannot clobber earlier args!
+    cmp dword [last_expr_type], VAL_STR
+    jne .arg_save_t
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_STR_DUP
+    call emit_call_rt
+.arg_save_t:
     call emit_save_rax_temp
     mov [rsp + r12*4], eax
     inc r12d
@@ -4586,6 +4650,14 @@ parse_stmt:
     call emit_save_rax_temp
     mov r13d, eax               ; temp2 = idx
     call parse_expr
+    cmp dword [last_expr_type], VAL_STR
+    jne .aea_store
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_STR_DUP
+    call emit_call_rt
+.aea_store:
     mov cl, REG_R8
     mov dl, REG_RAX
     call emit_mov_reg_reg
@@ -5724,6 +5796,7 @@ parse_fn_def:
 
     mov ecx, 0x280
     call emit_prologue
+    call emit_zero_locals
 
     mov ecx, TOK_LPAREN
     call expect_tok
@@ -5877,6 +5950,7 @@ compile_inline_handler:
 
     mov ecx, 0x280
     call emit_prologue
+    call emit_zero_locals
 .h_lp:
     call skip_semi
     call peek_type
@@ -5919,6 +5993,7 @@ compile_js_and_glue:
     call set_rt_entry
     mov ecx, 0x280
     call emit_prologue
+    call emit_zero_locals
 
     xor r12, r12
 .scr_lp:
@@ -5926,6 +6001,19 @@ compile_js_and_glue:
     jae .scr_done
     imul rbx, r12, SLICE_SIZE
     add rbx, [script_table]
+    ; Save main source context and switch to module source if SLICE.file_buf != 0
+    push qword [src_buf]
+    push qword [src_len]
+    push qword [in_path_ptr]
+    mov rax, [rbx + SLICE.file_buf]
+    test rax, rax
+    jz .scr_ctx_ok
+    mov [src_buf], rax
+    mov rax, [rbx + SLICE.file_len]
+    mov [src_len], rax
+    mov rax, [rbx + SLICE.file_path]
+    mov [in_path_ptr], rax
+.scr_ctx_ok:
     mov rsi, [rbx + SLICE.ptr]
     mov rcx, [rbx + SLICE.len]
     mov edx, [rbx + SLICE.src_off]
@@ -5942,6 +6030,9 @@ compile_js_and_glue:
     call parse_stmt
     jmp .st_lp
 .scr_next:
+    pop qword [in_path_ptr]
+    pop qword [src_len]
+    pop qword [src_buf]
     mov qword [cur_ns_ptr], 0
     mov qword [cur_ns_len], 0
     inc r12

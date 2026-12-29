@@ -1158,6 +1158,9 @@ emit_db_runtime:
     mov cl, REG_RDX
     mov edx, 56
     call emit_mov_reg_rbp       ; colName
+    mov cl, REG_R9
+    mov rdx, 2                  ; tag = 2 (heap string)
+    call emit_mov_reg_imm64
     mov rcx, RT_MAP_SET
     call emit_call_rt
 
@@ -1482,6 +1485,22 @@ emit_db_runtime:
     call emit_jcc_placeholder
     mov r14, rax                ; -> p2_next
 
+    ; Inspect entry.tag ([entry+16]): 2 -> bind_text, 1 -> bind_int!
+    mov cl, REG_RAX
+    mov edx, 48
+    call emit_mov_reg_rbp
+    mov eax, 0x10408B48         ; mov rax, [rax+16] (tag)
+    call emit_d
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xF883
+    call emit_w
+    mov al, 2
+    call emit_b
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    push rax                    ; -> bind_as_int
+
     ; bind_text(stmt, bindIdx, entry.val)
     mov cl, REG_R8
     mov edx, 48
@@ -1496,6 +1515,30 @@ emit_db_runtime:
     call emit_mov_reg_rbp       ; bindIdx
     mov rcx, RT_DB_BIND_TEXT
     call emit_call_rt
+    call emit_jmp_placeholder
+    push rax                    ; -> bind_done
+
+    ; bind_as_int: bind_int(stmt, bindIdx, entry.val)
+    pop rbx                     ; swap top two stack entries
+    pop rcx
+    push rbx
+    call patch_rel32_here
+    mov cl, REG_R8
+    mov edx, 48
+    call emit_mov_reg_rbp
+    mov eax, 0x08408B4D         ; mov r8, [r8+8]
+    call emit_d
+    mov cl, REG_RCX
+    mov edx, 56
+    call emit_mov_reg_rbp       ; stmt
+    mov cl, REG_RDX
+    mov edx, 40
+    call emit_mov_reg_rbp       ; bindIdx
+    mov rcx, RT_DB_BIND_INT
+    call emit_call_rt
+
+    pop rcx                     ; bind_done
+    call patch_rel32_here
 
     ; bindIdx++
     mov cl, REG_RAX
@@ -1735,6 +1778,9 @@ emit_db_runtime:
     mov cl, REG_RDX
     mov edx, 64
     call emit_mov_reg_rbp
+    mov cl, REG_R9
+    mov rdx, 2                  ; tag = 2 (heap string)
+    call emit_mov_reg_imm64
     mov rcx, RT_MAP_SET
     call emit_call_rt
     mov cl, REG_RAX

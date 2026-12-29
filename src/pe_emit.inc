@@ -488,8 +488,11 @@ build_ver_info:
     lea rsi, [app_ver_buf]
     call parse_ver_quad
 
-    ; Build "Copyright (C) <author>" in ver_copy_buf
+    ; Build "Copyright (C) <author>" in ver_copy_buf (empty if no author specified!)
     lea rdi, [ver_copy_buf]
+    mov byte [rdi], 0
+    cmp byte [app_author_buf], 0
+    je .cp_done
     lea rsi, [vk_copy_pre]
 .cp1:
     lodsb
@@ -504,6 +507,7 @@ build_ver_info:
     stosb
     test al, al
     jnz .cp2
+.cp_done:
 
     ; Extract basename of out_path_ptr into ver_orig_buf
     mov rsi, [out_path_ptr]
