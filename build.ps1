@@ -94,3 +94,4 @@ Write-Host "[PASS] Imported module error reports exact module filename & line (_
 Remove-Item -ErrorAction SilentlyContinue _waml_tmp_test.txt, _waml_big_test.txt, _waml_*_test.txt, _waml_gui_12kb_ok.txt
 
 Write-Host "==> Build & full verification succeeded!" -ForegroundColor Green
+exit 0
