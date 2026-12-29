@@ -646,6 +646,8 @@ add_sym:
     mov [rbx + SYM.decl_off], eax
     mov eax, [cur_decl_nullable]
     mov [rbx + SYM.is_nullable], eax
+    mov eax, [cur_decl_is_param]
+    mov [rbx + SYM.is_param], eax
     mov qword [rbx + SYM.str_buf_off], 0
 
     ; All variables (including dynamic heap strings!) use a clean 8-byte slot (local stack or .data)
@@ -717,6 +719,18 @@ emit_store_sym:
     call emit_mov_reg_reg
     mov rcx, RT_STR_DUP
     call emit_call_rt
+    ; Track live heap string variable allocation in G_STR_LIVE
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    push rax
+    mov cl, REG_RDX
+    mov rdx, G_STR_LIVE
+    call emit_lea_data
+    mov eax, 0x02FF48F0         ; lock inc qword [rdx]
+    call emit_d
+    pop rcx
+    call patch_rel32_here
 .ss_have_new:
     ; Save new_ptr in temp [rbp-r12d], load old_ptr -> RCX, store new_ptr, free old_ptr
     call emit_save_rax_temp
@@ -746,8 +760,200 @@ emit_store_sym:
 .ss_free_old:
     call pop_temp
     pop r12
+    mov cl, REG_RAX
+    mov dl, REG_RCX
+    call emit_mov_reg_reg
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    push rax
+    mov cl, REG_RDX
+    mov rdx, G_STR_LIVE
+    call emit_lea_data
+    mov eax, 0x0AFF48F0         ; lock dec qword [rdx]
+    call emit_d
     mov rcx, RT_STR_FREE
     call emit_call_rt
+    pop rcx
+    call patch_rel32_here
+    ret
+
+; Perceus-style (Reinking et al. PLDI 2021) deterministic scope-exit local string drop!
+; emit_drop_locals(edx = preserve_ret_str: 1 if returning VAL_STR in RAX, else 0)
+; Emits ZERO bytes if the current scope has no non-param local VAL_STR variables.
+emit_drop_locals:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r13d, edx               ; preserve_ret_str flag
+    cmp dword [cur_scope], 0
+    je .done
+
+    ; Count matching local non-param VAL_STR symbols in cur_scope
+    xor r12, r12
+    xor r14d, r14d
+.cnt_lp:
+    cmp r12, [sym_count]
+    jae .cnt_done
+    imul rbx, r12, SYM_SIZE
+    add rbx, [sym_table]
+    mov eax, [rbx + SYM.scope]
+    cmp eax, [cur_scope]
+    jne .cnt_nx
+    cmp dword [rbx + SYM.is_local], 0
+    je .cnt_nx
+    cmp dword [rbx + SYM.is_param], 0
+    jne .cnt_nx
+    cmp dword [rbx + SYM.vtype], VAL_STR
+    jne .cnt_nx
+    inc r14d
+.cnt_nx:
+    inc r12
+    jmp .cnt_lp
+.cnt_done:
+    test r14d, r14d
+    jz .done
+
+    ; Save return value RAX in temp [rbp - r15d]
+    call emit_save_rax_temp
+    mov r15d, eax
+
+    ; If returning a string, check if saved RAX aliases any local VAL_STR; if so, copy to Hanson arena first!
+    test r13d, r13d
+    jz .do_frees
+    xor r12, r12
+.ret_chk_lp:
+    cmp r12, [sym_count]
+    jae .do_frees
+    imul rbx, r12, SYM_SIZE
+    add rbx, [sym_table]
+    mov eax, [rbx + SYM.scope]
+    cmp eax, [cur_scope]
+    jne .ret_chk_nx
+    cmp dword [rbx + SYM.is_local], 0
+    je .ret_chk_nx
+    cmp dword [rbx + SYM.is_param], 0
+    jne .ret_chk_nx
+    cmp dword [rbx + SYM.vtype], VAL_STR
+    jne .ret_chk_nx
+    mov cl, REG_RAX
+    mov edx, dword [rbx + SYM.offset]
+    call emit_mov_reg_rbp
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    push rax
+    mov cl, REG_RCX
+    mov edx, r15d
+    call emit_mov_reg_rbp
+    call emit_cmp_rcx_rax
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    push rax
+    ; Alias match! Copy returned string into Hanson arena so local heap copy can be freed safely!
+    mov rcx, IMP_lstrlenA
+    call emit_call_iat
+    mov ax, 0xC089
+    call emit_w
+    call emit_save_rax_temp
+    push rax                    ; temp for len
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xC0FF              ; len + 1
+    call emit_w
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_ARENA_ALLOC
+    call emit_call_rt
+    call emit_save_rax_temp
+    push rax                    ; temp for arena_ptr
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RDX
+    mov edx, r15d
+    call emit_mov_reg_rbp       ; src = old returned str
+    pop r9                      ; arena_ptr slot
+    pop r8                      ; len slot
+    push r9
+    mov cl, REG_R8
+    mov edx, r8d
+    call emit_mov_reg_rbp
+    mov rcx, RT_MEM_COPY
+    call emit_call_rt
+    pop r9
+    mov cl, REG_RAX
+    mov edx, r9d
+    call emit_mov_reg_rbp
+    mov ecx, r15d
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; update saved return value to arena copy!
+    call pop_temp               ; pop arena_ptr temp
+    call pop_temp               ; pop len temp
+    pop rcx
+    call patch_rel32_here
+    pop rcx
+    call patch_rel32_here
+.ret_chk_nx:
+    inc r12
+    jmp .ret_chk_lp
+
+.do_frees:
+    xor r12, r12
+.fr_lp:
+    cmp r12, [sym_count]
+    jae .fr_done
+    imul rbx, r12, SYM_SIZE
+    add rbx, [sym_table]
+    mov eax, [rbx + SYM.scope]
+    cmp eax, [cur_scope]
+    jne .fr_nx
+    cmp dword [rbx + SYM.is_local], 0
+    je .fr_nx
+    cmp dword [rbx + SYM.is_param], 0
+    jne .fr_nx
+    cmp dword [rbx + SYM.vtype], VAL_STR
+    jne .fr_nx
+    mov cl, REG_RCX
+    mov edx, dword [rbx + SYM.offset]
+    call emit_mov_reg_rbp
+    mov cl, REG_RAX
+    mov dl, REG_RCX
+    call emit_mov_reg_reg
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    push rax
+    mov cl, REG_RDX
+    mov rdx, G_STR_LIVE
+    call emit_lea_data
+    mov eax, 0x0AFF48F0         ; lock dec qword [rdx]
+    call emit_d
+    mov rcx, RT_STR_FREE
+    call emit_call_rt
+    mov ecx, dword [rbx + SYM.offset]
+    xor edx, edx
+    call emit_mov_rbp_q_imm
+    pop rcx
+    call patch_rel32_here
+.fr_nx:
+    inc r12
+    jmp .fr_lp
+
+.fr_done:
+    mov cl, REG_RAX
+    mov edx, r15d
+    call emit_mov_reg_rbp
+    call pop_temp
+.done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
     ret
 
 emit_load_sym:
@@ -2970,7 +3176,55 @@ parse_primary:
     jnz .mem_write64
     ident_is r12, r13, js_allocs
     jnz .mem_allocs
+    ident_is r12, r13, js_freeArr
+    jnz .mem_free_arr
+    ident_is r12, r13, js_freeMap
+    jnz .mem_free_map
+    ident_is r12, r13, js_liveStrings
+    jnz .mem_live_strs
     call emit_err_bad_member
+    jmp .done
+
+.mem_free_arr:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_ARR_FREE
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.mem_free_map:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    call parse_expr
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_MAP_FREE
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.mem_live_strs:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RAX
+    mov rdx, G_STR_LIVE
+    call emit_mov_reg_data
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
     jmp .done
 
 .mem_alloc:
@@ -3779,6 +4033,7 @@ parse_primary:
     jmp .done
 
 include 'json_http_parser.inc'
+include 'task_arena_parser.inc'
 include 'db_parser.inc'
 
 ; Namespaced Module Function Call: ns.fnName(args...)
@@ -5134,6 +5389,10 @@ parse_stmt:
     jnz .fb_do_expr
     ident_is r12, r13, js_http
     jnz .fb_do_expr
+    ident_is r12, r13, js_task
+    jnz .fb_do_expr
+    ident_is r12, r13, js_arena
+    jnz .fb_do_expr
     ; Namespaced module statement call (e.g. math.logIt(...))
     mov rsi, r12
     mov rcx, r13
@@ -5963,8 +6222,15 @@ parse_stmt:
     mov rdx, 1
 .ret_void_emit:
     call emit_mov_reg_imm64
+    mov dword [last_expr_type], VAL_INT
 .ret_emit:
     call skip_semi
+    xor edx, edx
+    cmp dword [last_expr_type], VAL_STR
+    jne .ret_drop_go
+    mov edx, 1
+.ret_drop_go:
+    call emit_drop_locals
     call emit_epilogue
     jmp .done
 
@@ -6361,6 +6627,8 @@ parse_fn_def:
     mov cl, REG_RAX
     xor rdx, rdx
     call emit_mov_reg_imm64
+    xor edx, edx
+    call emit_drop_locals
     call emit_epilogue
 
     mov dword [cur_scope], 0
@@ -6413,6 +6681,8 @@ compile_inline_handler:
     call parse_stmt
     jmp .h_lp
 .h_done:
+    xor edx, edx
+    call emit_drop_locals
     call emit_epilogue
     mov dword [cur_scope], 0
     mov dword [temp_depth], 0
@@ -6793,6 +7063,22 @@ compile_js_and_glue:
     call emit_mov_rsp_imm32
     mov rcx, RT_CREATE_CTRL
     call emit_call_rt
+    ; Persist responsive anchor bitmask into G_CTRL_TABLE[idx].anchor (+28) if set
+    mov eax, [rbx + CTRL.anchor]
+    test eax, eax
+    jz .cc_no_anc
+    mov cl, REG_RAX
+    movsxd rdx, dword [rbx + CTRL.anchor]
+    call emit_mov_reg_imm64
+    mov cl, REG_RDX
+    mov eax, [rbx + CTRL.index]
+    shl eax, 5
+    add eax, G_CTRL_TABLE + CMETA.anchor
+    mov edx, eax
+    call emit_lea_data
+    mov ax, 0x0289              ; mov dword [rdx], eax
+    call emit_w
+.cc_no_anc:
     inc r12
     jmp .cc_loop
 .cc_done:
@@ -7594,6 +7880,21 @@ js_request       db 'request', 0
 js_status        db 'status', 0
 js_setHeader     db 'setHeader', 0
 js_clearHeaders  db 'clearHeaders', 0
+js_task          db 'task', 0
+js_run           db 'run', 0
+js_spawn         db 'spawn', 0
+js_join          db 'join', 0
+js_wait          db 'wait', 0
+js_joinStr       db 'joinStr', 0
+js_active        db 'active', 0
+js_arena         db 'arena', 0
+js_reset         db 'reset', 0
+js_used          db 'used', 0
+js_slabs         db 'slabs', 0
+js_resets        db 'resets', 0
+js_freeArr       db 'freeArr', 0
+js_freeMap       db 'freeMap', 0
+js_liveStrings   db 'liveStrings', 0
 
 ty_int           db 'int', 0
 ty_number        db 'number', 0

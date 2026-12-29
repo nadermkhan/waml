@@ -1208,6 +1208,7 @@ parse_html_document:
     mov qword [mod_count], 0
     mov qword [mod_buf_len], 0
     mov dword [accel_count], 0
+    mov dword [has_anchors], 0
     mov dword [hp_auto_x], 16
     mov dword [hp_auto_y], 16
     mov dword [hp_row_mode], 0
@@ -2781,6 +2782,7 @@ parse_html_document:
     mov dword [rbx + CTRL.ev2_handler_off], 0
     mov dword [rbx + CTRL.has_ev2], 0
     mov dword [rbx + CTRL.ev_is_input], 0
+    mov dword [rbx + CTRL.anchor], 0
 
     ; Per-kind smart default sizes
     cmp r14d, CTRL_STATUS
@@ -3106,6 +3108,10 @@ parse_html_document:
     jnz .set_ev_input
     attr_is ha_ondblclick
     jnz .set_ev2
+    attr_is ha_anchor
+    jnz .set_anchor
+    attr_is ha_flex
+    jnz .set_flex
     attr_is ha_shield
     jz .ca_unknown
     cmp r9, 1
@@ -3122,6 +3128,51 @@ parse_html_document:
     test eax, eax
     jnz .ca_lp
     mov dword [hp_shield], 1
+    jmp .ca_lp
+.set_anchor:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    call parse_anchor_str
+    pop rsi
+    mov [rbx + CTRL.anchor], eax
+    test eax, eax
+    jz .ca_lp
+    mov dword [has_anchors], 1
+    jmp .ca_lp
+.set_flex:
+    cmp r9, 1
+    jne .fl_chk_f
+    cmp byte [r8], '0'
+    je .ca_lp
+.fl_chk_f:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ha_false]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .ca_lp
+    mov eax, ANCHOR_L or ANCHOR_T or ANCHOR_R
+    mov edx, [rbx + CTRL.kind]
+    cmp edx, CTRL_MEMO
+    je .fl_fill
+    cmp edx, CTRL_LIST
+    je .fl_fill
+    cmp edx, CTRL_LVIEW
+    je .fl_fill
+    cmp edx, CTRL_TREE
+    je .fl_fill
+    cmp edx, CTRL_TAB
+    je .fl_fill
+    cmp edx, CTRL_BOX
+    jne .fl_set
+.fl_fill:
+    mov eax, ANCHOR_L or ANCHOR_T or ANCHOR_R or ANCHOR_B
+.fl_set:
+    mov [rbx + CTRL.anchor], eax
+    mov dword [has_anchors], 1
     jmp .ca_lp
 .set_ev_input:
     mov dword [rbx + CTRL.ev_is_input], 1
@@ -3744,6 +3795,106 @@ sc_delete       db 'delete', 0
 sc_space        db 'space', 0
 sc_tab          db 'tab', 0
 
+; ----------------------------------------------------------------------------
+; parse_anchor_str(rsi = ptr, rcx = len) -> eax = ANCHOR_L/T/R/B bitmask
+; Supports "fill", "stretch", "left,top,right,bottom", "bottom-right", etc.
+; ----------------------------------------------------------------------------
+parse_anchor_str:
+    push rbx
+    push r12
+    push r13
+    mov r12, rsi
+    lea r13, [rsi + rcx]
+    xor ebx, ebx
+.lp:
+    cmp r12, r13
+    jae .fin
+.sk:
+    cmp r12, r13
+    jae .fin
+    mov al, [r12]
+    cmp al, ' '
+    je .ska
+    cmp al, ','
+    je .ska
+    cmp al, '-'
+    je .ska
+    cmp al, '|'
+    je .ska
+    jmp .ts
+.ska:
+    inc r12
+    jmp .sk
+.ts:
+    mov rsi, r12
+.te:
+    cmp r12, r13
+    jae .tg
+    mov al, [r12]
+    cmp al, ' '
+    je .tg
+    cmp al, ','
+    je .tg
+    cmp al, '-'
+    je .tg
+    cmp al, '|'
+    je .tg
+    inc r12
+    jmp .te
+.tg:
+    mov rcx, r12
+    sub rcx, rsi
+    test rcx, rcx
+    jz .lp
+    lea rdi, [anc_fill]
+    call html_ieq
+    test eax, eax
+    jnz .a_fill
+    lea rdi, [anc_stretch]
+    call html_ieq
+    test eax, eax
+    jnz .a_stretch
+    lea rdi, [ha_left]
+    call html_ieq
+    test eax, eax
+    jnz .a_l
+    lea rdi, [ha_top]
+    call html_ieq
+    test eax, eax
+    jnz .a_t
+    lea rdi, [anc_right]
+    call html_ieq
+    test eax, eax
+    jnz .a_r
+    lea rdi, [anc_bottom]
+    call html_ieq
+    test eax, eax
+    jnz .a_b
+    jmp .lp
+.a_fill:    or ebx, ANCHOR_L or ANCHOR_T or ANCHOR_R or ANCHOR_B
+            jmp .lp
+.a_stretch: or ebx, ANCHOR_L or ANCHOR_T or ANCHOR_R
+            jmp .lp
+.a_l:       or ebx, ANCHOR_L
+            jmp .lp
+.a_t:       or ebx, ANCHOR_T
+            jmp .lp
+.a_r:       or ebx, ANCHOR_R
+            jmp .lp
+.a_b:       or ebx, ANCHOR_B
+            jmp .lp
+.fin:
+    mov eax, ebx
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+anc_fill        db 'fill', 0
+anc_stretch     db 'stretch', 0
+anc_right       db 'right', 0
+anc_bottom      db 'bottom', 0
+
 ; HTML Tag & Attribute Name Strings
 ht_window       db 'window', 0
 ht_daemon       db 'daemon', 0
@@ -3844,6 +3995,8 @@ ha_onchange     db 'onchange', 0
 ha_onselect     db 'onselect', 0
 ha_oninput      db 'oninput', 0
 ha_ondblclick   db 'ondblclick', 0
+ha_anchor       db 'anchor', 0
+ha_flex         db 'flex', 0
 ha_onload       db 'onload', 0
 ha_onclose      db 'onclose', 0
 ha_onunload     db 'onunload', 0

@@ -58,6 +58,7 @@ SYM.is_const    = 36            ; dd (1 if declared with `const`)
 SYM.read_count  = 40            ; dd (number of times read; 0 => W0103 unused)
 SYM.decl_off    = 44            ; dd (byte offset in src_buf of declaration)
 SYM.is_nullable = 48            ; dd (1 if declared T?, can hold null)
+SYM.is_param    = 52            ; dd (1 if function parameter, 0 if local/global)
 SYM.str_buf_off = 56            ; dq (backing 4KB buffer offset for nullable string?)
 
 ; Control structure (128 bytes)
@@ -85,6 +86,12 @@ CTRL.ev2_src_off = 104          ; dd
 CTRL.ev2_handler_off = 108      ; dd
 CTRL.has_ev2    = 112           ; dd (1 if ondblclick present)
 CTRL.ev_is_input = 116          ; dd (1 if oninput present on edit/textarea)
+CTRL.anchor     = 120           ; dd (bitmask: 1=L, 2=T, 4=R, 8=B)
+
+ANCHOR_L        = 1
+ANCHOR_T        = 2
+ANCHOR_R        = 4
+ANCHOR_B        = 8
 
 ; Function structure (80 bytes — supports typed parameters & return types!)
 FN_SIZE         = 80
@@ -289,91 +296,97 @@ IMP_WideCharToMultiByte         = 25
 IMP_SetConsoleOutputCP          = 26
 IMP_AddVectoredExceptionHandler = 27
 IMP_GetFileSizeEx               = 28
+IMP_CreateThread                = 29
+IMP_WaitForSingleObject         = 30
 
-; user32.dll (29..62)
-IMP_RegisterClassExW     = 29
-IMP_CreateWindowExW      = 30
-IMP_ShowWindow           = 31
-IMP_UpdateWindow         = 32
-IMP_GetMessageW          = 33
-IMP_TranslateMessage     = 34
-IMP_DispatchMessageW     = 35
-IMP_DefWindowProcW       = 36
-IMP_PostQuitMessage      = 37
-IMP_DestroyWindow        = 38
-IMP_MessageBoxW          = 39
-IMP_SetWindowTextW       = 40
-IMP_GetWindowTextW       = 41
-IMP_SendMessageW         = 42
-IMP_EnableWindow         = 43
-IMP_SetFocus             = 44
-IMP_SetTimer             = 45
-IMP_KillTimer            = 46
-IMP_MessageBeep          = 47
-IMP_LoadCursorA          = 48
-IMP_LoadIconA            = 49
-IMP_GetSystemMetrics     = 50
-IMP_AdjustWindowRectEx   = 51
-IMP_SetWindowPos         = 52
-IMP_GetDC                = 53
-IMP_ReleaseDC            = 54
-IMP_InvalidateRect       = 55
-IMP_CreateMenu           = 56
-IMP_CreatePopupMenu      = 57
-IMP_AppendMenuW          = 58
-IMP_SetMenu              = 59
-IMP_GetScrollPos         = 60
-IMP_SetScrollPos         = 61
-IMP_SetScrollRange       = 62
-IMP_GetKeyState             = 63
-IMP_CreateAcceleratorTableW = 64
-IMP_TranslateAcceleratorW   = 65
+; user32.dll (31..71)
+IMP_RegisterClassExW        = 31
+IMP_CreateWindowExW         = 32
+IMP_ShowWindow              = 33
+IMP_UpdateWindow            = 34
+IMP_GetMessageW             = 35
+IMP_TranslateMessage        = 36
+IMP_DispatchMessageW        = 37
+IMP_DefWindowProcW          = 38
+IMP_PostQuitMessage         = 39
+IMP_DestroyWindow           = 40
+IMP_MessageBoxW             = 41
+IMP_SetWindowTextW          = 42
+IMP_GetWindowTextW          = 43
+IMP_SendMessageW            = 44
+IMP_EnableWindow            = 45
+IMP_SetFocus                = 46
+IMP_SetTimer                = 47
+IMP_KillTimer               = 48
+IMP_MessageBeep             = 49
+IMP_LoadCursorA             = 50
+IMP_LoadIconA               = 51
+IMP_GetSystemMetrics        = 52
+IMP_AdjustWindowRectEx      = 53
+IMP_SetWindowPos            = 54
+IMP_GetDC                   = 55
+IMP_ReleaseDC               = 56
+IMP_InvalidateRect          = 57
+IMP_CreateMenu              = 58
+IMP_CreatePopupMenu         = 59
+IMP_AppendMenuW             = 60
+IMP_SetMenu                 = 61
+IMP_GetScrollPos            = 62
+IMP_SetScrollPos            = 63
+IMP_SetScrollRange          = 64
+IMP_GetKeyState             = 65
+IMP_CreateAcceleratorTableW = 66
+IMP_TranslateAcceleratorW   = 67
+IMP_PostMessageW            = 68
+IMP_BeginDeferWindowPos     = 69
+IMP_DeferWindowPos          = 70
+IMP_EndDeferWindowPos       = 71
 
-; gdi32.dll (66..70)
-IMP_CreateFontA          = 66
-IMP_DeleteObject         = 67
-IMP_GetDeviceCaps        = 68
-IMP_SetBkMode            = 69
-IMP_GetStockObject       = 70
+; gdi32.dll (72..76)
+IMP_CreateFontA          = 72
+IMP_DeleteObject         = 73
+IMP_GetDeviceCaps        = 74
+IMP_SetBkMode            = 75
+IMP_GetStockObject       = 76
 
-; comctl32.dll (71)
-IMP_InitCommonControlsEx = 71
+; comctl32.dll (77)
+IMP_InitCommonControlsEx = 77
 
-; shell32.dll (72..79)
-IMP_ShellExecuteW        = 72
-IMP_SHBrowseForFolderA   = 73
-IMP_SHGetPathFromIDListA = 74
-IMP_ShellAboutW          = 75
-IMP_Shell_NotifyIconA    = 76
-IMP_DragAcceptFiles      = 77
-IMP_DragQueryFileW       = 78
-IMP_DragFinish           = 79
+; shell32.dll (78..85)
+IMP_ShellExecuteW        = 78
+IMP_SHBrowseForFolderA   = 79
+IMP_SHGetPathFromIDListA = 80
+IMP_ShellAboutW          = 81
+IMP_Shell_NotifyIconA    = 82
+IMP_DragAcceptFiles      = 83
+IMP_DragQueryFileW       = 84
+IMP_DragFinish           = 85
 
-; comdlg32.dll (80..84)
-IMP_GetOpenFileNameA     = 80
-IMP_GetSaveFileNameA     = 81
-IMP_ChooseColorA         = 82
-IMP_ChooseFontA          = 83
-IMP_PrintDlgA            = 84
+; comdlg32.dll (86..90)
+IMP_GetOpenFileNameA     = 86
+IMP_GetSaveFileNameA     = 87
+IMP_ChooseColorA         = 88
+IMP_ChooseFontA          = 89
+IMP_PrintDlgA            = 90
 
-; ole32.dll (85)
-IMP_CoTaskMemFree        = 85
+; ole32.dll (91)
+IMP_CoTaskMemFree        = 91
 
-; advapi32.dll (86..95) - UAC Token Inspection & Windows Service Control Manager (SCM)
-IMP_OpenProcessToken            = 86
-IMP_GetTokenInformation         = 87
-IMP_StartServiceCtrlDispatcherA = 88
-IMP_RegisterServiceCtrlHandlerA = 89
-IMP_SetServiceStatus            = 90
-IMP_OpenSCManagerA              = 91
-IMP_CreateServiceA              = 92
-IMP_OpenServiceA                = 93
-IMP_DeleteService               = 94
-IMP_CloseServiceHandle          = 95
+; advapi32.dll (92..101) - UAC Token Inspection & Windows Service Control Manager (SCM)
+IMP_OpenProcessToken            = 92
+IMP_GetTokenInformation         = 93
+IMP_StartServiceCtrlDispatcherA = 94
+IMP_RegisterServiceCtrlHandlerA = 95
+IMP_SetServiceStatus            = 96
+IMP_OpenSCManagerA              = 97
+IMP_CreateServiceA              = 98
+IMP_OpenServiceA                = 99
+IMP_DeleteService               = 100
+IMP_CloseServiceHandle          = 101
 
-IMP_COUNT                = 96
+IMP_COUNT                = 102
 PE_DLL_COUNT             = 8
-PE_IAT_QWORDS            = IMP_COUNT + PE_DLL_COUNT  ; 104 qwords = 832 bytes
+PE_IAT_QWORDS            = IMP_COUNT + PE_DLL_COUNT  ; 110 qwords = 880 bytes
 
 ; Runtime helper table indices (RT_*)
 RT_START                 = 0
@@ -521,6 +534,19 @@ RT_HTTP_REQUEST          = 141
 RT_HTTP_SET_HDR          = 142
 RT_HTTP_CLR_HDR          = 143
 RT_CREATE_ACCEL          = 144
+RT_TASK_TRAMPOLINE       = 145
+RT_TASK_RUN              = 146
+RT_TASK_SPAWN            = 147
+RT_TASK_JOIN             = 148
+RT_TASK_JOIN_STR         = 149
+RT_TASK_DISPATCH         = 150
+RT_ON_RESIZE_LAYOUT      = 151
+RT_ARENA_ALLOC           = 152
+RT_ARENA_RESET           = 153
+RT_ARENA_USED            = 154
+RT_ARENA_SLABS           = 155
+RT_ARR_FREE              = 156
+RT_MAP_FREE              = 157
 
 ; Target .data fixed layout
 G_HINST                  = 0
@@ -600,7 +626,12 @@ G_HTTP_FN_CLOSE          = 74352        ; WinHttpCloseHandle
 G_HTTP_STATUS            = 74360        ; last HTTP response status code (e.g. 200)
 G_HTTP_ERR               = 74368        ; last WinHTTP/Win32 error code
 G_HTTP_HDRS              = 74376        ; heap ptr to custom "Name: Value\r\n" headers
-G_VARS_BASE              = 74384        ; dynamic user globals start here
+G_TASK_ACTIVE            = 74384        ; atomic count of active background worker threads
+G_ARENA_HEAD             = 74392        ; Hanson lifetime arena head slab ptr
+G_ARENA_CUR              = 74400        ; Hanson lifetime arena current slab ptr
+G_ARENA_RESETS           = 74408        ; Hanson lifetime arena reset count
+G_STR_LIVE               = 74416        ; live heap string variable count (Perceus drop verification)
+G_VARS_BASE              = 74424        ; dynamic user globals start here
 
 ; Target ControlMeta entry (32 bytes each in G_CTRL_TABLE)
 CMETA_SIZE               = 32
@@ -610,7 +641,7 @@ CMETA.y                  = 12           ; dd
 CMETA.w                  = 16           ; dd
 CMETA.h                  = 20           ; dd
 CMETA.kind               = 24           ; dd
-CMETA.id                 = 28           ; dd
+CMETA.anchor             = 28           ; dd (ANCHOR_L/T/R/B bitmask)
 
 ; Scratch / string variable buffer size in target app
 STR_BUF_SIZE             = 4096

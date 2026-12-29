@@ -1082,10 +1082,16 @@ win_drop_off        dd 0
 win_drop_fn_off     dd 0
 in_close_handler    dd 0
 accel_count         dd 0
+has_anchors         dd 0
+has_local_str       dd 0
 json_off_skip_ws    dd 0
 json_off_parse_str  dd 0
 json_off_parse_num  dd 0
 json_off_match_lit  dd 0
+arena_off_zero      dd 0
+arena_off_used      dd 0
+arena_off_slabs     dd 0
+anchor_off_calc     dd 0
 hp_sc_ptr           dq 0
 hp_sc_len           dq 0
 hp_title_ptr        dq 0

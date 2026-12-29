@@ -479,17 +479,11 @@ emit_str_runtime:
     call emit_b
     mov ax, 0xC0FF              ; inc rax (len + 1)
     call emit_w
-    mov cl, REG_R8
+    mov cl, REG_RCX
     mov dl, REG_RAX
     call emit_mov_reg_reg
-    mov cl, REG_RCX
-    mov rdx, G_HEAP
-    call emit_mov_reg_data
-    mov cl, REG_RDX
-    mov rdx, 8                  ; HEAP_ZERO_MEMORY
-    call emit_mov_reg_imm64
-    mov rcx, IMP_HeapAlloc
-    call emit_call_iat
+    mov rcx, RT_ARENA_ALLOC
+    call emit_call_rt
     mov ecx, 24
     mov dl, REG_RAX
     call emit_mov_rbp_reg       ; [rbp-24] = dst
@@ -509,16 +503,47 @@ emit_str_runtime:
     call emit_mov_reg_rbp
     call emit_epilogue
 
-    ; 119. RT_STR_LOWER(rcx=str) -> rax = heap-allocated lowercase copy
+    ; 119. RT_STR_LOWER(rcx=str) -> rax = arena-allocated lowercase copy
     mov rcx, RT_STR_LOWER
     call set_rt_entry
-    mov ecx, 0x30
+    mov ecx, 0x50
     call emit_prologue
-    mov rcx, RT_STR_DUP
-    call emit_call_rt
+    mov ecx, 8
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg
+    mov rcx, IMP_lstrlenA
+    call emit_call_iat
+    mov ax, 0xC089
+    call emit_w
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xC0FF
+    call emit_w
     mov cl, REG_RCX
     mov dl, REG_RAX
     call emit_mov_reg_reg
+    mov rcx, RT_ARENA_ALLOC
+    call emit_call_rt
+    mov ecx, 24
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RDX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_R8
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov rcx, RT_MEM_COPY
+    call emit_call_rt
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
     call emit_jmp_placeholder
     mov r12, rax
     mov r13, [text_len]
@@ -531,16 +556,47 @@ emit_str_runtime:
     call emit_call_text_off
     call emit_epilogue
 
-    ; 120. RT_STR_UPPER(rcx=str) -> rax = heap-allocated uppercase copy
+    ; 120. RT_STR_UPPER(rcx=str) -> rax = arena-allocated uppercase copy
     mov rcx, RT_STR_UPPER
     call set_rt_entry
-    mov ecx, 0x30
+    mov ecx, 0x50
     call emit_prologue
-    mov rcx, RT_STR_DUP
-    call emit_call_rt
+    mov ecx, 8
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg
+    mov rcx, IMP_lstrlenA
+    call emit_call_iat
+    mov ax, 0xC089
+    call emit_w
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xC0FF
+    call emit_w
     mov cl, REG_RCX
     mov dl, REG_RAX
     call emit_mov_reg_reg
+    mov rcx, RT_ARENA_ALLOC
+    call emit_call_rt
+    mov ecx, 24
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RDX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_R8
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov rcx, RT_MEM_COPY
+    call emit_call_rt
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
     call emit_jmp_placeholder
     mov r12, rax
     mov r13, [text_len]
@@ -578,17 +634,11 @@ emit_str_runtime:
     call emit_b
     mov ax, 0xC0FF
     call emit_w
-    mov cl, REG_R8
+    mov cl, REG_RCX
     mov dl, REG_RAX
     call emit_mov_reg_reg
-    mov cl, REG_RCX
-    mov rdx, G_HEAP
-    call emit_mov_reg_data
-    mov cl, REG_RDX
-    mov rdx, 8
-    call emit_mov_reg_imm64
-    mov rcx, IMP_HeapAlloc
-    call emit_call_iat
+    mov rcx, RT_ARENA_ALLOC
+    call emit_call_rt
     mov ecx, 24
     mov dl, REG_RAX
     call emit_mov_rbp_reg
@@ -648,16 +698,14 @@ emit_str_runtime:
     call emit_mov_reg_rbp
     mov ecx, r13d
     call emit_call_text_off     ; rax = out_len or -1
-    ; If rax < 0 -> just RT_STR_DUP(str)
+    ; If rax < 0 -> no match: return original str directly (zero heap leak!)
     call emit_test_rax_rax
     mov cl, CC_GE
     call emit_jcc_placeholder
     mov r15, rax
-    mov cl, REG_RCX
+    mov cl, REG_RAX
     mov edx, 8
     call emit_mov_reg_rbp
-    mov rcx, RT_STR_DUP
-    call emit_call_rt
     call emit_epilogue
 
     mov rcx, r15
@@ -666,17 +714,11 @@ emit_str_runtime:
     call emit_b
     mov ax, 0xC0FF              ; out_len + 1
     call emit_w
-    mov cl, REG_R8
+    mov cl, REG_RCX
     mov dl, REG_RAX
     call emit_mov_reg_reg
-    mov cl, REG_RCX
-    mov rdx, G_HEAP
-    call emit_mov_reg_data
-    mov cl, REG_RDX
-    mov rdx, 8
-    call emit_mov_reg_imm64
-    mov rcx, IMP_HeapAlloc
-    call emit_call_iat
+    mov rcx, RT_ARENA_ALLOC
+    call emit_call_rt
     mov cl, REG_RCX
     mov dl, REG_RAX
     call emit_mov_reg_reg       ; dst

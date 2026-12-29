@@ -49,7 +49,7 @@ if ($LASTEXITCODE -ne 0) { throw "FASM assembly failed for tests/unit_lifecycle_
 if ($LASTEXITCODE -ne 0) { throw "Pure FASM assembly unit test suite failed with exit code $LASTEXITCODE" }
 
 Write-Host "==> Running native CLI verification suites..." -ForegroundColor Cyan
-foreach ($suite in @('cli_test.exe', 'v2_test.exe', 'ffi_test.exe', 'unicode_ns_test.exe', 'db_test.exe', 'regression_test.exe', 'str_json_test.exe')) {
+foreach ($suite in @('cli_test.exe', 'v2_test.exe', 'ffi_test.exe', 'unicode_ns_test.exe', 'db_test.exe', 'regression_test.exe', 'str_json_test.exe', 'arena_mem_test.exe')) {
     & (Join-Path build $suite)
     if ($LASTEXITCODE -ne 0) { throw "Native $suite failed with exit code $LASTEXITCODE" }
 }
@@ -92,6 +92,16 @@ if ($procEv.ExitCode -ne 0 -or $actualEv -ne $expectedEv) {
     throw "events_accel_test.exe failed (exit=$($procEv.ExitCode))`n  expected: $expectedEv`n  actual:   $actualEv"
 }
 Write-Host "[PASS] Win32 Control Events & Accelerators E2E: $actualEv"
+
+Write-Host "==> Running Win32 Responsive Anchor Layout & Background Task E2E test (task_layout_test.exe)..." -ForegroundColor Cyan
+Remove-Item -ErrorAction SilentlyContinue _waml_task_layout_e2e.txt
+$procTl = Start-Process -FilePath (Resolve-Path build\task_layout_test.exe) -PassThru -Wait
+$expectedTl = 'FILL_OK|PIN_BR_OK|TASK_UI_MARSHAL:42'
+$actualTl = if (Test-Path _waml_task_layout_e2e.txt) { (Get-Content _waml_task_layout_e2e.txt -Raw).Trim() } else { '<missing>' }
+if ($procTl.ExitCode -ne 0 -or $actualTl -ne $expectedTl) {
+    throw "task_layout_test.exe failed (exit=$($procTl.ExitCode))`n  expected: $expectedTl`n  actual:   $actualTl"
+}
+Write-Host "[PASS] Win32 Responsive Layout & Background Task Actor E2E: $actualTl"
 
 Write-Host "==> Running live WinHTTP + JSON E2E test against local loopback server (http_test.exe)..." -ForegroundColor Cyan
 Remove-Item -ErrorAction SilentlyContinue _waml_http_url.txt
@@ -188,7 +198,7 @@ if ($rc1 -ne 0 -or $rc2 -ne 0) {
 }
 Write-Host "[PASS] Inline onclose idioms ('return false;' and void call) verified under --Werror"
 
-Remove-Item -ErrorAction SilentlyContinue _waml_tmp_test.txt, _waml_big_test.txt, _waml_*_test.txt, _waml_gui_12kb_ok.txt, _waml_lifecycle_e2e.txt, _waml_daemon_lifecycle_e2e.txt, _waml_events_accel_e2e.txt, _waml_http_url.txt
+Remove-Item -ErrorAction SilentlyContinue _waml_tmp_test.txt, _waml_big_test.txt, _waml_*_test.txt, _waml_gui_12kb_ok.txt, _waml_lifecycle_e2e.txt, _waml_daemon_lifecycle_e2e.txt, _waml_events_accel_e2e.txt, _waml_task_layout_e2e.txt, _waml_http_url.txt
 
 Write-Host "==> Build & full verification succeeded!" -ForegroundColor Green
 exit 0

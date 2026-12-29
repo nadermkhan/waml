@@ -1275,9 +1275,41 @@ emit_json_runtime:
     call emit_mov_reg_rbp       ; tag
     mov rcx, RT_JSON_STR_VAL
     call emit_call_rt
+    ; Move final JSON string into Hanson arena and free temporary growable SB buffer!
     mov cl, REG_RAX
+    mov edx, 40
+    call emit_mov_reg_rbp       ; sb.len
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xC0FF              ; len + 1
+    call emit_w
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_ARENA_ALLOC
+    call emit_call_rt
+    mov ecx, 56
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; arena_copy
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RDX
     mov edx, 48
-    call emit_mov_reg_rbp       ; return sb.buf
+    call emit_mov_reg_rbp       ; sb.buf
+    mov cl, REG_R8
+    mov edx, 40
+    call emit_mov_reg_rbp       ; sb.len
+    mov rcx, RT_MEM_COPY
+    call emit_call_rt
+    mov cl, REG_RCX
+    mov edx, 48
+    call emit_mov_reg_rbp
+    mov rcx, RT_STR_FREE
+    call emit_call_rt
+    mov cl, REG_RAX
+    mov edx, 56
+    call emit_mov_reg_rbp       ; return arena_copy
     call emit_epilogue
 
     ; ========================================================================

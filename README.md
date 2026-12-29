@@ -1,6 +1,6 @@
 # Waml
 
-Waml (v3.0) is a compiled Windows programming language that uses HTML-inspired tags for native Win32 controls and JavaScript/TypeScript-style logic in `.waml` files. Its compiler (`waml.exe`, 180,224 bytes) is written in FASM x86-64 assembly and emits standalone 22,528–42,496 byte Windows x86-64 PE64 executables, console tools, background daemons, and Windows SCM services. It does not bundle Electron, WebView2, a CSS engine, or runtime DLLs.
+Waml (v3.0) is a compiled Windows programming language that uses HTML-inspired tags for native Win32 controls and JavaScript/TypeScript-style logic in `.waml` files. Its compiler (`waml.exe`, 189,952 bytes) is written in FASM x86-64 assembly and emits standalone 22,528–43,520 byte Windows x86-64 PE64 executables, console tools, background daemons, and Windows SCM services. It does not bundle Electron, WebView2, a CSS engine, or runtime DLLs.
 
 - Documentation: https://nadermkhan.github.io/waml/
 - Source and issues: https://github.com/nadermkhan/waml
@@ -12,8 +12,8 @@ Waml (v3.0) is a compiled Windows programming language that uses HTML-inspired t
 
 | Metric | Value |
 |---|---|
-| Compiler binary (`waml.exe`) | `180,224 bytes` (~176 KB, FASM x86-64) |
-| Emitted PE64 binary size | `22,528 – 42,496 bytes` across 24 built-in examples |
+| Compiler binary (`waml.exe`) | `189,952 bytes` (~185.5 KB, FASM x86-64) |
+| Emitted PE64 binary size | `22,528 – 43,520 bytes` across 26 built-in examples |
 | UI stack | Native Win32 + Common Controls v6 (`ICC_*` `0xFFFF`) |
 | Encoding | UTF-16LE (`*W`) Win32 GUI + UTF-8 console (`65001`) + dynamic `HeapAlloc` buffers |
 | DPI scaling | Per-Monitor DPI Awareness v2 + live `WM_DPICHANGED` rescaling |
@@ -47,7 +47,7 @@ Waml (v3.0) is a compiled Windows programming language that uses HTML-inspired t
 ### 2. Build the compiler and run all checks
 
 ```powershell
-# Assembles waml.exe, compiles all 24 examples (--Werror), and runs ASM, CLI, GUI, HTTP, and compiler checks
+# Assembles waml.exe, compiles all 26 examples (--Werror), and runs ASM, CLI, GUI, HTTP, and compiler checks
 powershell -ExecutionPolicy Bypass -File build.ps1
 
 # Or pass a custom FASM path (also reads FASM_EXE, FASM_DIR, or PATH)
@@ -95,7 +95,7 @@ Unrecognized `-` / `--` flags and extra positional arguments exit with an error 
 
 ### Auto-layout UI and 24 native Win32 controls
 
-Coordinates (`x`, `y`, `w`/`width`, `h`/`height`) are optional. Omit them to stack controls with `<row>`, `<col>`, `<div>`, `<section>`, `<form>`, `<main>`, `<header>`, `<footer>`, and `<br />`, or mix in explicit 96-DPI pixel coordinates where you want exact placement. Windows default to non-resizable; opt in with `resizable="true"`.
+Coordinates (`x`, `y`, `w`/`width`, `h`/`height`) are optional. Omit them to stack controls with `<row>`, `<col>`, `<div>`, `<section>`, `<form>`, `<main>`, `<header>`, `<footer>`, and `<br />`, or mix in explicit 96-DPI pixel coordinates where you want exact placement. Windows default to non-resizable; opt in with `resizable="true"`, and add `anchor="fill"` / `anchor="bottom,right"` / `flex="1"` on child controls for flicker-free atomic `DeferWindowPos` reflow on `WM_SIZE`.
 
 - Roots and chrome: `<window>`, `<daemon>`, `<service>`, `<menu>`, `<item>`, `<timer>`
 - Standard controls: `<label>` (`<p>`, `<span>`), `<button>` (`<btn>`, optional `shield` flag for UAC), `<input>`, `<password>`, `<textarea>` (`<memo>`), `<checkbox>`, `<radio>`, `<group>` (`<fieldset>`), `<hr>`, `<select>` (`<dropdown>`), `<listbox>` (`<list>`), `<scrollbar>`
@@ -152,6 +152,9 @@ mem.free(p);
 - Maps use an O(1) open-addressed FNV-1a hash table (`src/map_runtime.inc`) with tombstone deletion, type-tagged values, heap-copied keys and string values, and 2x resizing at 70% load.
 - Namespaced imports (`import "mod.waml" as ns;`) check types and argument counts at compile time, deduplicate cycles, resolve relative paths (`E0401`), and report errors against the module's own filename and line number.
 - Overwritten string variables and map string entries free their previous heap allocation.
+- Perceus-style scope-exit drops free non-escaping local `string` variables automatically on function return (preserving returned local strings through the Hanson arena), and `mem.freeArr(a)` / `mem.freeMap(m)` / `mem.liveStrings()` support explicit collection cleanup and leak checks.
+- Transient string transforms and `json.stringify()` allocate from a Hanson 64 KB bump-pointer arena (`arena.reset()`, `arena.used()`, `arena.slabs()`, `arena.resets()`) that resets automatically after every daemon tick.
+- Background workers (`task.run(workFn, doneFn)`, `task.spawn(workFn)`, `task.join(h)`, `task.joinStr(h)`, `task.active()`, `task.sleep(ms)`) run blocking work on native Win32 threads and marshal GUI callbacks back onto the UI thread via `PostMessageW(WM_APP + 1)`. See [examples/task_layout_test.waml](examples/task_layout_test.waml) and [examples/arena_mem_test.waml](examples/arena_mem_test.waml).
 
 ### Embedded SQLite3 (`db.*`), HTTPS (`http.*`), JSON (`json.*`), string stdlib, dialogs, C FFI, daemons, and UAC
 
@@ -207,6 +210,9 @@ The searchable diagnostic table lives at https://nadermkhan.github.io/waml/#diag
 13. Harel (1987), *"Statecharts: A Visual Formalism for Complex Systems"* (*Science of Computer Programming*, 8(3), 231–274): deterministic exit ordering for `<window onunload="...">` (`KillTimer` for all active timers before running `onunload` and `PostQuitMessage`) and `<daemon>`/`<service>` `onstart` → `ontick` → `onstop` transitions.
 14. Myers (1991), *"Separating Application Code from Toolkits: Eliminating the Spaghetti of Callbacks"* (UIST 1991): declarative `<item shortcut="Ctrl+S">` bindings unified with menu commands through native Win32 accelerator tables.
 15. Fielding (2000), *Architectural Styles and the Design of Network-based Software Architectures* (UC Irvine), and Langdale & Lemire (2019), *"Parsing Gigabytes of JSON per Second"* (*VLDB Journal*, 28(6), 941–960): stateless WinHTTP client semantics and strict RFC 8259 JSON escape, UTF-8, nesting-depth, and trailing-token validation.
+16. Ousterhout (1996), *"Why Threads Are a Bad Idea (for Most Purposes)"* (USENIX ATC 1996), and Agha (1986), *Actors* (MIT Press): native Win32 worker threads (`task.run`/`task.spawn`) isolated from HWND state by marshaling completion callbacks onto the UI thread via `WM_APP + 1`.
+17. Badros, Borning, and Stuckey (2001), *"The Cassowary Linear Arithmetic Constraint Solving Algorithm"* (*ACM TOCHI*, 8(4), 267–306): declarative `anchor` / `flex` responsive window reflow via atomic `BeginDeferWindowPos`/`DeferWindowPos`/`EndDeferWindowPos`.
+18. Hanson (1990), *"Fast Allocation and Deallocation of Memory Based on Object Lifetimes"* (*SPE*, 20(1), 5–12), and Reinking et al. (2021), *"Perceus: Garbage Free Reference Counting with Reuse"* (PLDI 2021): bump-pointer slab arenas reset per daemon tick and deterministic compile-time scope-exit drops for local strings.
 
 ---
 
@@ -226,15 +232,18 @@ waml/
     str_runtime.inc     # Debray-compacted string stdlib (trim, case, contains, slice, replace, split)
     json_runtime.inc    # Debray-compacted RFC 8259 JSON parser, serializer & typed getters
     http_runtime.inc    # Debray-compacted winhttp.dll HTTPS/HTTP client with dynamic response buffers
+    task_runtime.inc    # Debray-compacted Win32 worker threads & WM_APP+1 UI-thread actor marshaling
+    arena_runtime.inc   # Debray-compacted Hanson 64KB slab arena & collection destructors
     json_http_parser.inc # Parser bindings for json.* and http.*
+    task_arena_parser.inc # Parser bindings for task.* and arena.*
     db_runtime.inc      # winsqlite3.dll runtime (ACID, WAL, migrations, typed parameterized CRUD)
     db_parser.inc       # Room-style SQLite3 (db.*) parser bindings
-    parser.inc          # JS parser, type/null/DOM checks, string freeing & Win32 glue
+    parser.inc          # JS parser, type/null/DOM checks, Perceus drops & Win32 glue
     pe_emit.inc         # Standalone PE64 emitter (.text, .rdata, .data, .rsrc, .reloc)
-  examples/             # 25 .waml files (24 apps/tests + math_mod.waml) & waml.ico
+  examples/             # 27 .waml files (26 apps/tests + math_mod.waml) & waml.ico
   tests/                # Pure FASM x86-64 assembly unit tests (unit_lifecycle_test.asm)
   docs/                 # React + Vite SWC static documentation site (GitHub Pages)
-  build.ps1             # Assembles waml.exe, compiles 24 examples (--Werror), runs ASM/CLI/GUI/HTTP/compiler checks
+  build.ps1             # Assembles waml.exe, compiles 26 examples (--Werror), runs ASM/CLI/GUI/HTTP/compiler checks
   .github/workflows/    # Windows CI (ci-windows.yml) and GitHub Pages deployment (deploy-docs.yml)
 ```
 
@@ -258,7 +267,7 @@ Can Waml compile an existing HTML/CSS/React app?
 No. Waml is its own native Win32 programming language with HTML-like markup and JS/TS-style logic. It does not include a browser engine, CSS layout engine, or Node.js runtime.
 
 Does Waml bundle Electron, WebView2, or runtime DLLs?
-No. It emits x86-64 machine code that calls Win32 and Common Controls v6 directly. Across the 24 included examples, compiled binaries range from 22,528 to 42,496 bytes.
+No. It emits x86-64 machine code that calls Win32 and Common Controls v6 directly. Across the 26 included examples, compiled binaries range from 22,528 to 43,520 bytes.
 
 Does Waml handle Unicode and High-DPI displays?
 Yes. Compiled apps call UTF-16LE (`*W`) Win32 APIs with dynamic length sizing, set console output to UTF-8 (`65001`), embed Per-Monitor DPI Awareness v2 manifests, and rescale live on `WM_DPICHANGED`.

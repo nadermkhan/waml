@@ -405,6 +405,51 @@ rt_arr_get_blob:
     ret
 rt_arr_get_blob_end:
 
+; Pure PIC blob: rt_anchor_calc_blob(rcx=CMETA*, edx=dw, r8d=dh, r9=&out4_dwords)
+; Computes responsive logical rect (nx, ny, nw, nh) from anchor bitmask [rcx+28].
+rt_anchor_calc_blob:
+    mov eax, [rcx + 8]          ; x
+    mov [r9 + 0], eax
+    mov eax, [rcx + 12]         ; y
+    mov [r9 + 4], eax
+    mov eax, [rcx + 16]         ; w
+    mov [r9 + 8], eax
+    mov eax, [rcx + 20]         ; h
+    mov [r9 + 12], eax
+    mov r10d, [rcx + 28]        ; anchor bitmask (1=L, 2=T, 4=R, 8=B)
+    test r10d, ANCHOR_R
+    jz .chk_b
+    test r10d, ANCHOR_L
+    jz .pin_r
+    mov eax, [r9 + 8]
+    add eax, edx
+    cmp eax, 16
+    jge .st_w
+    mov eax, 16
+.st_w:
+    mov [r9 + 8], eax
+    jmp .chk_b
+.pin_r:
+    add [r9 + 0], edx
+.chk_b:
+    test r10d, ANCHOR_B
+    jz .done
+    test r10d, ANCHOR_T
+    jz .pin_b
+    mov eax, [r9 + 12]
+    add eax, r8d
+    cmp eax, 16
+    jge .st_h
+    mov eax, 16
+.st_h:
+    mov [r9 + 12], eax
+    ret
+.pin_b:
+    add [r9 + 4], r8d
+.done:
+    ret
+rt_anchor_calc_blob_end:
+
 ; Pure blob: RT_ARR_SET(rcx=arr, rdx=idx, r8=val, r9=tag)
 rt_arr_set_blob:
     test rcx, rcx
@@ -2092,6 +2137,36 @@ emit_runtime_code:
     call emit_call_iat
     mov rcx, r13
     call patch_rel32_here
+    ; Responsive anchor/flex layout reflow (atomic DeferWindowPos — emitted ONLY if anchors used!)
+    cmp dword [has_anchors], 0
+    je .wp_skip_anchor_layout
+    mov cl, REG_RAX
+    mov edx, 32
+    call emit_mov_reg_rbp
+    mov al, 0x0F
+    call emit_b
+    mov ax, 0xC0B7              ; LOWORD(lParam) -> clientW
+    call emit_w
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RAX
+    mov edx, 32
+    call emit_mov_reg_rbp
+    mov ax, 0xE8C1
+    call emit_w
+    mov al, 16
+    call emit_b
+    mov al, 0x0F
+    call emit_b
+    mov ax, 0xC0B7              ; HIWORD(lParam) -> clientH
+    call emit_w
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_ON_RESIZE_LAYOUT
+    call emit_call_rt
+.wp_skip_anchor_layout:
     cmp dword [win_resize_fn_off], 0
     je .wp_size_ret
     ; Populate event.width = LOWORD(lParam), event.height = HIWORD(lParam)
@@ -2392,6 +2467,32 @@ emit_runtime_code:
     mov rcx, r12
     call patch_rel32_here
 .wp_skip_drop:
+
+    ; WM_APP + 1 (0x8001) -> background worker UI-thread callback dispatch (emitted ONLY if task.run used!)
+    cmp byte [rt_used + RT_TASK_RUN], 0
+    je .wp_skip_task_msg
+    mov cl, REG_RDX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov ax, 0xFA81
+    call emit_w
+    mov eax, 0x8001
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov rcx, RT_TASK_DISPATCH
+    call emit_call_rt
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    call emit_epilogue
+    mov rcx, r12
+    call patch_rel32_here
+.wp_skip_task_msg:
 
     ; WM_TIMER (0x0113)
     mov cl, REG_RDX
@@ -3502,26 +3603,22 @@ emit_runtime_code:
     ; ========================================================================
     ; 17..30. Core String, Conversion, File, UI & Utility Runtime Helpers
     ; ========================================================================
-    ; RT_ALLOC_SCRATCH()
+    ; RT_ALLOC_SCRATCH() — lock-free atomic ring slot for thread-safe background tasks!
     mov rcx, RT_ALLOC_SCRATCH
     call set_rt_entry
-    mov cl, REG_RAX
+    mov cl, REG_RDX
     mov rdx, G_SCRATCH_IDX
-    call emit_mov_reg_data
-    mov cl, REG_RCX
-    mov dl, REG_RAX
-    call emit_mov_reg_reg
-    mov al, 0x48
-    call emit_b
-    mov al, 0xFF
-    call emit_b
-    mov al, 0xC1
-    call emit_b
-    mov eax, 0x07E18348
+    call emit_lea_data
+    mov cl, REG_RAX
+    mov rdx, 1
+    call emit_mov_reg_imm64
+    ; lock xadd [rdx], rax (F0 48 0F C1 02)
+    mov eax, 0xC10F48F0
     call emit_d
-    mov rcx, G_SCRATCH_IDX
-    mov dl, REG_RCX
-    call emit_mov_data_reg
+    mov al, 0x02
+    call emit_b
+    mov eax, 0x07E08348         ; and rax, 7
+    call emit_d
     mov eax, 0x0CE0C148
     call emit_d
     mov cl, REG_RDX
@@ -6762,6 +6859,20 @@ emit_runtime_code:
     mov rcx, RT_DAEMON_TICK
     call emit_call_rt
 
+    ; Hanson (1990) per-tick arena reset: automatically reclaim all transient strings after every tick!
+    xor eax, eax
+    mov rcx, RT_STR_TRIM
+.chk_dt_arena:
+    or al, [rt_used + rcx]
+    inc rcx
+    cmp rcx, RT_ARENA_SLABS
+    jbe .chk_dt_arena
+    test al, al
+    jz .dr_no_arena_reset
+    mov rcx, RT_ARENA_RESET
+    call emit_call_rt
+.dr_no_arena_reset:
+
     ; Check stop right after tick
     mov cl, REG_RAX
     mov rdx, G_DAEMON_STOP
@@ -7615,6 +7726,307 @@ emit_runtime_code:
     call emit_http_runtime
 .skip_rt_http:
 
+    xor eax, eax
+    mov rcx, RT_TASK_TRAMPOLINE
+.chk_task_used:
+    or al, [rt_used + rcx]
+    inc rcx
+    cmp rcx, RT_TASK_DISPATCH
+    jbe .chk_task_used
+    test al, al
+    jz .skip_rt_task
+    call emit_task_runtime
+.skip_rt_task:
+
+    ; Responsive Anchor/Flex Layout Engine (emitted ONLY when anchor="..." / flex="1" is used!)
+    cmp dword [has_anchors], 0
+    je .skip_rt_anchor
+    call emit_anchor_layout_runtime
+.skip_rt_anchor:
+
+    ; Hanson (1990) Arena & Perceus Collection Destructors (emitted ONLY if arena/str/json/drops used!)
+    xor eax, eax
+    mov rcx, RT_ARENA_ALLOC
+.chk_arena_used:
+    or al, [rt_used + rcx]
+    inc rcx
+    cmp rcx, RT_MAP_FREE
+    jbe .chk_arena_used
+    test al, al
+    jz .skip_rt_arena
+    call emit_arena_runtime
+.skip_rt_arena:
+
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; ----------------------------------------------------------------------------
+; emit_anchor_layout_runtime(): RT_ON_RESIZE_LAYOUT(rcx = physW, rdx = physH)
+; Uses BeginDeferWindowPos / DeferWindowPos / EndDeferWindowPos for flicker-free
+; atomic reflow of all anchored controls (Badros, Borning & Stuckey 2001).
+; ----------------------------------------------------------------------------
+emit_anchor_layout_runtime:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    call emit_jmp_placeholder
+    push rax
+    mov rax, [text_len]
+    mov [anchor_off_calc], eax
+    lea rsi, [rt_anchor_calc_blob]
+    mov rcx, rt_anchor_calc_blob_end - rt_anchor_calc_blob
+    call emit_bytes
+    pop rcx
+    call patch_rel32_here
+
+    mov rcx, RT_ON_RESIZE_LAYOUT
+    call set_rt_entry
+    mov ecx, 0xC0
+    call emit_prologue
+    mov ecx, 8
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg       ; physW
+    mov ecx, 16
+    mov dl, REG_RDX
+    call emit_mov_rbp_reg       ; physH
+
+    ; Guard G_NUM_CTRLS > 0 && physW > 0 && physH > 0 (ignore WM_SIZE minimize 0x0!)
+    mov cl, REG_RAX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    call emit_test_rax_rax
+    mov cl, CC_LE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    call emit_test_rax_rax
+    mov cl, CC_LE
+    call emit_jcc_placeholder
+    mov r13, rax
+
+    ; Convert physical -> logical 96-DPI: dw = MulDiv(physW, 96, G_DPI) - G_WIN_W -> [rbp-24]
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov rdx, 96
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    mov rdx, G_DPI
+    call emit_mov_reg_data
+    mov rcx, IMP_MulDiv
+    call emit_call_iat
+    mov cl, REG_RCX
+    mov rdx, G_WIN_W
+    call emit_mov_reg_data
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xC829              ; sub rax, rcx
+    call emit_w
+    mov ecx, 24
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-24] = dw
+
+    ; dh = MulDiv(physH, 96, G_DPI) - G_WIN_H -> [rbp-32]
+    mov cl, REG_RCX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov rdx, 96
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    mov rdx, G_DPI
+    call emit_mov_reg_data
+    mov rcx, IMP_MulDiv
+    call emit_call_iat
+    mov cl, REG_RCX
+    mov rdx, G_WIN_H
+    call emit_mov_reg_data
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xC829
+    call emit_w
+    mov ecx, 32
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-32] = dh
+
+    ; hdwp = BeginDeferWindowPos(G_NUM_CTRLS) -> [rbp-40]
+    mov cl, REG_RCX
+    mov rdx, G_NUM_CTRLS
+    call emit_mov_reg_data
+    mov rcx, IMP_BeginDeferWindowPos
+    call emit_call_iat
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    push rax                    ; -> done_no_dwp
+    mov ecx, 40
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+
+    ; Loop i = [rbp-48] = 0 .. G_NUM_CTRLS - 1
+    mov ecx, 48
+    xor edx, edx
+    call emit_mov_rbp_q_imm
+    mov r14, [text_len]
+    mov cl, REG_RCX
+    mov edx, 48
+    call emit_mov_reg_rbp
+    mov cl, REG_RAX
+    mov rdx, G_NUM_CTRLS
+    call emit_mov_reg_data
+    call emit_cmp_rcx_rax
+    mov cl, CC_GE
+    call emit_jcc_placeholder
+    mov r15, rax                ; -> loop_done
+
+    ; meta = G_CTRL_TABLE + i * 32 -> [rbp-56]
+    mov cl, REG_RDX
+    mov rdx, G_CTRL_TABLE
+    call emit_lea_data
+    mov cl, REG_RCX
+    mov edx, 48
+    call emit_mov_reg_rbp
+    mov eax, 0x05E1C148         ; shl rcx, 5
+    call emit_d
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xCA01              ; rdx = meta
+    call emit_w
+    mov ecx, 56
+    mov dl, REG_RDX
+    call emit_mov_rbp_reg
+
+    ; Skip if meta.anchor ([meta+28]) == 0 (32-bit mov eax, [rdx+28] zero-extends to rax)
+    mov al, 0x8B
+    call emit_b
+    mov ax, 0x1C42
+    call emit_w
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    push rax                    ; -> next_ctrl
+
+    ; Compute new logical rect into [rbp-80 .. rbp-65] (4 dwords: nx, ny, nw, nh)
+    mov cl, REG_RCX
+    mov edx, 56
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov edx, 24
+    call emit_mov_reg_rbp       ; dw
+    mov cl, REG_R8
+    mov edx, 32
+    call emit_mov_reg_rbp       ; dh
+    mov cl, REG_R9
+    mov edx, 80
+    call emit_lea_rbp           ; &out4
+    mov ecx, [anchor_off_calc]
+    call emit_call_text_off
+
+    ; Scale nx, ny, nw, nh by RT_SCALE_DPI -> [rbp-88], [rbp-96], [rbp-104], [rbp-112]
+    macro emit_scale_out4 src_bp, dst_bp {
+        mov cl, REG_RAX
+        mov edx, src_bp
+        call emit_mov_reg_rbp
+        mov al, 0x48
+        call emit_b
+        mov ax, 0xC863          ; movsxd rcx, eax
+        call emit_w
+        mov rcx, RT_SCALE_DPI
+        call emit_call_rt
+        mov ecx, dst_bp
+        mov dl, REG_RAX
+        call emit_mov_rbp_reg
+    }
+    emit_scale_out4 80, 88      ; sx
+    emit_scale_out4 76, 96      ; sy
+    emit_scale_out4 72, 104     ; sw
+    emit_scale_out4 68, 112     ; sh
+
+    ; hdwp = DeferWindowPos(hdwp, meta.hwnd, 0, sx, sy, sw, sh, 0x14)
+    mov cl, REG_RCX
+    mov edx, 40
+    call emit_mov_reg_rbp       ; hdwp
+    mov cl, REG_RAX
+    mov edx, 56
+    call emit_mov_reg_rbp
+    mov al, 0x48
+    call emit_b
+    mov ax, 0x108B              ; rdx = meta.hwnd
+    call emit_w
+    mov cl, REG_R8
+    xor rdx, rdx                ; hWndInsertAfter = 0
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    mov edx, 88
+    call emit_mov_reg_rbp       ; sx
+    mov cl, REG_RAX
+    mov edx, 96
+    call emit_mov_reg_rbp       ; sy
+    mov ecx, 0x20
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg
+    mov cl, REG_RAX
+    mov edx, 104
+    call emit_mov_reg_rbp       ; sw
+    mov ecx, 0x28
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg
+    mov cl, REG_RAX
+    mov edx, 112
+    call emit_mov_reg_rbp       ; sh
+    mov ecx, 0x30
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg
+    mov ecx, 0x38
+    mov edx, 0x14               ; SWP_NOZORDER | SWP_NOACTIVATE
+    call emit_mov_rsp_imm32
+    mov rcx, IMP_DeferWindowPos
+    call emit_call_iat
+    mov ecx, 40
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+
+    pop rcx                     ; next_ctrl
+    call patch_rel32_here
+    mov cl, REG_RAX
+    mov edx, 48
+    call emit_mov_reg_rbp
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xC0FF
+    call emit_w
+    mov ecx, 48
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov rcx, r14
+    call emit_jmp_to
+
+    mov rcx, r15                ; loop_done
+    call patch_rel32_here
+    mov cl, REG_RCX
+    mov edx, 40
+    call emit_mov_reg_rbp
+    mov rcx, IMP_EndDeferWindowPos
+    call emit_call_iat
+
+    pop rcx                     ; done_no_dwp
+    call patch_rel32_here
+    mov rcx, r13
+    call patch_rel32_here
+    mov rcx, r12
+    call patch_rel32_here
+    call emit_epilogue
+
     pop r15
     pop r14
     pop r13
@@ -7627,6 +8039,8 @@ include 'db_runtime.inc'
 include 'str_runtime.inc'
 include 'json_runtime.inc'
 include 'http_runtime.inc'
+include 'task_runtime.inc'
+include 'arena_runtime.inc'
 
 ; Runtime constant strings
 rt_s_wndclass    db 'WamlWndClass', 0

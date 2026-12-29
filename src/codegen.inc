@@ -278,6 +278,11 @@ emit_lea_rdata:
     mov r8d, FIX_RDATA
     jmp emit_lea_rip
 
+; emit_lea_func(cl = reg, rdx = fn_index)
+emit_lea_func:
+    mov r8d, FIX_FUNC
+    jmp emit_lea_rip
+
 ; emit_lea_data(cl = reg, rdx = data_off)
 emit_lea_data:
     mov r8d, FIX_DATA

@@ -13,9 +13,9 @@
 
 ; Import table descriptor data for 8 system DLLs (90 total Win32 APIs, Unicode *W GUI)
 pe_import_spec:
-    ; DLL 0: kernel32.dll (29 APIs: 0..28)
+    ; DLL 0: kernel32.dll (31 APIs: 0..30)
     db 'kernel32.dll', 0
-    dd 29
+    dd 31
     db 'ExitProcess', 0
     db 'GetModuleHandleA', 0
     db 'GetProcAddress', 0
@@ -45,10 +45,12 @@ pe_import_spec:
     db 'SetConsoleOutputCP', 0
     db 'AddVectoredExceptionHandler', 0
     db 'GetFileSizeEx', 0
+    db 'CreateThread', 0
+    db 'WaitForSingleObject', 0
 
-    ; DLL 1: user32.dll (37 APIs: 29..65 — Unicode *W!)
+    ; DLL 1: user32.dll (41 APIs: 31..71 — Unicode *W!)
     db 'user32.dll', 0
-    dd 37
+    dd 41
     db 'RegisterClassExW', 0
     db 'CreateWindowExW', 0
     db 'ShowWindow', 0
@@ -86,8 +88,12 @@ pe_import_spec:
     db 'GetKeyState', 0
     db 'CreateAcceleratorTableW', 0
     db 'TranslateAcceleratorW', 0
+    db 'PostMessageW', 0
+    db 'BeginDeferWindowPos', 0
+    db 'DeferWindowPos', 0
+    db 'EndDeferWindowPos', 0
 
-    ; DLL 2: gdi32.dll (5 APIs: 66..70)
+    ; DLL 2: gdi32.dll (5 APIs: 72..76)
     db 'gdi32.dll', 0
     dd 5
     db 'CreateFontA', 0

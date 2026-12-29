@@ -1,0 +1,104 @@
+<window title="WamlTaskLayoutTest" width=400 height=200 resizable="true" onload="onLoad()" onunload="onUnload()">
+    <textarea id="ed" x=16 y=16 w=368 h=110 anchor="fill" />
+    <button id="ok" x=300 y=140 w=84 h=32 anchor="bottom,right" onclick="noop()">OK</button>
+</window>
+
+<script>
+extern "kernel32.dll" function GetCurrentThreadId(): int;
+extern "user32.dll" function FindWindowA(cls: string, title: string): int;
+extern "user32.dll" function GetDlgItem(hwnd: int, id: int): int;
+extern "user32.dll" function GetWindowRect(hwnd: int, rc: ptr): int;
+extern "user32.dll" function GetClientRect(hwnd: int, rc: ptr): int;
+extern "user32.dll" function SendMessageW(hwnd: int, msg: int, wp: int, lp: int): int;
+extern "user32.dll" function PostMessageW(hwnd: int, msg: int, wp: int, lp: int): int;
+
+let uiTid: int = 0;
+let bgTid: int = 0;
+let mainHwnd: int = 0;
+let trace: string = "";
+
+function noop() {
+    ed.text = "noop";
+}
+
+function readDword(p: ptr, off: int): int {
+    let b0: int = mem.read8(p, off);
+    let b1: int = mem.read8(p, off + 1);
+    let b2: int = mem.read8(p, off + 2);
+    let b3: int = mem.read8(p, off + 3);
+    return b0 + (b1 * 256) + (b2 * 65536) + (b3 * 16777216);
+}
+
+function bgWorker(): int {
+    bgTid = GetCurrentThreadId();
+    task.sleep(15);
+    return 42;
+}
+
+function onBgDone(res: int) {
+    let cbTid: int = GetCurrentThreadId();
+    if (bgTid != 0 && bgTid != uiTid && cbTid == uiTid && res == 42) {
+        trace = trace + "|TASK_UI_MARSHAL:42";
+        ed.text = "BG_OK:42";
+    } else {
+        trace = trace + "|TASK_FAIL";
+    }
+    PostMessageW(mainHwnd, 16, 0, 0);
+}
+
+function onUnload() {
+    writeFile("_waml_task_layout_e2e.txt", trace);
+}
+
+function onLoad() {
+    uiTid = GetCurrentThreadId();
+    mainHwnd = FindWindowA("WamlWndClass", "WamlTaskLayoutTest");
+    let hEd: int = GetDlgItem(mainHwnd, 1000);
+    let hOk: int = GetDlgItem(mainHwnd, 1001);
+
+    let rc: ptr = mem.alloc(16);
+    GetClientRect(mainHwnd, rc);
+    let cw: int = readDword(rc, 8);
+    let ch: int = readDword(rc, 12);
+
+    GetWindowRect(hEd, rc);
+    let edW0: int = readDword(rc, 8) - readDword(rc, 0);
+    let edH0: int = readDword(rc, 12) - readDword(rc, 4);
+
+    GetWindowRect(hOk, rc);
+    let okX0: int = readDword(rc, 0);
+    let okY0: int = readDword(rc, 4);
+    let okW0: int = readDword(rc, 8) - okX0;
+    let okH0: int = readDword(rc, 12) - okY0;
+
+    // Trigger live WM_SIZE (+200px wide, +150px tall) -> atomic DeferWindowPos reflow!
+    let nw: int = cw + 200;
+    let nh: int = ch + 150;
+    SendMessageW(mainHwnd, 5, 0, (nh * 65536) + nw);
+
+    GetWindowRect(hEd, rc);
+    let edW1: int = readDword(rc, 8) - readDword(rc, 0);
+    let edH1: int = readDword(rc, 12) - readDword(rc, 4);
+
+    GetWindowRect(hOk, rc);
+    let okX1: int = readDword(rc, 0);
+    let okY1: int = readDword(rc, 4);
+    let okW1: int = readDword(rc, 8) - okX1;
+    let okH1: int = readDword(rc, 12) - okY1;
+    mem.free(rc);
+
+    if (edW1 > edW0 + 100 && edH1 > edH0 + 80) {
+        trace = "FILL_OK";
+    } else {
+        trace = "FILL_BAD";
+    }
+    if (okX1 > okX0 + 100 && okY1 > okY0 + 80 && okW1 == okW0 && okH1 == okH0) {
+        trace = trace + "|PIN_BR_OK";
+    } else {
+        trace = trace + "|PIN_BR_BAD";
+    }
+
+    // Launch real background OS thread & marshal callback onto UI thread via WM_APP+1!
+    task.run(bgWorker, onBgDone);
+}
+</script>

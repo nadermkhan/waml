@@ -146,7 +146,7 @@ macro emit_json_getter rt_fn, res_vtype {
 ;     http.status(), http.error(), http.setHeader(k, v), http.clearHeaders() ---
 .chk_http_mod:
     ident_is r12, r13, js_http
-    jz .chk_db_mod
+    jz .chk_task_mod
     call advance_tok            ; consume '.'
     call peek_tok
     cmp edx, TOK_IDENT

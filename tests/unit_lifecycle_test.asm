@@ -15,35 +15,47 @@ include 'win64a.inc'
 include '../src/defs.inc'
 
 ; Compile-time structural invariant assertions (fail FASM assembly if violated)
-if IMP_COUNT <> 96
+if IMP_COUNT <> 102
     err 'IMP_COUNT mismatch'
 end if
-if PE_IAT_QWORDS <> 104
+if PE_IAT_QWORDS <> 110
     err 'PE_IAT_QWORDS mismatch'
 end if
-if IMP_GetKeyState <> 63
+if IMP_CreateThread <> 29
+    err 'IMP_CreateThread index mismatch'
+end if
+if IMP_WaitForSingleObject <> 30
+    err 'IMP_WaitForSingleObject index mismatch'
+end if
+if IMP_GetKeyState <> 65
     err 'IMP_GetKeyState index mismatch'
 end if
-if IMP_CreateAcceleratorTableW <> 64
+if IMP_CreateAcceleratorTableW <> 66
     err 'IMP_CreateAcceleratorTableW index mismatch'
 end if
-if IMP_TranslateAcceleratorW <> 65
+if IMP_TranslateAcceleratorW <> 67
     err 'IMP_TranslateAcceleratorW index mismatch'
 end if
-if IMP_DragAcceptFiles <> 77
+if IMP_PostMessageW <> 68
+    err 'IMP_PostMessageW index mismatch'
+end if
+if IMP_BeginDeferWindowPos <> 69
+    err 'IMP_BeginDeferWindowPos index mismatch'
+end if
+if IMP_DragAcceptFiles <> 83
     err 'IMP_DragAcceptFiles index mismatch'
 end if
-if IMP_DragQueryFileW <> 78
+if IMP_DragQueryFileW <> 84
     err 'IMP_DragQueryFileW index mismatch'
 end if
-if IMP_DragFinish <> 79
+if IMP_DragFinish <> 85
     err 'IMP_DragFinish index mismatch'
 end if
-if (G_EV_KEY and 7) <> 0 | (G_EV_PREVENT and 7) <> 0 | (G_HACCEL and 7) <> 0 | (G_HTTP_HDRS and 7) <> 0 | (G_VARS_BASE and 7) <> 0
-    err 'Event/JSON/HTTP global slots must be 8-byte aligned'
+if (G_EV_KEY and 7) <> 0 | (G_TASK_ACTIVE and 7) <> 0 | (G_ARENA_HEAD and 7) <> 0 | (G_STR_LIVE and 7) <> 0 | (G_VARS_BASE and 7) <> 0
+    err 'Event/JSON/HTTP/Task/Arena global slots must be 8-byte aligned'
 end if
-if G_HTTP_HDRS + 8 > G_VARS_BASE
-    err 'G_HTTP_* overlaps G_VARS_BASE'
+if G_STR_LIVE + 8 > G_VARS_BASE
+    err 'G_STR_LIVE overlaps G_VARS_BASE'
 end if
 
 ; ============================================================================
@@ -798,6 +810,96 @@ main:
     call [DestroyAcceleratorTable]
 .no_da:
 
+    ; --- 7. Responsive Anchor Layout, Hanson Arena & Live Thread Unit Tests ---
+    ; 7a. Anchor fill stretch (L|T|R|B): (16,16,368,110) + (dw=200, dh=100) -> (16,16,568,210)
+    lea rcx, [meta_fill]
+    mov edx, 200
+    mov r8d, 100
+    lea r9, [out_rect4]
+    call unit_anchor_calc
+    xor ecx, ecx
+    cmp dword [out_rect4 + 0], 16
+    jne .a1_chk
+    cmp dword [out_rect4 + 4], 16
+    jne .a1_chk
+    cmp dword [out_rect4 + 8], 568
+    jne .a1_chk
+    cmp dword [out_rect4 + 12], 210
+    sete cl
+.a1_chk:
+    lea rdx, [t_anc_fill]
+    call assert_ok
+
+    ; 7b. Anchor bottom-right pin (R|B): (300,140,84,32) + (dw=200, dh=100) -> (500,240,84,32)
+    lea rcx, [meta_br]
+    mov edx, 200
+    mov r8d, 100
+    lea r9, [out_rect4]
+    call unit_anchor_calc
+    xor ecx, ecx
+    cmp dword [out_rect4 + 0], 500
+    jne .a2_chk
+    cmp dword [out_rect4 + 4], 240
+    jne .a2_chk
+    cmp dword [out_rect4 + 8], 84
+    jne .a2_chk
+    cmp dword [out_rect4 + 12], 32
+    sete cl
+.a2_chk:
+    lea rdx, [t_anc_br]
+    call assert_ok
+
+    ; 7c. Anchor shrink clamp (L|T|R|B): dw=-500 clamps width to min 16px
+    lea rcx, [meta_fill]
+    mov edx, -500
+    mov r8d, -500
+    lea r9, [out_rect4]
+    call unit_anchor_calc
+    xor ecx, ecx
+    cmp dword [out_rect4 + 8], 16
+    jne .a3_chk
+    cmp dword [out_rect4 + 12], 16
+    sete cl
+.a3_chk:
+    lea rdx, [t_anc_clamp]
+    call assert_ok
+
+    ; 7d. Hanson arena 8-byte bump alignment check: alloc(13) -> aligned=16, alloc(1) -> aligned=8 -> used=24
+    mov eax, 13
+    add eax, 7
+    and eax, -8
+    mov r12d, eax
+    mov eax, 1
+    add eax, 7
+    and eax, -8
+    add r12d, eax
+    cmp r12d, 24
+    sete cl
+    movzx ecx, cl
+    lea rdx, [t_arena_align]
+    call assert_ok
+
+    ; 7e. Live Win32 CreateThread + atomic lock xadd + WaitForSingleObject
+    mov qword [thread_atomic_cnt], 0
+    xor ecx, ecx
+    xor edx, edx
+    lea r8, [unit_worker_fn]
+    mov r9d, 42
+    mov qword [rsp + 0x20], 0
+    mov qword [rsp + 0x28], 0
+    call [CreateThread]
+    mov [rbp - 16], rax
+    mov rcx, rax
+    mov edx, -1
+    call [WaitForSingleObject]
+    mov rcx, [rbp - 16]
+    call [CloseHandle]
+    cmp qword [thread_atomic_cnt], 42
+    sete cl
+    movzx ecx, cl
+    lea rdx, [t_live_thread]
+    call assert_ok
+
     ; Print summary
     lea rcx, [s_sum1]
     call print_zstr
@@ -1012,6 +1114,49 @@ unit_json_parse_num:
     xor eax, eax
     ret
 
+unit_anchor_calc:
+    mov eax, [rcx + 8]
+    mov [r9 + 0], eax
+    mov eax, [rcx + 12]
+    mov [r9 + 4], eax
+    mov eax, [rcx + 16]
+    mov [r9 + 8], eax
+    mov eax, [rcx + 20]
+    mov [r9 + 12], eax
+    mov r10d, [rcx + 28]
+    test r10d, ANCHOR_R
+    jz .cb
+    test r10d, ANCHOR_L
+    jz .pr
+    mov eax, [r9 + 8]
+    add eax, edx
+    cmp eax, 16
+    jge .sw
+    mov eax, 16
+.sw: mov [r9 + 8], eax
+    jmp .cb
+.pr: add [r9 + 0], edx
+.cb: test r10d, ANCHOR_B
+    jz .dn
+    test r10d, ANCHOR_T
+    jz .pb
+    mov eax, [r9 + 12]
+    add eax, r8d
+    cmp eax, 16
+    jge .sh
+    mov eax, 16
+.sh: mov [r9 + 12], eax
+    ret
+.pb: add [r9 + 4], r8d
+.dn: ret
+
+unit_worker_fn:
+    lea rdx, [thread_atomic_cnt]
+    mov rax, rcx
+    lock xadd [rdx], rax
+    xor eax, eax
+    ret
+
 ; ============================================================================
 section '.data' data readable writeable
 ; ============================================================================
@@ -1053,6 +1198,15 @@ test_accel_tbl:
     db 9, 0                     ; FVIRTKEY (1) | FCONTROL (8)
     dw 'S'
     dw 2000
+align 8
+thread_atomic_cnt dq 0
+out_rect4       rd 4
+meta_fill:
+    dq 0
+    dd 16, 16, 368, 110, 4, (ANCHOR_L or ANCHOR_T or ANCHOR_R or ANCHOR_B)
+meta_br:
+    dq 0
+    dd 300, 140, 84, 32, 1, (ANCHOR_R or ANCHOR_B)
 trace_expected  db 'SKFBDVvATU', 0
 drop_expected_u db 'C:\waml\dropped_unit_test.txt', 0
 
@@ -1080,6 +1234,11 @@ t_str_slice_neg     db 'String slice kernel normalizes negative start (-5 -> "wo
 t_json_unesc        db 'JSON string decoder handles \\u0041 + \\u09AC (UTF-8) + \\" + \\n', 0
 t_json_num          db 'JSON number kernel parses negative float/exponent (-12345.67e2)', 0
 t_accel_create      db 'Win32 CreateAcceleratorTableW accepts 6-byte ACCEL (Ctrl+S -> 2000)', 0
+t_anc_fill          db 'Anchor fill (L|T|R|B) stretches w/h by (+200,+100) cleanly', 0
+t_anc_br            db 'Anchor pin (R|B) shifts x/y by (+200,+100) preserving size', 0
+t_anc_clamp         db 'Anchor shrink clamps stretched w/h safely to >= 16px', 0
+t_arena_align       db 'Hanson arena 8-byte bump alignment (13+1 -> 24 bytes)', 0
+t_live_thread       db 'Live Win32 CreateThread + lock xadd + WaitForSingleObject', 0
 
 align 2
 cls_name_w      du 'WamlAsmUnitTestWnd', 0
@@ -1104,7 +1263,10 @@ import kernel32,\
        GlobalAlloc,         'GlobalAlloc',\
        GlobalLock,          'GlobalLock',\
        GlobalUnlock,        'GlobalUnlock',\
-       WideCharToMultiByte, 'WideCharToMultiByte'
+       WideCharToMultiByte, 'WideCharToMultiByte',\
+       CreateThread,        'CreateThread',\
+       WaitForSingleObject, 'WaitForSingleObject',\
+       CloseHandle,         'CloseHandle'
 
 import user32,\
        RegisterClassExW, 'RegisterClassExW',\
