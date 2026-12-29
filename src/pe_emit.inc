@@ -46,9 +46,9 @@ pe_import_spec:
     db 'AddVectoredExceptionHandler', 0
     db 'GetFileSizeEx', 0
 
-    ; DLL 1: user32.dll (34 APIs: 29..62 — Unicode *W!)
+    ; DLL 1: user32.dll (35 APIs: 29..63 — Unicode *W!)
     db 'user32.dll', 0
-    dd 34
+    dd 35
     db 'RegisterClassExW', 0
     db 'CreateWindowExW', 0
     db 'ShowWindow', 0
@@ -83,8 +83,9 @@ pe_import_spec:
     db 'GetScrollPos', 0
     db 'SetScrollPos', 0
     db 'SetScrollRange', 0
+    db 'GetKeyState', 0
 
-    ; DLL 2: gdi32.dll (5 APIs: 54..58)
+    ; DLL 2: gdi32.dll (5 APIs: 64..68)
     db 'gdi32.dll', 0
     dd 5
     db 'CreateFontA', 0
@@ -98,14 +99,17 @@ pe_import_spec:
     dd 1
     db 'InitCommonControlsEx', 0
 
-    ; DLL 4: shell32.dll (5 APIs: 69..73)
+    ; DLL 4: shell32.dll (8 APIs: 70..77)
     db 'shell32.dll', 0
-    dd 5
+    dd 8
     db 'ShellExecuteW', 0
     db 'SHBrowseForFolderA', 0
     db 'SHGetPathFromIDListA', 0
     db 'ShellAboutW', 0
     db 'Shell_NotifyIconA', 0
+    db 'DragAcceptFiles', 0
+    db 'DragQueryFileW', 0
+    db 'DragFinish', 0
 
     ; DLL 5: comdlg32.dll (5 APIs: 69..73)
     db 'comdlg32.dll', 0

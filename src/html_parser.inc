@@ -1225,12 +1225,43 @@ parse_html_document:
     mov qword [daemon_tray_off], 0
     mov qword [win_onload_ptr], 0
     mov qword [win_onload_len], 0
+    mov qword [win_close_ptr], 0
+    mov qword [win_close_len], 0
+    mov qword [win_unload_ptr], 0
+    mov qword [win_unload_len], 0
+    mov qword [win_resize_ptr], 0
+    mov qword [win_resize_len], 0
+    mov qword [win_keydown_ptr], 0
+    mov qword [win_keydown_len], 0
+    mov qword [win_focus_ptr], 0
+    mov qword [win_focus_len], 0
+    mov qword [win_blur_ptr], 0
+    mov qword [win_blur_len], 0
+    mov qword [win_drop_ptr], 0
+    mov qword [win_drop_len], 0
+    mov qword [daemon_start_ptr], 0
+    mov qword [daemon_start_len], 0
+    mov qword [daemon_stop_ptr], 0
+    mov qword [daemon_stop_len], 0
     mov qword [str_pool_len], 0
 
     mov rsi, [src_buf]
     mov r12, rsi
     add r12, [src_len]
     mov r13d, 1                 ; line counter
+
+    ; Skip optional UTF-8 BOM (EF BB BF) written by Windows editors/PowerShell
+    lea rax, [rsi + 3]
+    cmp rax, r12
+    ja .no_bom
+    cmp byte [rsi], 0xEF
+    jne .no_bom
+    cmp byte [rsi + 1], 0xBB
+    jne .no_bom
+    cmp byte [rsi + 2], 0xBF
+    jne .no_bom
+    add rsi, 3
+.no_bom:
 
     call html_skip_ws
     cmp rsi, r12
@@ -1417,11 +1448,27 @@ parse_html_document:
     jmp .da_attr_lp
 .da_tick:
     attr_is ha_ontick
-    jz .da_tray
+    jz .da_onstart
     mov [daemon_ev_ptr], r8
     mov [daemon_ev_len], r9
     mov eax, [hp_val_src_off]
     mov [daemon_ev_off], eax
+    jmp .da_attr_lp
+.da_onstart:
+    attr_is ha_onstart
+    jz .da_onstop
+    mov [daemon_start_ptr], r8
+    mov [daemon_start_len], r9
+    mov eax, [hp_val_src_off]
+    mov [daemon_start_off], eax
+    jmp .da_attr_lp
+.da_onstop:
+    attr_is ha_onstop
+    jz .da_tray
+    mov [daemon_stop_ptr], r8
+    mov [daemon_stop_len], r9
+    mov eax, [hp_val_src_off]
+    mov [daemon_stop_off], eax
     jmp .da_attr_lp
 .da_tray:
     attr_is ha_tray
@@ -1752,11 +1799,67 @@ parse_html_document:
     jmp .win_attr_lp
 .wa_onload:
     attr_is ha_onload
-    jz .wa_resizable
+    jz .wa_onclose
     mov [win_onload_ptr], r8
     mov [win_onload_len], r9
     mov eax, [hp_val_src_off]
     mov [win_onload_off], eax
+    jmp .win_attr_lp
+.wa_onclose:
+    attr_is ha_onclose
+    jz .wa_onunload
+    mov [win_close_ptr], r8
+    mov [win_close_len], r9
+    mov eax, [hp_val_src_off]
+    mov [win_close_off], eax
+    jmp .win_attr_lp
+.wa_onunload:
+    attr_is ha_onunload
+    jz .wa_onresize
+    mov [win_unload_ptr], r8
+    mov [win_unload_len], r9
+    mov eax, [hp_val_src_off]
+    mov [win_unload_off], eax
+    jmp .win_attr_lp
+.wa_onresize:
+    attr_is ha_onresize
+    jz .wa_onkeydown
+    mov [win_resize_ptr], r8
+    mov [win_resize_len], r9
+    mov eax, [hp_val_src_off]
+    mov [win_resize_off], eax
+    jmp .win_attr_lp
+.wa_onkeydown:
+    attr_is ha_onkeydown
+    jz .wa_onfocus
+    mov [win_keydown_ptr], r8
+    mov [win_keydown_len], r9
+    mov eax, [hp_val_src_off]
+    mov [win_keydown_off], eax
+    jmp .win_attr_lp
+.wa_onfocus:
+    attr_is ha_onfocus
+    jz .wa_onblur
+    mov [win_focus_ptr], r8
+    mov [win_focus_len], r9
+    mov eax, [hp_val_src_off]
+    mov [win_focus_off], eax
+    jmp .win_attr_lp
+.wa_onblur:
+    attr_is ha_onblur
+    jz .wa_ondrop
+    mov [win_blur_ptr], r8
+    mov [win_blur_len], r9
+    mov eax, [hp_val_src_off]
+    mov [win_blur_off], eax
+    jmp .win_attr_lp
+.wa_ondrop:
+    attr_is ha_ondrop
+    jz .wa_resizable
+    mov [win_drop_ptr], r8
+    mov [win_drop_len], r9
+    mov eax, [hp_val_src_off]
+    mov [win_drop_off], eax
     jmp .win_attr_lp
 .wa_resizable:
     attr_is ha_resizable
@@ -3481,6 +3584,15 @@ ha_onclick      db 'onclick', 0
 ha_onchange     db 'onchange', 0
 ha_onselect     db 'onselect', 0
 ha_onload       db 'onload', 0
+ha_onclose      db 'onclose', 0
+ha_onunload     db 'onunload', 0
+ha_onresize     db 'onresize', 0
+ha_onkeydown    db 'onkeydown', 0
+ha_onfocus      db 'onfocus', 0
+ha_onblur       db 'onblur', 0
+ha_ondrop       db 'ondrop', 0
+ha_onstart      db 'onstart', 0
+ha_onstop       db 'onstop', 0
 ha_resizable    db 'resizable', 0
 ha_resizeable   db 'resizeable', 0
 ha_fixed        db 'fixed', 0

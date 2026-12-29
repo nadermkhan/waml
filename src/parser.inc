@@ -3112,7 +3112,7 @@ parse_primary:
 ;   daemon.removeTray(), daemon.log(path, line), daemon.install(name, disp), daemon.uninstall(name)
 .chk_daemon_mod:
     ident_is r12, r13, js_daemon
-    jz .chk_db_mod
+    jz .chk_event_mod
     call advance_tok            ; consume '.'
     call peek_tok
     cmp edx, TOK_IDENT
@@ -3339,6 +3339,120 @@ parse_primary:
     mov rcx, RT_DAEMON_UNINSTALL
     call emit_call_rt
     mov dword [last_expr_type], VAL_BOOL
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.chk_event_mod:
+    ident_is r12, r13, js_event
+    jz .chk_db_mod
+    call advance_tok            ; consume '.'
+    call peek_tok
+    cmp edx, TOK_IDENT
+    jne .bad_syntax
+    mov r12, [rax + TOK.ptr]
+    mov r13, [rax + TOK.len]
+    mov r14d, [rax + TOK.src_off]
+    call advance_tok
+
+    ident_is r12, r13, js_key
+    jnz .ev_key
+    ident_is r12, r13, js_ctrl
+    jnz .ev_ctrl
+    ident_is r12, r13, js_shift
+    jnz .ev_shift
+    ident_is r12, r13, js_alt
+    jnz .ev_alt
+    ident_is r12, r13, ha_width
+    jnz .ev_width
+    ident_is r12, r13, ha_height
+    jnz .ev_height
+    ident_is r12, r13, js_file
+    jnz .ev_file
+    ident_is r12, r13, js_preventDefault
+    jnz .ev_prevent
+    call emit_err_bad_member
+    jmp .done
+
+.ev_key:
+    mov cl, REG_RAX
+    mov rdx, G_EV_KEY
+    call emit_mov_reg_data
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.ev_ctrl:
+    mov cl, REG_RAX
+    mov rdx, G_EV_CTRL
+    call emit_mov_reg_data
+    mov dword [last_expr_type], VAL_BOOL
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.ev_shift:
+    mov cl, REG_RAX
+    mov rdx, G_EV_SHIFT
+    call emit_mov_reg_data
+    mov dword [last_expr_type], VAL_BOOL
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.ev_alt:
+    mov cl, REG_RAX
+    mov rdx, G_EV_ALT
+    call emit_mov_reg_data
+    mov dword [last_expr_type], VAL_BOOL
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.ev_width:
+    mov cl, REG_RAX
+    mov rdx, G_EV_W
+    call emit_mov_reg_data
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.ev_height:
+    mov cl, REG_RAX
+    mov rdx, G_EV_H
+    call emit_mov_reg_data
+    mov dword [last_expr_type], VAL_INT
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.ev_file:
+    mov cl, REG_RAX
+    mov rdx, G_EV_FILE
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    push rax
+    mov cl, REG_RAX
+    mov rdx, [off_s_empty]
+    call emit_lea_rdata
+    pop rcx
+    call patch_rel32_here
+    mov dword [last_expr_type], VAL_STR
+    mov dword [last_expr_nullable], 0
+    jmp .done
+
+.ev_prevent:
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RAX
+    mov rdx, 1
+    call emit_mov_reg_imm64
+    mov rcx, G_EV_PREVENT
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov dword [last_expr_type], VAL_INT
     mov dword [last_expr_nullable], 0
     jmp .done
 
@@ -4686,6 +4800,8 @@ parse_stmt:
     jnz .fb_do_expr
     ident_is r12, r13, js_db
     jnz .fb_do_expr
+    ident_is r12, r13, js_event
+    jnz .fb_do_expr
     ; Namespaced module statement call (e.g. math.logIt(...))
     mov rsi, r12
     mov rcx, r13
@@ -5439,11 +5555,13 @@ parse_stmt:
     call patch_rel32_here
     jmp .done
 
-; return [expr]; (E0307 if used outside function!)
+; return [expr]; (E0307 if used outside function or onclose!)
 .stmt_ret:
     mov r14d, [rax + TOK.src_off]
     call advance_tok
     cmp qword [cur_fn_ptr], 0
+    jne .ret_in_fn
+    cmp dword [in_close_handler], 0
     jne .ret_in_fn
     call diag_reset_req
     mov dword [diag_req_sev], 1
@@ -5508,6 +5626,10 @@ parse_stmt:
 .ret_void:
     mov cl, REG_RAX
     xor rdx, rdx
+    cmp dword [in_close_handler], 0
+    je .ret_void_emit
+    mov rdx, 1
+.ret_void_emit:
     call emit_mov_reg_imm64
 .ret_emit:
     call skip_semi
@@ -5967,6 +6089,78 @@ compile_inline_handler:
     pop rbx
     ret
 
+; Compile vetoable <window onclose="..."> handler -> eax = text_off
+; Returns RAX=0 to veto close, RAX=1 to allow close.
+; Supports: onclose="return false;", onclose="canClose()" (bool),
+; onclose="if (dirty) event.preventDefault();", and void onclose="saveState()".
+compile_inline_handler_close:
+    push rbx
+    push r12
+    push r13
+    call lex_js_range
+    mov eax, dword [text_len]
+    push rax                    ; save handler start offset
+    inc dword [next_scope_id]
+    mov eax, [next_scope_id]
+    mov [cur_scope], eax
+    mov dword [cur_local_off], 0
+    mov dword [temp_depth], 0
+    mov qword [cur_fn_ptr], 0
+    mov dword [in_close_handler], 1
+    xor r12d, r12d              ; statement count
+    xor r13d, r13d              ; first statement token type
+
+    mov ecx, 0x280
+    call emit_prologue
+    call emit_zero_locals
+.hc_lp:
+    call skip_semi
+    call peek_type
+    cmp eax, TOK_EOF
+    je .hc_done
+    test r12d, r12d
+    jnz .hc_not_first
+    mov r13d, eax
+.hc_not_first:
+    inc r12d
+    call parse_stmt
+    jmp .hc_lp
+.hc_done:
+    ; Keep RAX if single bare boolean expression (e.g. confirm(...) or canClose(): bool)
+    cmp r12d, 1
+    jne .hc_allow
+    cmp dword [last_expr_type], VAL_BOOL
+    jne .hc_allow
+    cmp r13d, KW_IF
+    je .hc_allow
+    cmp r13d, KW_WHILE
+    je .hc_allow
+    cmp r13d, KW_FOR
+    je .hc_allow
+    cmp r13d, KW_LET
+    je .hc_allow
+    cmp r13d, KW_VAR
+    je .hc_allow
+    cmp r13d, KW_CONST
+    je .hc_allow
+    cmp r13d, KW_RETURN
+    je .hc_allow
+    jmp .hc_epi
+.hc_allow:
+    mov cl, REG_RAX
+    mov rdx, 1
+    call emit_mov_reg_imm64
+.hc_epi:
+    call emit_epilogue
+    mov dword [in_close_handler], 0
+    mov dword [cur_scope], 0
+    mov dword [temp_depth], 0
+    pop rax
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
 ; ----------------------------------------------------------------------------
 ; compile_js_and_glue() : Phases 2, 3, and 4
 ;   Phase 2: Compile all <script> slices into RT_TOPLEVEL_INIT + functions
@@ -6101,7 +6295,7 @@ compile_js_and_glue:
     jmp .te_lp
 .te_done:
 
-    ; 3d. <window onload="..."> handler
+    ; 3d. <window onload="..."> & lifecycle/event handlers
     mov dword [win_init_off], 0
     mov rsi, [win_onload_ptr]
     mov rcx, [win_onload_len]
@@ -6112,7 +6306,97 @@ compile_js_and_glue:
     mov [win_init_off], eax
 .onload_done:
 
-    ; 3e. <daemon ontick="..."> / <service ontick="..."> handler -> RT_DAEMON_TICK
+    mov dword [win_close_fn_off], 0
+    mov rsi, [win_close_ptr]
+    mov rcx, [win_close_len]
+    test rcx, rcx
+    jz .onclose_done
+    mov edx, [win_close_off]
+    call compile_inline_handler_close
+    mov [win_close_fn_off], eax
+.onclose_done:
+
+    mov dword [win_unload_fn_off], 0
+    mov rsi, [win_unload_ptr]
+    mov rcx, [win_unload_len]
+    test rcx, rcx
+    jz .onunload_done
+    mov edx, [win_unload_off]
+    call compile_inline_handler
+    mov [win_unload_fn_off], eax
+.onunload_done:
+
+    mov dword [win_resize_fn_off], 0
+    mov rsi, [win_resize_ptr]
+    mov rcx, [win_resize_len]
+    test rcx, rcx
+    jz .onresize_done
+    mov edx, [win_resize_off]
+    call compile_inline_handler
+    mov [win_resize_fn_off], eax
+.onresize_done:
+
+    mov dword [win_keydown_fn_off], 0
+    mov rsi, [win_keydown_ptr]
+    mov rcx, [win_keydown_len]
+    test rcx, rcx
+    jz .onkeydown_done
+    mov edx, [win_keydown_off]
+    call compile_inline_handler
+    mov [win_keydown_fn_off], eax
+.onkeydown_done:
+
+    mov dword [win_focus_fn_off], 0
+    mov rsi, [win_focus_ptr]
+    mov rcx, [win_focus_len]
+    test rcx, rcx
+    jz .onfocus_done
+    mov edx, [win_focus_off]
+    call compile_inline_handler
+    mov [win_focus_fn_off], eax
+.onfocus_done:
+
+    mov dword [win_blur_fn_off], 0
+    mov rsi, [win_blur_ptr]
+    mov rcx, [win_blur_len]
+    test rcx, rcx
+    jz .onblur_done
+    mov edx, [win_blur_off]
+    call compile_inline_handler
+    mov [win_blur_fn_off], eax
+.onblur_done:
+
+    mov dword [win_drop_fn_off], 0
+    mov rsi, [win_drop_ptr]
+    mov rcx, [win_drop_len]
+    test rcx, rcx
+    jz .ondrop_done
+    mov edx, [win_drop_off]
+    call compile_inline_handler
+    mov [win_drop_fn_off], eax
+.ondrop_done:
+
+    ; 3e. <daemon onstart/ontick/onstop="..."> / <service ...> handlers
+    mov dword [daemon_start_fn_off], 0
+    mov rsi, [daemon_start_ptr]
+    mov rcx, [daemon_start_len]
+    test rcx, rcx
+    jz .dstart_done
+    mov edx, [daemon_start_off]
+    call compile_inline_handler
+    mov [daemon_start_fn_off], eax
+.dstart_done:
+
+    mov dword [daemon_stop_fn_off], 0
+    mov rsi, [daemon_stop_ptr]
+    mov rcx, [daemon_stop_len]
+    test rcx, rcx
+    jz .dstop_done
+    mov edx, [daemon_stop_off]
+    call compile_inline_handler
+    mov [daemon_stop_fn_off], eax
+.dstop_done:
+
     mov dword [daemon_tick_off], 0
     mov rsi, [daemon_ev_ptr]
     mov rcx, [daemon_ev_len]
@@ -6795,6 +7079,13 @@ js_version       db 'version', 0
 js_setVersion    db 'setVersion', 0
 js_getText       db 'getText', 0
 js_getInt        db 'getInt', 0
+js_event         db 'event', 0
+js_key           db 'key', 0
+js_ctrl          db 'ctrl', 0
+js_shift         db 'shift', 0
+js_alt           db 'alt', 0
+js_file          db 'file', 0
+js_preventDefault db 'preventDefault', 0
 
 ty_int           db 'int', 0
 ty_number        db 'number', 0

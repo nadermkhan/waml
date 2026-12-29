@@ -1,0 +1,26 @@
+<daemon name="WamlDaemonLifecycleTest" interval=10
+        onstart="onStart()"
+        ontick="onTick()"
+        onstop="onStop()" />
+
+<script>
+let tickCount: int = 0;
+let logTrace: string = "";
+
+function onStart() {
+    logTrace = "START";
+}
+
+function onTick() {
+    tickCount = tickCount + 1;
+    logTrace = logTrace + "|TICK" + tickCount;
+    if (tickCount >= 2) {
+        daemon.stop();
+    }
+}
+
+function onStop() {
+    logTrace = logTrace + "|STOP";
+    writeFile("_waml_daemon_lifecycle_e2e.txt", logTrace);
+}
+</script>

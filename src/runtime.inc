@@ -1341,6 +1341,19 @@ emit_runtime_code:
     mov rcx, RT_START_TIMERS
     call emit_call_rt
 
+    ; Enable Explorer drag-and-drop ONLY when <window ondrop="..."> is present
+    cmp dword [win_drop_fn_off], 0
+    je .cmw_no_drop
+    mov cl, REG_RCX
+    mov rdx, G_HWND
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    mov rdx, 1
+    call emit_mov_reg_imm64
+    mov rcx, IMP_DragAcceptFiles
+    call emit_call_iat
+.cmw_no_drop:
+
     mov cl, REG_RCX
     mov rdx, G_HWND
     call emit_mov_reg_data
@@ -1912,11 +1925,13 @@ emit_runtime_code:
 
     ; ========================================================================
     ; 8. RT_WNDPROC(rcx=hwnd, edx=msg, r8=wParam, r9=lParam)
-    ; Handles WM_COMMAND, WM_NOTIFY, WM_HSCROLL, WM_SIZE, WM_TIMER, WM_DPICHANGED, WM_DESTROY
+    ; Handles WM_COMMAND, WM_NOTIFY, WM_HSCROLL, WM_SIZE, WM_KEYDOWN,
+    ; WM_SETFOCUS, WM_KILLFOCUS, WM_DROPFILES, WM_TIMER, WM_DPICHANGED,
+    ; WM_CLOSE, and WM_DESTROY (with conditional zero-bloat emission)
     ; ========================================================================
     mov rcx, RT_WNDPROC
     call set_rt_entry
-    mov ecx, 0x60
+    mov ecx, 0x80
     call emit_prologue
 
     mov ecx, 8
@@ -2035,12 +2050,306 @@ emit_runtime_code:
     call emit_call_iat
     mov rcx, r13
     call patch_rel32_here
+    cmp dword [win_resize_fn_off], 0
+    je .wp_size_ret
+    ; Populate event.width = LOWORD(lParam), event.height = HIWORD(lParam)
+    mov cl, REG_RAX
+    mov edx, 32
+    call emit_mov_reg_rbp
+    mov al, 0x0F
+    call emit_b
+    mov ax, 0xC0B7              ; movzx eax, ax
+    call emit_w
+    mov rcx, G_EV_W
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+    mov cl, REG_RAX
+    mov edx, 32
+    call emit_mov_reg_rbp
+    mov ax, 0xE8C1              ; shr eax, 16
+    call emit_w
+    mov al, 16
+    call emit_b
+    mov al, 0x0F
+    call emit_b
+    mov ax, 0xC0B7              ; movzx eax, ax
+    call emit_w
+    mov rcx, G_EV_H
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+    mov ecx, [win_resize_fn_off]
+    call emit_call_text_off
+.wp_size_ret:
     mov cl, REG_RAX
     xor rdx, rdx
     call emit_mov_reg_imm64
     call emit_epilogue
     mov rcx, r12
     call patch_rel32_here
+
+    ; WM_KEYDOWN (0x0100) -> only emitted when <window onkeydown="..."> is declared
+    cmp dword [win_keydown_fn_off], 0
+    je .wp_skip_keydown
+    mov cl, REG_RDX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov ax, 0xFA81
+    call emit_w
+    mov eax, 0x0100
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RAX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov rcx, G_EV_KEY
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+    ; event.ctrl = (GetKeyState(VK_CONTROL=0x11) >> 15) & 1
+    mov cl, REG_RCX
+    mov rdx, 0x11
+    call emit_mov_reg_imm64
+    mov rcx, IMP_GetKeyState
+    call emit_call_iat
+    mov al, 0x0F
+    call emit_b
+    mov ax, 0xC0B7
+    call emit_w
+    mov ax, 0xE8C1
+    call emit_w
+    mov al, 15
+    call emit_b
+    mov rcx, G_EV_CTRL
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+    ; event.shift = (GetKeyState(VK_SHIFT=0x10) >> 15) & 1
+    mov cl, REG_RCX
+    mov rdx, 0x10
+    call emit_mov_reg_imm64
+    mov rcx, IMP_GetKeyState
+    call emit_call_iat
+    mov al, 0x0F
+    call emit_b
+    mov ax, 0xC0B7
+    call emit_w
+    mov ax, 0xE8C1
+    call emit_w
+    mov al, 15
+    call emit_b
+    mov rcx, G_EV_SHIFT
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+    ; event.alt = (GetKeyState(VK_MENU=0x12) >> 15) & 1
+    mov cl, REG_RCX
+    mov rdx, 0x12
+    call emit_mov_reg_imm64
+    mov rcx, IMP_GetKeyState
+    call emit_call_iat
+    mov al, 0x0F
+    call emit_b
+    mov ax, 0xC0B7
+    call emit_w
+    mov ax, 0xE8C1
+    call emit_w
+    mov al, 15
+    call emit_b
+    mov rcx, G_EV_ALT
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+    mov ecx, [win_keydown_fn_off]
+    call emit_call_text_off
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    call emit_epilogue
+    mov rcx, r12
+    call patch_rel32_here
+.wp_skip_keydown:
+
+    ; WM_SETFOCUS (0x0007) -> only emitted when <window onfocus="..."> is declared
+    cmp dword [win_focus_fn_off], 0
+    je .wp_skip_focus
+    mov cl, REG_RDX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov ax, 0xFA81
+    call emit_w
+    mov eax, 0x0007
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov ecx, [win_focus_fn_off]
+    call emit_call_text_off
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    call emit_epilogue
+    mov rcx, r12
+    call patch_rel32_here
+.wp_skip_focus:
+
+    ; WM_KILLFOCUS (0x0008) -> only emitted when <window onblur="..."> is declared
+    cmp dword [win_blur_fn_off], 0
+    je .wp_skip_blur
+    mov cl, REG_RDX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov ax, 0xFA81
+    call emit_w
+    mov eax, 0x0008
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov ecx, [win_blur_fn_off]
+    call emit_call_text_off
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    call emit_epilogue
+    mov rcx, r12
+    call patch_rel32_here
+.wp_skip_blur:
+
+    ; WM_DROPFILES (0x0233) -> only emitted when <window ondrop="..."> is declared
+    cmp dword [win_drop_fn_off], 0
+    je .wp_skip_drop
+    mov cl, REG_RDX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov ax, 0xFA81
+    call emit_w
+    mov eax, 0x0233
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    ; Query UTF-16 length of first dropped file: DragQueryFileW(hDrop, 0, 0, 0)
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_DragQueryFileW
+    call emit_call_iat
+    mov ax, 0xC089              ; mov eax, eax (zero-extend)
+    call emit_w
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r13, rax                ; no file -> DragFinish only
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xC0FF              ; inc rax (chars + NUL)
+    call emit_w
+    mov ecx, 40
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-40] = len + 1
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xE0D1              ; shl rax, 1 (bytes)
+    call emit_w
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov rdx, G_HEAP
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_HeapAlloc
+    call emit_call_iat
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r14, rax                ; OOM -> DragFinish only
+    mov ecx, 48
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-48] = wbuf
+    ; DragQueryFileW(hDrop, 0, wbuf, len + 1)
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    mov edx, 48
+    call emit_mov_reg_rbp
+    mov cl, REG_R9
+    mov edx, 40
+    call emit_mov_reg_rbp
+    mov rcx, IMP_DragQueryFileW
+    call emit_call_iat
+    ; Convert UTF-16LE -> UTF-8 & heap-duplicate into G_EV_FILE
+    mov cl, REG_RCX
+    mov edx, 48
+    call emit_mov_reg_rbp
+    mov rcx, RT_WIDE_TO_UTF8
+    call emit_call_rt
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_STR_DUP
+    call emit_call_rt
+    mov ecx, 56
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-56] = new utf8 dup
+    mov cl, REG_RCX
+    mov edx, 48
+    call emit_mov_reg_rbp
+    mov rcx, RT_STR_FREE
+    call emit_call_rt
+    mov cl, REG_RCX
+    mov rdx, G_EV_FILE
+    call emit_mov_reg_data
+    mov rcx, RT_STR_FREE
+    call emit_call_rt
+    mov cl, REG_RAX
+    mov edx, 56
+    call emit_mov_reg_rbp
+    mov rcx, G_EV_FILE
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+    ; Release HDROP before calling user handler
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov rcx, IMP_DragFinish
+    call emit_call_iat
+    mov ecx, [win_drop_fn_off]
+    call emit_call_text_off
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    call emit_epilogue
+    ; Empty/OOM fallback: still call DragFinish(hDrop)
+    mov rcx, r13
+    call patch_rel32_here
+    mov rcx, r14
+    call patch_rel32_here
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov rcx, IMP_DragFinish
+    call emit_call_iat
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    call emit_epilogue
+    mov rcx, r12
+    call patch_rel32_here
+.wp_skip_drop:
 
     ; WM_TIMER (0x0113)
     mov cl, REG_RDX
@@ -2094,7 +2403,56 @@ emit_runtime_code:
     mov rcx, r12
     call patch_rel32_here
 
-    ; WM_DESTROY (0x0002)
+    ; WM_CLOSE (0x0010) -> vetoable close lifecycle hook (event.preventDefault() or return false)
+    cmp dword [win_close_fn_off], 0
+    je .wp_skip_close
+    mov cl, REG_RDX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov ax, 0xFA81
+    call emit_w
+    mov eax, 0x0010
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, G_EV_PREVENT
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+    mov ecx, [win_close_fn_off]
+    call emit_call_text_off
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r13, rax                ; veto when onclose returns false (0)
+    mov cl, REG_RAX
+    mov rdx, G_EV_PREVENT
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r14, rax                ; veto when event.preventDefault() was called
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov rcx, IMP_DestroyWindow
+    call emit_call_iat
+    mov rcx, r13
+    call patch_rel32_here
+    mov rcx, r14
+    call patch_rel32_here
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    call emit_epilogue
+    mov rcx, r12
+    call patch_rel32_here
+.wp_skip_close:
+
+    ; WM_DESTROY (0x0002) -> kill all active timers first (Harel 1987), then onunload, then PostQuitMessage
     mov cl, REG_RDX
     mov edx, 16
     call emit_mov_reg_rbp
@@ -2105,6 +2463,28 @@ emit_runtime_code:
     mov cl, CC_NE
     call emit_jcc_placeholder
     mov r12, rax
+    xor r13, r13
+.wp_kill_tmr_lp:
+    cmp r13, [timer_count]
+    jae .wp_kill_tmr_done
+    imul rbx, r13, TMR_SIZE
+    add rbx, [timer_table]
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    movsxd rdx, dword [rbx + TMR.id]
+    call emit_mov_reg_imm64
+    mov rcx, IMP_KillTimer
+    call emit_call_iat
+    inc r13
+    jmp .wp_kill_tmr_lp
+.wp_kill_tmr_done:
+    cmp dword [win_unload_fn_off], 0
+    je .wp_skip_unload
+    mov ecx, [win_unload_fn_off]
+    call emit_call_text_off
+.wp_skip_unload:
     mov cl, REG_RCX
     xor rdx, rdx
     call emit_mov_reg_imm64
@@ -6241,12 +6621,18 @@ emit_runtime_code:
 
     ; Optional declarative tray="Tooltip" on <daemon>
     cmp qword [daemon_tray_off], 0
-    je .dr_loop_start
+    je .dr_start_hook
     mov cl, REG_RCX
     mov rdx, [daemon_tray_off]
     call emit_lea_rdata
     mov rcx, RT_DAEMON_TRAY_ADD
     call emit_call_rt
+
+.dr_start_hook:
+    cmp dword [daemon_start_fn_off], 0
+    je .dr_loop_start
+    mov ecx, [daemon_start_fn_off]
+    call emit_call_text_off
 
 .dr_loop_start:
     mov r12, [text_len]         ; outer tick loop
@@ -6340,6 +6726,13 @@ emit_runtime_code:
     call patch_rel32_here
     mov rcx, r14
     call patch_rel32_here
+
+    ; Invoke <daemon onstop="..."> / <service onstop="..."> cleanly before teardown
+    cmp dword [daemon_stop_fn_off], 0
+    je .dr_skip_stop_hook
+    mov ecx, [daemon_stop_fn_off]
+    call emit_call_text_off
+.dr_skip_stop_hook:
 
     ; Cleanup tray icon if active
     mov cl, REG_RAX

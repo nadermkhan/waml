@@ -317,49 +317,53 @@ IMP_SetMenu              = 59
 IMP_GetScrollPos         = 60
 IMP_SetScrollPos         = 61
 IMP_SetScrollRange       = 62
+IMP_GetKeyState          = 63
 
-; gdi32.dll (63..67)
-IMP_CreateFontA          = 63
-IMP_DeleteObject         = 64
-IMP_GetDeviceCaps        = 65
-IMP_SetBkMode            = 66
-IMP_GetStockObject       = 67
+; gdi32.dll (64..68)
+IMP_CreateFontA          = 64
+IMP_DeleteObject         = 65
+IMP_GetDeviceCaps        = 66
+IMP_SetBkMode            = 67
+IMP_GetStockObject       = 68
 
-; comctl32.dll (68)
-IMP_InitCommonControlsEx = 68
+; comctl32.dll (69)
+IMP_InitCommonControlsEx = 69
 
-; shell32.dll (69..73)
-IMP_ShellExecuteW        = 69
-IMP_SHBrowseForFolderA   = 70
-IMP_SHGetPathFromIDListA = 71
-IMP_ShellAboutW          = 72
-IMP_Shell_NotifyIconA    = 73
+; shell32.dll (70..77)
+IMP_ShellExecuteW        = 70
+IMP_SHBrowseForFolderA   = 71
+IMP_SHGetPathFromIDListA = 72
+IMP_ShellAboutW          = 73
+IMP_Shell_NotifyIconA    = 74
+IMP_DragAcceptFiles      = 75
+IMP_DragQueryFileW       = 76
+IMP_DragFinish           = 77
 
-; comdlg32.dll (74..78)
-IMP_GetOpenFileNameA     = 74
-IMP_GetSaveFileNameA     = 75
-IMP_ChooseColorA         = 76
-IMP_ChooseFontA          = 77
-IMP_PrintDlgA            = 78
+; comdlg32.dll (78..82)
+IMP_GetOpenFileNameA     = 78
+IMP_GetSaveFileNameA     = 79
+IMP_ChooseColorA         = 80
+IMP_ChooseFontA          = 81
+IMP_PrintDlgA            = 82
 
-; ole32.dll (79)
-IMP_CoTaskMemFree        = 79
+; ole32.dll (83)
+IMP_CoTaskMemFree        = 83
 
-; advapi32.dll (80..89) - UAC Token Inspection & Windows Service Control Manager (SCM)
-IMP_OpenProcessToken            = 80
-IMP_GetTokenInformation         = 81
-IMP_StartServiceCtrlDispatcherA = 82
-IMP_RegisterServiceCtrlHandlerA = 83
-IMP_SetServiceStatus            = 84
-IMP_OpenSCManagerA              = 85
-IMP_CreateServiceA              = 86
-IMP_OpenServiceA                = 87
-IMP_DeleteService               = 88
-IMP_CloseServiceHandle          = 89
+; advapi32.dll (84..93) - UAC Token Inspection & Windows Service Control Manager (SCM)
+IMP_OpenProcessToken            = 84
+IMP_GetTokenInformation         = 85
+IMP_StartServiceCtrlDispatcherA = 86
+IMP_RegisterServiceCtrlHandlerA = 87
+IMP_SetServiceStatus            = 88
+IMP_OpenSCManagerA              = 89
+IMP_CreateServiceA              = 90
+IMP_OpenServiceA                = 91
+IMP_DeleteService               = 92
+IMP_CloseServiceHandle          = 93
 
-IMP_COUNT                = 90
+IMP_COUNT                = 94
 PE_DLL_COUNT             = 8
-PE_IAT_QWORDS            = IMP_COUNT + PE_DLL_COUNT  ; 98 qwords = 784 bytes
+PE_IAT_QWORDS            = IMP_COUNT + PE_DLL_COUNT  ; 102 qwords = 816 bytes
 
 ; Runtime helper table indices (RT_*)
 RT_START                 = 0
@@ -532,7 +536,15 @@ G_DB_FN_LAST_ID          = 74128        ; sqlite3_last_insert_rowid
 G_DB_FN_CHANGES          = 74136        ; sqlite3_changes
 G_DB_FN_ERRMSG           = 74144        ; sqlite3_errmsg
 G_DB_STMT_TMP            = 74152        ; temp dq for out ptr (open/prepare)
-G_VARS_BASE              = 74168        ; dynamic user globals start here
+G_EV_KEY                 = 74168        ; WM_KEYDOWN virtual-key code (event.key)
+G_EV_CTRL                = 74176        ; WM_KEYDOWN Ctrl state 0/1 (event.ctrl)
+G_EV_SHIFT               = 74184        ; WM_KEYDOWN Shift state 0/1 (event.shift)
+G_EV_ALT                 = 74192        ; WM_KEYDOWN Alt state 0/1 (event.alt)
+G_EV_W                   = 74200        ; WM_SIZE client width (event.width)
+G_EV_H                   = 74208        ; WM_SIZE client height (event.height)
+G_EV_FILE                = 74216        ; WM_DROPFILES UTF-8 file path (event.file)
+G_EV_PREVENT             = 74224        ; WM_CLOSE veto flag 0/1 (event.preventDefault())
+G_VARS_BASE              = 74232        ; dynamic user globals start here
 
 ; Target ControlMeta entry (32 bytes each in G_CTRL_TABLE)
 CMETA_SIZE               = 32

@@ -42,6 +42,12 @@ Get-ChildItem examples\*.waml | Where-Object { $_.BaseName -notlike '*_mod' } | 
     if ($LASTEXITCODE -ne 0) { throw "waml compilation failed for $($_.Name)" }
 }
 
+Write-Host "==> Running pure FASM x86-64 assembly unit tests..." -ForegroundColor Cyan
+& $FasmPath tests\unit_lifecycle_test.asm build\unit_lifecycle_test.exe
+if ($LASTEXITCODE -ne 0) { throw "FASM assembly failed for tests/unit_lifecycle_test.asm" }
+& .\build\unit_lifecycle_test.exe
+if ($LASTEXITCODE -ne 0) { throw "Pure FASM assembly unit test suite failed with exit code $LASTEXITCODE" }
+
 Write-Host "==> Running native CLI verification suites..." -ForegroundColor Cyan
 foreach ($suite in @('cli_test.exe', 'v2_test.exe', 'ffi_test.exe', 'unicode_ns_test.exe', 'db_test.exe', 'regression_test.exe')) {
     & (Join-Path build $suite)
@@ -56,6 +62,26 @@ if ($proc.ExitCode -ne 0) {
     throw "notepad_12kb_test.exe failed (exit=$($proc.ExitCode)): $detail"
 }
 Write-Host "[PASS] Win32 EDIT >10KB UTF-8 roundtrip: $(Get-Content _waml_gui_12kb_ok.txt -Raw)"
+
+Write-Host "==> Running Win32 Window Lifecycle & Events E2E test (lifecycle_test.exe)..." -ForegroundColor Cyan
+Remove-Item -ErrorAction SilentlyContinue _waml_lifecycle_e2e.txt
+$procLc = Start-Process -FilePath (Resolve-Path build\lifecycle_test.exe) -PassThru -Wait
+$expectedLc = 'LOAD|RESIZE:640x480|KEY:116|FOCUS|BLUR|DROP:C:\waml\drop_e2e.txt|CLOSE1:VETO_PREVENT|ALIVE1|CLOSE2:VETO_BOOL|ALIVE2|CLOSE3:ALLOW|UNLOAD:T0'
+$actualLc = if (Test-Path _waml_lifecycle_e2e.txt) { (Get-Content _waml_lifecycle_e2e.txt -Raw).Trim() } else { '<missing>' }
+if ($procLc.ExitCode -ne 0 -or $actualLc -ne $expectedLc) {
+    throw "lifecycle_test.exe failed (exit=$($procLc.ExitCode))`n  expected: $expectedLc`n  actual:   $actualLc"
+}
+Write-Host "[PASS] Win32 Window Lifecycle & Events E2E: $actualLc"
+
+Write-Host "==> Running Daemon Lifecycle E2E test (daemon_lifecycle_test.exe)..." -ForegroundColor Cyan
+Remove-Item -ErrorAction SilentlyContinue _waml_daemon_lifecycle_e2e.txt
+$procDm = Start-Process -FilePath (Resolve-Path build\daemon_lifecycle_test.exe) -PassThru -Wait
+$expectedDm = 'START|TICK1|TICK2|STOP'
+$actualDm = if (Test-Path _waml_daemon_lifecycle_e2e.txt) { (Get-Content _waml_daemon_lifecycle_e2e.txt -Raw).Trim() } else { '<missing>' }
+if ($procDm.ExitCode -ne 0 -or $actualDm -ne $expectedDm) {
+    throw "daemon_lifecycle_test.exe failed (exit=$($procDm.ExitCode))`n  expected: $expectedDm`n  actual:   $actualDm"
+}
+Write-Host "[PASS] Daemon Lifecycle E2E (onstart -> ontick -> onstop): $actualDm"
 
 Write-Host "==> Running compiler CLI & diagnostic regression checks..." -ForegroundColor Cyan
 # 1. Unknown flag after input file must fail and NOT create a file named '--chek'
@@ -91,7 +117,20 @@ if ($LASTEXITCODE -eq 0 -or $modDiag -notmatch '_neg_bad_mod\.waml:3:') {
 }
 Write-Host "[PASS] Imported module error reports exact module filename & line (_neg_bad_mod.waml:3)"
 
-Remove-Item -ErrorAction SilentlyContinue _waml_tmp_test.txt, _waml_big_test.txt, _waml_*_test.txt, _waml_gui_12kb_ok.txt
+# 5. Inline onclose idioms (`return false;` and void handler) compile cleanly under --Werror
+Set-Content -Encoding UTF8 _neg_close_inline.waml "<window title=`"T`" onclose=`"return false;`"></window>"
+& .\waml.exe --no-color --check --Werror _neg_close_inline.waml | Out-Null
+$rc1 = $LASTEXITCODE
+Set-Content -Encoding UTF8 _neg_close_void.waml "<window title=`"T`" onclose=`"cleanup()`"></window>`n<script>function cleanup() { beep(); }</script>"
+& .\waml.exe --no-color --check --Werror _neg_close_void.waml | Out-Null
+$rc2 = $LASTEXITCODE
+Remove-Item -ErrorAction SilentlyContinue _neg_close_inline.waml, _neg_close_void.waml
+if ($rc1 -ne 0 -or $rc2 -ne 0) {
+    throw "Expected inline onclose idioms to compile cleanly under --Werror (rc1=$rc1, rc2=$rc2)"
+}
+Write-Host "[PASS] Inline onclose idioms ('return false;' and void call) verified under --Werror"
+
+Remove-Item -ErrorAction SilentlyContinue _waml_tmp_test.txt, _waml_big_test.txt, _waml_*_test.txt, _waml_gui_12kb_ok.txt, _waml_lifecycle_e2e.txt, _waml_daemon_lifecycle_e2e.txt
 
 Write-Host "==> Build & full verification succeeded!" -ForegroundColor Green
 exit 0

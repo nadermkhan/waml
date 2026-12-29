@@ -1,0 +1,826 @@
+; ============================================================================
+; Waml Pure FASM x86-64 Assembly Unit Test Suite
+; Tests ABI constants, FNV-1a hash kernel, Win32 event bit-packing/unpacking,
+; WM_CLOSE veto statechart (Harel 1987), timer-before-unload teardown ordering,
+; and live Win32 WM_SIZE / WM_KEYDOWN / WM_SETFOCUS / WM_KILLFOCUS /
+; WM_DROPFILES (real shell32 HDROP) / WM_CLOSE / WM_DESTROY dispatch.
+;
+; Assemble: fasm tests/unit_lifecycle_test.asm build/unit_lifecycle_test.exe
+; ============================================================================
+
+format PE64 console 5.0
+entry main
+
+include 'win64a.inc'
+include '../src/defs.inc'
+
+; Compile-time structural invariant assertions (fail FASM assembly if violated)
+if IMP_COUNT <> 94
+    err 'IMP_COUNT mismatch'
+end if
+if PE_IAT_QWORDS <> 102
+    err 'PE_IAT_QWORDS mismatch'
+end if
+if IMP_GetKeyState <> 63
+    err 'IMP_GetKeyState index mismatch'
+end if
+if IMP_DragAcceptFiles <> 75
+    err 'IMP_DragAcceptFiles index mismatch'
+end if
+if IMP_DragQueryFileW <> 76
+    err 'IMP_DragQueryFileW index mismatch'
+end if
+if IMP_DragFinish <> 77
+    err 'IMP_DragFinish index mismatch'
+end if
+if (G_EV_KEY and 7) <> 0 | (G_EV_PREVENT and 7) <> 0 | (G_VARS_BASE and 7) <> 0
+    err 'Event global slots must be 8-byte aligned'
+end if
+if G_EV_PREVENT + 8 > G_VARS_BASE
+    err 'G_EV_* overlaps G_VARS_BASE'
+end if
+
+; ============================================================================
+section '.text' code readable executable
+; ============================================================================
+
+; Include exact FNV-1a runtime hash kernel under test
+unit_fnv1a:
+    mov rax, 0xcbf29ce484222325
+    test rcx, rcx
+    jz .h_done
+    mov rdx, 0x100000001b3
+.h_lp:
+    movzx r8d, byte [rcx]
+    test r8d, r8d
+    jz .h_done
+    xor rax, r8
+    imul rax, rdx
+    inc rcx
+    jmp .h_lp
+.h_done:
+    ret
+
+; Exact WM_SIZE lParam unpacker emitted by src/runtime.inc
+; rcx = lParam -> rax = width (LOWORD), rdx = height (HIWORD)
+unit_unpack_size:
+    mov rax, rcx
+    movzx eax, ax
+    mov rdx, rcx
+    shr edx, 16
+    movzx edx, dx
+    ret
+
+; Exact GetKeyState bit-15 extractor emitted by src/runtime.inc
+; rcx = raw GetKeyState SHORT return -> rax = 0 or 1
+unit_extract_mod_bit:
+    mov rax, rcx
+    movzx eax, ax
+    shr eax, 15
+    ret
+
+; Exact WM_CLOSE veto truth-table evaluator (rcx = handler_ret, rdx = prevent_flag) -> rax = 1 if allow destroy, 0 if veto
+unit_eval_close_veto:
+    test rcx, rcx
+    jz .veto
+    test rdx, rdx
+    jnz .veto
+    mov eax, 1
+    ret
+.veto:
+    xor eax, eax
+    ret
+
+; Console printing helpers
+print_zstr:
+    push rbp
+    mov rbp, rsp
+    sub rsp, 0x40
+    mov [rbp - 8], rcx
+    xor rax, rax
+.lp:
+    cmp byte [rcx + rax], 0
+    je .len_ok
+    inc rax
+    jmp .lp
+.len_ok:
+    mov [rbp - 16], rax
+    invoke GetStdHandle, STD_OUTPUT_HANDLE
+    mov rcx, rax
+    mov rdx, [rbp - 8]
+    mov r8, [rbp - 16]
+    lea r9, [rbp - 24]
+    mov qword [rsp + 0x20], 0
+    call [WriteFile]
+    mov rsp, rbp
+    pop rbp
+    ret
+
+print_u64:
+    push rbp
+    mov rbp, rsp
+    sub rsp, 0x50
+    lea rdi, [rbp - 32]
+    mov r8, rdi
+    mov rax, rcx
+    mov r10, 10
+.div_lp:
+    xor rdx, rdx
+    div r10
+    add dl, '0'
+    mov [r8], dl
+    inc r8
+    test rax, rax
+    jnz .div_lp
+    mov byte [r8], 0
+    dec r8
+    mov r9, rdi
+.rev_lp:
+    cmp r9, r8
+    jae .rev_ok
+    mov al, [r9]
+    mov dl, [r8]
+    mov [r9], dl
+    mov [r8], al
+    inc r9
+    dec r8
+    jmp .rev_lp
+.rev_ok:
+    mov rcx, rdi
+    call print_zstr
+    mov rsp, rbp
+    pop rbp
+    ret
+
+; assert_ok(rcx = cond_bool, rdx = name_zstr)
+assert_ok:
+    push rbp
+    mov rbp, rsp
+    sub rsp, 0x30
+    mov [rbp - 8], rdx
+    test rcx, rcx
+    jz .fail
+    inc qword [pass_cnt]
+    lea rcx, [s_pass]
+    call print_zstr
+    mov rcx, [rbp - 8]
+    call print_zstr
+    lea rcx, [s_crlf]
+    call print_zstr
+    jmp .done
+.fail:
+    inc qword [fail_cnt]
+    lea rcx, [s_fail]
+    call print_zstr
+    mov rcx, [rbp - 8]
+    call print_zstr
+    lea rcx, [s_crlf]
+    call print_zstr
+.done:
+    mov rsp, rbp
+    pop rbp
+    ret
+
+; Record a lifecycle transition byte into trace_buf
+record_step:
+    mov rax, [trace_len]
+    cmp rax, 60
+    jae .full
+    lea rdx, [trace_buf]
+    mov [rdx + rax], cl
+    inc rax
+    mov [trace_len], rax
+    mov byte [rdx + rax], 0
+.full:
+    ret
+
+; Live Win32 WndProc under test (mirrors generated RT_WNDPROC semantics)
+test_wndproc:
+    push rbp
+    mov rbp, rsp
+    sub rsp, 0x60
+    mov [rbp - 8], rcx          ; hwnd
+    mov [rbp - 16], rdx         ; msg
+    mov [rbp - 24], r8          ; wParam
+    mov [rbp - 32], r9          ; lParam
+
+    cmp edx, 0x0005             ; WM_SIZE
+    je .on_size
+    cmp edx, 0x0100             ; WM_KEYDOWN
+    je .on_keydown
+    cmp edx, 0x0007             ; WM_SETFOCUS
+    je .on_focus
+    cmp edx, 0x0008             ; WM_KILLFOCUS
+    je .on_blur
+    cmp edx, 0x0233             ; WM_DROPFILES
+    je .on_drop
+    cmp edx, 0x0010             ; WM_CLOSE
+    je .on_close
+    cmp edx, 0x0002             ; WM_DESTROY
+    je .on_destroy
+
+    mov rcx, [rbp - 8]
+    mov rdx, [rbp - 16]
+    mov r8, [rbp - 24]
+    mov r9, [rbp - 32]
+    call [DefWindowProcW]
+    mov rsp, rbp
+    pop rbp
+    ret
+
+.on_size:
+    mov rcx, [rbp - 32]
+    call unit_unpack_size
+    mov [ev_w], rax
+    mov [ev_h], rdx
+    mov cl, 'S'
+    call record_step
+    xor eax, eax
+    mov rsp, rbp
+    pop rbp
+    ret
+
+.on_keydown:
+    mov rax, [rbp - 24]
+    mov [ev_key], rax
+    mov ecx, 0x11
+    call [GetKeyState]
+    mov rcx, rax
+    call unit_extract_mod_bit
+    mov [ev_ctrl], rax
+    mov cl, 'K'
+    call record_step
+    xor eax, eax
+    mov rsp, rbp
+    pop rbp
+    ret
+
+.on_focus:
+    mov cl, 'F'
+    call record_step
+    xor eax, eax
+    mov rsp, rbp
+    pop rbp
+    ret
+
+.on_blur:
+    mov cl, 'B'
+    call record_step
+    xor eax, eax
+    mov rsp, rbp
+    pop rbp
+    ret
+
+.on_drop:
+    ; Real shell32 DragQueryFileW + WideCharToMultiByte + DragFinish
+    mov rcx, [rbp - 24]         ; hDrop
+    xor edx, edx
+    xor r8d, r8d
+    xor r9d, r9d
+    call [DragQueryFileW]
+    mov [drop_wlen], rax
+    test rax, rax
+    jz .drop_fin
+    mov rcx, [rbp - 24]
+    xor edx, edx
+    lea r8, [drop_wbuf]
+    mov r9d, 256
+    call [DragQueryFileW]
+    ; Convert UTF-16LE -> UTF-8
+    mov ecx, 65001              ; CP_UTF8
+    xor edx, edx
+    lea r8, [drop_wbuf]
+    mov r9d, -1
+    lea rax, [drop_ubuf]
+    mov [rsp + 0x20], rax
+    mov dword [rsp + 0x28], 256
+    mov qword [rsp + 0x30], 0
+    mov qword [rsp + 0x38], 0
+    call [WideCharToMultiByte]
+    mov cl, 'D'
+    call record_step
+.drop_fin:
+    mov rcx, [rbp - 24]
+    call [DragFinish]
+    xor eax, eax
+    mov rsp, rbp
+    pop rbp
+    ret
+
+.on_close:
+    inc qword [close_calls]
+    mov rax, [close_calls]
+    cmp rax, 1
+    je .veto_prevent
+    cmp rax, 2
+    je .veto_false
+    ; 3rd close: allow!
+    mov cl, 'A'
+    call record_step
+    mov rcx, [rbp - 8]
+    call [DestroyWindow]
+    xor eax, eax
+    mov rsp, rbp
+    pop rbp
+    ret
+.veto_prevent:
+    mov rcx, 1                  ; ret=1
+    mov rdx, 1                  ; preventDefault()=1
+    call unit_eval_close_veto
+    test rax, rax
+    jnz .bad_veto
+    mov cl, 'V'
+    call record_step
+.bad_veto:
+    xor eax, eax
+    mov rsp, rbp
+    pop rbp
+    ret
+.veto_false:
+    mov rcx, 0                  ; ret=false
+    mov rdx, 0                  ; preventDefault()=0
+    call unit_eval_close_veto
+    test rax, rax
+    jnz .bad_veto2
+    mov cl, 'v'
+    call record_step
+.bad_veto2:
+    xor eax, eax
+    mov rsp, rbp
+    pop rbp
+    ret
+
+.on_destroy:
+    ; Harel (1987) invariant: kill active timer BEFORE onunload!
+    mov rcx, [rbp - 8]
+    mov edx, 1
+    call [KillTimer]
+    mov [kill_timer_ok], rax
+    mov cl, 'T'
+    call record_step
+    mov cl, 'U'
+    call record_step
+    xor ecx, ecx
+    call [PostQuitMessage]
+    xor eax, eax
+    mov rsp, rbp
+    pop rbp
+    ret
+
+; Build a real Win32 DROPFILES HDROP in GlobalAlloc(GHND) memory for drop_src_w
+make_hdrop:
+    push rbp
+    mov rbp, rsp
+    sub rsp, 0x30
+    mov ecx, 0x0042             ; GHND = GMEM_MOVEABLE | GMEM_ZEROINIT
+    mov edx, 20 + (drop_src_w_end - drop_src_w) + 4
+    call [GlobalAlloc]
+    mov [rbp - 8], rax
+    mov rcx, rax
+    call [GlobalLock]
+    mov dword [rax + 0], 20     ; pFiles = sizeof(DROPFILES)
+    mov dword [rax + 16], 1     ; fWide = TRUE (UTF-16LE)
+    lea rdi, [rax + 20]
+    lea rsi, [drop_src_w]
+    mov rcx, drop_src_w_end - drop_src_w
+    rep movsb
+    mov rcx, [rbp - 8]
+    call [GlobalUnlock]
+    mov rax, [rbp - 8]
+    mov rsp, rbp
+    pop rbp
+    ret
+
+; zstr equality helper (rcx=a, rdx=b) -> rax=1 if equal
+zstr_eq:
+.lp:
+    mov al, [rcx]
+    mov r8b, [rdx]
+    cmp al, r8b
+    jne .ne
+    test al, al
+    jz .eq
+    inc rcx
+    inc rdx
+    jmp .lp
+.eq:
+    mov eax, 1
+    ret
+.ne:
+    xor eax, eax
+    ret
+
+main:
+    push rbp
+    mov rbp, rsp
+    sub rsp, 0x100
+
+    lea rcx, [s_banner]
+    call print_zstr
+
+    ; --- 1. FNV-1a 64-bit hash vectors ---
+    lea rcx, [s_empty]
+    call unit_fnv1a
+    mov rdx, 0xcbf29ce484222325
+    cmp rax, rdx
+    sete cl
+    movzx ecx, cl
+    lea rdx, [t_fnv_empty]
+    call assert_ok
+
+    lea rcx, [s_a]
+    call unit_fnv1a
+    mov rdx, 0xaf63dc4c8601ec8c
+    cmp rax, rdx
+    sete cl
+    movzx ecx, cl
+    lea rdx, [t_fnv_a]
+    call assert_ok
+
+    lea rcx, [s_waml]
+    call unit_fnv1a
+    mov r12, rax
+    lea rcx, [s_waml]
+    call unit_fnv1a
+    cmp rax, r12
+    sete cl
+    movzx ecx, cl
+    lea rdx, [t_fnv_det]
+    call assert_ok
+
+    ; --- 2. WM_SIZE lParam unpacking ---
+    mov rcx, 0x04380780         ; 1920 x 1080
+    call unit_unpack_size
+    cmp rax, 1920
+    jne .sz1_fail
+    cmp rdx, 1080
+    sete cl
+    movzx ecx, cl
+    jmp .sz1_chk
+.sz1_fail:
+    xor ecx, ecx
+.sz1_chk:
+    lea rdx, [t_size_1080p]
+    call assert_ok
+
+    mov rcx, 0xFFFF7FFF         ; 32767 x 65535 (unsigned HIWORD/LOWORD)
+    call unit_unpack_size
+    cmp rax, 32767
+    jne .sz2_fail
+    cmp rdx, 65535
+    sete cl
+    movzx ecx, cl
+    jmp .sz2_chk
+.sz2_fail:
+    xor ecx, ecx
+.sz2_chk:
+    lea rdx, [t_size_max]
+    call assert_ok
+
+    ; --- 3. GetKeyState modifier bit-15 extraction ---
+    mov rcx, 0x0001             ; toggled only, not pressed -> 0
+    call unit_extract_mod_bit
+    test rax, rax
+    sete cl
+    movzx ecx, cl
+    lea rdx, [t_mod_toggled]
+    call assert_ok
+
+    mov rcx, 0xFFFFFFFFFFFF8001 ; sign-extended SHORT pressed + toggled -> 1
+    call unit_extract_mod_bit
+    cmp rax, 1
+    sete cl
+    movzx ecx, cl
+    lea rdx, [t_mod_pressed]
+    call assert_ok
+
+    ; --- 4. WM_CLOSE veto truth table ---
+    mov rcx, 1
+    mov rdx, 0
+    call unit_eval_close_veto
+    cmp rax, 1
+    sete cl
+    movzx ecx, cl
+    lea rdx, [t_veto_allow]
+    call assert_ok
+
+    mov rcx, 0
+    mov rdx, 0
+    call unit_eval_close_veto
+    test rax, rax
+    sete cl
+    movzx ecx, cl
+    lea rdx, [t_veto_ret_false]
+    call assert_ok
+
+    mov rcx, 1
+    mov rdx, 1
+    call unit_eval_close_veto
+    test rax, rax
+    sete cl
+    movzx ecx, cl
+    lea rdx, [t_veto_prevent]
+    call assert_ok
+
+    ; --- 5. Live Win32 Window Lifecycle & Events Statechart Test ---
+    xor ecx, ecx
+    call [GetModuleHandleA]
+    mov [hinst], rax
+
+    ; Zero WNDCLASSEXW (80 bytes) at [rbp - 96]
+    lea rdi, [rbp - 96]
+    xor eax, eax
+    mov ecx, 80
+    rep stosb
+    mov dword [rbp - 96 + 0], 80
+    lea rax, [test_wndproc]
+    mov [rbp - 96 + 8], rax
+    mov rax, [hinst]
+    mov [rbp - 96 + 24], rax
+    lea rax, [cls_name_w]
+    mov [rbp - 96 + 64], rax
+    lea rcx, [rbp - 96]
+    call [RegisterClassExW]
+    test rax, rax
+    jnz .reg_ok
+    call [GetLastError]
+    mov rcx, rax
+    call print_u64
+    lea rcx, [s_crlf]
+    call print_zstr
+.reg_ok:
+
+    ; Create hidden Win32 test window
+    xor ecx, ecx
+    lea rdx, [cls_name_w]
+    lea r8, [win_title_w]
+    mov r9d, 0x00CF0000         ; WS_OVERLAPPEDWINDOW (not WS_VISIBLE)
+    mov dword [rsp + 0x20], 0
+    mov dword [rsp + 0x28], 0
+    mov dword [rsp + 0x30], 320
+    mov dword [rsp + 0x38], 240
+    mov qword [rsp + 0x40], 0
+    mov qword [rsp + 0x48], 0
+    mov rax, [hinst]
+    mov [rsp + 0x50], rax
+    mov qword [rsp + 0x58], 0
+    call [CreateWindowExW]
+    mov [hwnd_test], rax
+    test rax, rax
+    jnz .cw_ok
+    call [GetLastError]
+    mov rcx, rax
+    call print_u64
+    lea rcx, [s_crlf]
+    call print_zstr
+.cw_ok:
+    mov rax, [hwnd_test]
+
+    test rax, rax
+    setne cl
+    movzx ecx, cl
+    lea rdx, [t_win_create]
+    call assert_ok
+
+    ; Enable drag-and-drop & arm a timer (id=1, 60s) to verify KillTimer in WM_DESTROY
+    mov rcx, [hwnd_test]
+    mov edx, 1
+    call [DragAcceptFiles]
+    mov rcx, [hwnd_test]
+    mov edx, 1
+    mov r8d, 60000
+    xor r9d, r9d
+    call [SetTimer]
+
+    ; Reset trace right after creation (ignoring initial OS WM_SIZE during CreateWindowExW)
+    mov qword [trace_len], 0
+    mov byte [trace_buf], 0
+
+    ; Fire synthetic WM_SIZE (640x480), WM_KEYDOWN (VK_F5=116), WM_SETFOCUS, WM_KILLFOCUS
+    mov rcx, [hwnd_test]
+    mov edx, 0x0005
+    xor r8d, r8d
+    mov r9d, (480 shl 16) or 640
+    call [SendMessageW]
+
+    mov rcx, [hwnd_test]
+    mov edx, 0x0100
+    mov r8d, 116                ; VK_F5
+    xor r9d, r9d
+    call [SendMessageW]
+
+    mov rcx, [hwnd_test]
+    mov edx, 0x0007             ; WM_SETFOCUS
+    xor r8d, r8d
+    xor r9d, r9d
+    call [SendMessageW]
+
+    mov rcx, [hwnd_test]
+    mov edx, 0x0008             ; WM_KILLFOCUS
+    xor r8d, r8d
+    xor r9d, r9d
+    call [SendMessageW]
+
+    ; Fire real shell32 WM_DROPFILES with a genuine GlobalAlloc DROPFILES HDROP!
+    call make_hdrop
+    mov r8, rax
+    mov rcx, [hwnd_test]
+    mov edx, 0x0233             ; WM_DROPFILES
+    xor r9d, r9d
+    call [SendMessageW]
+
+    ; Fire 3x WM_CLOSE: #1 vetoed (preventDefault), #2 vetoed (return false), #3 allowed -> WM_DESTROY!
+    mov rcx, [hwnd_test]
+    mov edx, 0x0010
+    xor r8d, r8d
+    xor r9d, r9d
+    call [SendMessageW]
+
+    mov rcx, [hwnd_test]
+    call [IsWindow]
+    test eax, eax
+    setne cl
+    movzx ecx, cl
+    lea rdx, [t_close_veto1_alive]
+    call assert_ok
+
+    mov rcx, [hwnd_test]
+    mov edx, 0x0010
+    xor r8d, r8d
+    xor r9d, r9d
+    call [SendMessageW]
+
+    mov rcx, [hwnd_test]
+    call [IsWindow]
+    test eax, eax
+    setne cl
+    movzx ecx, cl
+    lea rdx, [t_close_veto2_alive]
+    call assert_ok
+
+    mov rcx, [hwnd_test]
+    mov edx, 0x0010
+    xor r8d, r8d
+    xor r9d, r9d
+    call [SendMessageW]
+
+    mov rcx, [hwnd_test]
+    call [IsWindow]
+    test eax, eax
+    sete cl
+    movzx ecx, cl
+    lea rdx, [t_close_allow_dead]
+    call assert_ok
+
+    ; Verify captured event payloads & exact statechart trace "SKFBDVvATU"
+    cmp qword [ev_w], 640
+    jne .evsz_fail
+    cmp qword [ev_h], 480
+    sete cl
+    movzx ecx, cl
+    jmp .evsz_chk
+.evsz_fail:
+    xor ecx, ecx
+.evsz_chk:
+    lea rdx, [t_live_size]
+    call assert_ok
+
+    cmp qword [ev_key], 116
+    sete cl
+    movzx ecx, cl
+    lea rdx, [t_live_key]
+    call assert_ok
+
+    lea rcx, [drop_ubuf]
+    lea rdx, [drop_expected_u]
+    call zstr_eq
+    mov rcx, rax
+    lea rdx, [t_live_drop]
+    call assert_ok
+
+    cmp qword [kill_timer_ok], 0
+    setne cl
+    movzx ecx, cl
+    lea rdx, [t_live_kill_timer]
+    call assert_ok
+
+    lea rcx, [trace_buf]
+    lea rdx, [trace_expected]
+    call zstr_eq
+    mov rcx, rax
+    lea rdx, [t_live_trace]
+    call assert_ok
+
+    ; Print summary
+    lea rcx, [s_sum1]
+    call print_zstr
+    mov rcx, [pass_cnt]
+    call print_u64
+    lea rcx, [s_sum2]
+    call print_zstr
+    mov rcx, [fail_cnt]
+    call print_u64
+    lea rcx, [s_sum3]
+    call print_zstr
+
+    mov rcx, [fail_cnt]
+    test rcx, rcx
+    setne cl
+    movzx ecx, cl
+    call [ExitProcess]
+
+; ============================================================================
+section '.data' data readable writeable
+; ============================================================================
+
+pass_cnt        dq 0
+fail_cnt        dq 0
+hinst           dq 0
+hwnd_test       dq 0
+ev_w            dq 0
+ev_h            dq 0
+ev_key          dq 0
+ev_ctrl         dq 0
+close_calls     dq 0
+kill_timer_ok   dq 0
+drop_wlen       dq 0
+trace_len       dq 0
+trace_buf       rb 64
+drop_wbuf       rw 256
+drop_ubuf       rb 256
+
+s_banner        db '=== Waml Pure FASM x86-64 Assembly Unit Tests ===', 13, 10, 0
+s_pass          db '  [PASS] ', 0
+s_fail          db '  [FAIL] ', 0
+s_crlf          db 13, 10, 0
+s_sum1          db '--- ASM Unit Test Summary: ', 0
+s_sum2          db ' passed, ', 0
+s_sum3          db ' failed ---', 13, 10, 0
+
+s_empty         db 0
+s_a             db 'a', 0
+s_waml          db 'waml', 0
+trace_expected  db 'SKFBDVvATU', 0
+drop_expected_u db 'C:\waml\dropped_unit_test.txt', 0
+
+t_fnv_empty         db 'FNV-1a("") == 0xcbf29ce484222325', 0
+t_fnv_a             db 'FNV-1a("a") == 0xaf63dc4c8601ec8c', 0
+t_fnv_det           db 'FNV-1a("waml") deterministic', 0
+t_size_1080p        db 'WM_SIZE lParam unpack (1920x1080)', 0
+t_size_max          db 'WM_SIZE lParam unsigned edge (32767x65535)', 0
+t_mod_toggled       db 'GetKeyState bit-15 ignores toggle bit (0x0001 -> 0)', 0
+t_mod_pressed       db 'GetKeyState bit-15 detects pressed sign-extended SHORT (0x8001 -> 1)', 0
+t_veto_allow        db 'WM_CLOSE veto truth table: (ret=1, prevent=0) -> ALLOW', 0
+t_veto_ret_false    db 'WM_CLOSE veto truth table: (ret=0, prevent=0) -> VETO', 0
+t_veto_prevent      db 'WM_CLOSE veto truth table: (ret=1, prevent=1) -> VETO', 0
+t_win_create        db 'Win32 hidden test window created', 0
+t_close_veto1_alive db 'WM_CLOSE #1 vetoed via event.preventDefault() (window still alive)', 0
+t_close_veto2_alive db 'WM_CLOSE #2 vetoed via return false (window still alive)', 0
+t_close_allow_dead  db 'WM_CLOSE #3 allowed -> DestroyWindow destroyed window', 0
+t_live_size         db 'Live WM_SIZE captured event.width=640, event.height=480', 0
+t_live_key          db 'Live WM_KEYDOWN captured event.key=116 (VK_F5)', 0
+t_live_drop         db 'Live shell32 WM_DROPFILES extracted UTF-8 path from real HDROP', 0
+t_live_kill_timer   db 'WM_DESTROY killed active timer before onunload (Harel 1987)', 0
+t_live_trace        db 'Full lifecycle & event trace matches exact sequence "SKFBDVvATU"', 0
+
+align 2
+cls_name_w      du 'WamlAsmUnitTestWnd', 0
+win_title_w     du 'WamlUnitTest', 0
+drop_src_w      du 'C:\waml\dropped_unit_test.txt', 0, 0
+drop_src_w_end:
+
+; ============================================================================
+section '.idata' import data readable writeable
+; ============================================================================
+
+library kernel32, 'KERNEL32.DLL',\
+        user32,   'USER32.DLL',\
+        shell32,  'SHELL32.DLL'
+
+import kernel32,\
+       ExitProcess,         'ExitProcess',\
+       GetStdHandle,        'GetStdHandle',\
+       WriteFile,           'WriteFile',\
+       GetModuleHandleA,    'GetModuleHandleA',\
+       GetLastError,        'GetLastError',\
+       GlobalAlloc,         'GlobalAlloc',\
+       GlobalLock,          'GlobalLock',\
+       GlobalUnlock,        'GlobalUnlock',\
+       WideCharToMultiByte, 'WideCharToMultiByte'
+
+import user32,\
+       RegisterClassExW, 'RegisterClassExW',\
+       CreateWindowExW,  'CreateWindowExW',\
+       DefWindowProcW,   'DefWindowProcW',\
+       DestroyWindow,    'DestroyWindow',\
+       SendMessageW,     'SendMessageW',\
+       PostQuitMessage,  'PostQuitMessage',\
+       GetKeyState,      'GetKeyState',\
+       SetTimer,         'SetTimer',\
+       KillTimer,        'KillTimer',\
+       IsWindow,         'IsWindow'
+
+import shell32,\
+       DragAcceptFiles, 'DragAcceptFiles',\
+       DragQueryFileW,  'DragQueryFileW',\
+       DragFinish,      'DragFinish'

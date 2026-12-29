@@ -1,0 +1,147 @@
+<window title="WamlLifecycleTest" width=400 height=180 resizable=true
+        onload="runTests()"
+        onresize="onWinResize()"
+        onkeydown="onWinKey()"
+        onfocus="onWinFocus()"
+        onblur="onWinBlur()"
+        ondrop="onWinDrop()"
+        onclose="onWinClose()"
+        onunload="onWinUnload()">
+    <label id="lbl" x=16 y=16 w=360 h=24 text="Waml Lifecycle & Events E2E Test" />
+    <timer interval=60000 ontick="onTimerTick()" />
+</window>
+
+<script>
+extern "user32.dll" function FindWindowA(cls: string, title: string): int;
+extern "user32.dll" function SendMessageW(hwnd: int, msg: int, wp: int, lp: int): int;
+extern "user32.dll" function SendMessagePtr(hwnd: int, msg: int, wp: ptr, lp: int): int as "SendMessageW";
+extern "user32.dll" function PostMessageW(hwnd: int, msg: int, wp: int, lp: int): int;
+extern "user32.dll" function IsWindow(hwnd: int): int;
+extern "kernel32.dll" function GlobalAlloc(flags: int, sz: int): ptr;
+extern "kernel32.dll" function GlobalLock(h: ptr): ptr;
+extern "kernel32.dll" function GlobalUnlock(h: ptr): int;
+
+let phase: int = 0;
+let closeAttempt: int = 0;
+let timerFired: int = 0;
+let trace: string = "";
+
+function onTimerTick() {
+    timerFired = timerFired + 1;
+}
+
+function onWinResize() {
+    if (phase == 1) {
+        trace = trace + "|RESIZE:" + event.width + "x" + event.height;
+    }
+}
+
+function onWinKey() {
+    if (phase == 1) {
+        let modCount: int = 0;
+        if (event.ctrl) { modCount = modCount + 1; }
+        if (event.shift) { modCount = modCount + 1; }
+        if (event.alt) { modCount = modCount + 1; }
+        if (modCount >= 0) {
+            trace = trace + "|KEY:" + event.key;
+        }
+    }
+}
+
+function onWinFocus() {
+    if (phase == 1) {
+        trace = trace + "|FOCUS";
+    }
+}
+
+function onWinBlur() {
+    if (phase == 1) {
+        trace = trace + "|BLUR";
+    }
+}
+
+function onWinDrop() {
+    if (phase == 1) {
+        trace = trace + "|DROP:" + event.file;
+    }
+}
+
+function onWinClose(): bool {
+    closeAttempt = closeAttempt + 1;
+    if (closeAttempt == 1) {
+        trace = trace + "|CLOSE1:VETO_PREVENT";
+        event.preventDefault();
+        return true;
+    }
+    if (closeAttempt == 2) {
+        trace = trace + "|CLOSE2:VETO_BOOL";
+        return false;
+    }
+    trace = trace + "|CLOSE3:ALLOW";
+    return true;
+}
+
+function onWinUnload() {
+    trace = trace + "|UNLOAD:T" + timerFired;
+    writeFile("_waml_lifecycle_e2e.txt", trace);
+}
+
+function makeDropHandle(): ptr {
+    // GHND (0x42) = GMEM_MOVEABLE | GMEM_ZEROINIT
+    let h: ptr = GlobalAlloc(66, 96);
+    let p: ptr = GlobalLock(h);
+    // DROPFILES header: pFiles = 20 at offset 0, fWide = 1 at offset 16
+    mem.write8(p, 0, 20);
+    mem.write8(p, 16, 1);
+    // UTF-16LE "C:\waml\drop_e2e.txt" (20 chars + double-NUL zero-initialized)
+    let chars: array = [67, 58, 92, 119, 97, 109, 108, 92, 100, 114, 111, 112, 95, 101, 50, 101, 46, 116, 120, 116];
+    let i: int = 0;
+    while (i < chars.length) {
+        mem.write8(p, 20 + (i * 2), chars[i]);
+        i++;
+    }
+    GlobalUnlock(h);
+    return h;
+}
+
+function runTests() {
+    phase = 1;
+    trace = "LOAD";
+    lbl.text = "Running...";
+
+    // Reading event.file before any WM_DROPFILES must safely yield ""
+    if (event.file != "") {
+        trace = trace + "|BAD_INIT_FILE";
+    }
+
+    let hwnd: int = FindWindowA("WamlWndClass", "WamlLifecycleTest");
+    // 1. Synthetic WM_SIZE (640 x 480)
+    SendMessageW(hwnd, 5, 0, (480 * 65536) + 640);
+    // 2. Synthetic WM_KEYDOWN (VK_F5 = 116)
+    SendMessageW(hwnd, 256, 116, 0);
+    // 3. Synthetic WM_SETFOCUS (7) & WM_KILLFOCUS (8)
+    SendMessageW(hwnd, 7, 0, 0);
+    SendMessageW(hwnd, 8, 0, 0);
+    // 4. Real shell32 WM_DROPFILES (0x0233 = 563)
+    let hdrop: ptr = makeDropHandle();
+    SendMessagePtr(hwnd, 563, hdrop, 0);
+
+    // Stop capturing OS focus/resize noise before ShowWindow / close sequence
+    phase = 2;
+
+    // 5. WM_CLOSE #1 -> vetoed via event.preventDefault()
+    SendMessageW(hwnd, 16, 0, 0);
+    if (IsWindow(hwnd) != 0) {
+        trace = trace + "|ALIVE1";
+    }
+
+    // 6. WM_CLOSE #2 -> vetoed via return false
+    SendMessageW(hwnd, 16, 0, 0);
+    if (IsWindow(hwnd) != 0) {
+        trace = trace + "|ALIVE2";
+    }
+
+    // 7. WM_CLOSE #3 -> allowed -> DestroyWindow -> KillTimer -> onunload -> PostQuitMessage(0)
+    PostMessageW(hwnd, 16, 0, 0);
+}
+</script>

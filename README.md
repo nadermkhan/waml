@@ -1,6 +1,6 @@
 # Waml
 
-Waml (v3.0) is a compiled Windows programming language that uses HTML-inspired tags for native Win32 controls and JavaScript/TypeScript-style logic in `.waml` files. Its compiler (`waml.exe`, 151,040 bytes) is written in FASM x86-64 assembly and emits standalone 22,528–37,376 byte Windows x86-64 PE64 executables, console tools, background daemons, and Windows SCM services. It does not bundle Electron, WebView2, a CSS engine, or runtime DLLs.
+Waml (v3.0) is a compiled Windows programming language that uses HTML-inspired tags for native Win32 controls and JavaScript/TypeScript-style logic in `.waml` files. Its compiler (`waml.exe`, 155,648 bytes) is written in FASM x86-64 assembly and emits standalone 22,528–37,888 byte Windows x86-64 PE64 executables, console tools, background daemons, and Windows SCM services. It does not bundle Electron, WebView2, a CSS engine, or runtime DLLs.
 
 - Documentation: https://nadermkhan.github.io/waml/
 - Source and issues: https://github.com/nadermkhan/waml
@@ -12,8 +12,8 @@ Waml (v3.0) is a compiled Windows programming language that uses HTML-inspired t
 
 | Metric | Value |
 |---|---|
-| Compiler binary (`waml.exe`) | `151,040 bytes` (~147.5 KB, FASM x86-64) |
-| Emitted PE64 binary size | `22,528 – 37,376 bytes` across 19 built-in examples |
+| Compiler binary (`waml.exe`) | `155,648 bytes` (~152 KB, FASM x86-64) |
+| Emitted PE64 binary size | `22,528 – 37,888 bytes` across 21 built-in examples |
 | UI stack | Native Win32 + Common Controls v6 (`ICC_*` `0xFFFF`) |
 | Encoding | UTF-16LE (`*W`) Win32 GUI + UTF-8 console (`65001`) + dynamic `HeapAlloc` buffers |
 | DPI scaling | Per-Monitor DPI Awareness v2 + live `WM_DPICHANGED` rescaling |
@@ -47,7 +47,7 @@ Waml (v3.0) is a compiled Windows programming language that uses HTML-inspired t
 ### 2. Build the compiler and run all checks
 
 ```powershell
-# Assembles waml.exe, compiles all 19 examples (--Werror), and runs CLI, GUI, and compiler checks
+# Assembles waml.exe, compiles all 21 examples (--Werror), and runs ASM, CLI, GUI, and compiler checks
 powershell -ExecutionPolicy Bypass -File build.ps1
 
 # Or pass a custom FASM path (also reads FASM_EXE, FASM_DIR, or PATH)
@@ -101,6 +101,30 @@ Coordinates (`x`, `y`, `w`/`width`, `h`/`height`) are optional. Omit them to sta
 - Standard controls: `<label>` (`<p>`, `<span>`), `<button>` (`<btn>`, optional `shield` flag for UAC), `<input>`, `<password>`, `<textarea>` (`<memo>`), `<checkbox>`, `<radio>`, `<group>` (`<fieldset>`), `<hr>`, `<select>` (`<dropdown>`), `<listbox>` (`<list>`), `<scrollbar>`
 - Common Controls v6: `<progress>`, `<slider>` (`<range>`), `<statusbar>`, `<tabs>`, `<spinner>`, `<datepicker>`, `<calendar>`, `<tree>`, `<table>` (`<listview>`), `<a>` (`<link>`), `<ip>`, `<hotkey>`
 - Tooltips and options: `tip="..."` on any control; `<option>` children inside `<select>`, `<listbox>`, `<tabs>`, `<tree>`, and `<table>`
+
+### Window and daemon lifecycle hooks and events
+
+Declare lifecycle and desktop event handlers directly on `<window>`, `<daemon>`, and `<service>`. Apps that omit a hook emit zero dispatch code for it (`build/hello.exe` stays `22,528 bytes`).
+
+```html
+<window title="Editor" width=640 height=480 resizable="true"
+        onload="init()"
+        onresize="relayout()"
+        onkeydown="onKey()"
+        onfocus="setActive(true)"
+        onblur="setActive(false)"
+        ondrop="openDropped()"
+        onclose="if (dirty) event.preventDefault();"
+        onunload="cleanup()">
+  <label id="status" x=16 y=16 w=600 h=24>Ready</label>
+</window>
+```
+
+- Window lifecycle: `onload` (after control init), vetoable `onclose` (`WM_CLOSE`; veto with `event.preventDefault()`, `return false;`, or a `false` boolean return), and `onunload` (`WM_DESTROY`, runs after killing all active `<timer>` handles via `KillTimer`).
+- Desktop events: `onresize` (`event.width`, `event.height`), `onkeydown` (`event.key`, `event.ctrl`, `event.shift`, `event.alt`), `onfocus` (`WM_SETFOCUS`), and `onblur` (`WM_KILLFOCUS`).
+- File drag-and-drop: `ondrop` (`WM_DROPFILES`; calls `DragAcceptFiles` only when declared, extracts the dropped UTF-16LE path via `DragQueryFileW`, exposes UTF-8 `event.file`, and releases with `DragFinish`).
+- Daemon and service lifecycle: `<daemon onstart="..." ontick="..." onstop="...">` and `<service onstart="..." ontick="..." onstop="...">` run `onstart` before the tick loop and `onstop` after loop exit / SCM stop, before tray cleanup.
+- See [examples/lifecycle_test.waml](examples/lifecycle_test.waml), [examples/daemon_lifecycle_test.waml](examples/daemon_lifecycle_test.waml), and [tests/unit_lifecycle_test.asm](tests/unit_lifecycle_test.asm).
 
 ### Static types, null safety, collections, modules, and memory
 
@@ -176,6 +200,7 @@ The searchable diagnostic table lives at https://nadermkhan.github.io/waml/#diag
 10. McKeeman (1965), *"Peephole Optimization"* (*Communications of the ACM*, 8(7), 443–444): store-then-reload elision/register-forwarding and self-move elimination in `src/codegen.inc`.
 11. Debray et al. (2000), *"Compiler Techniques for Code Compaction"* (*ACM TOPLAS*, 22(2), 378–415): per-binary runtime tree-shaking via `rt_used[RT_MAX]` so optional subsystems (`db.*`, `daemon.*`, `uac.*`, dialogs) are emitted only when called.
 12. Celis, Larson, and Munro (1985), *"Robin Hood Hashing"* (FOCS 1985): informed replacing the fixed 64-slot linear-scan map with an O(1) open-addressed FNV-1a hash map, tombstones, and 2x resizing at 70% load (`src/map_runtime.inc`).
+13. Harel (1987), *"Statecharts: A Visual Formalism for Complex Systems"* (*Science of Computer Programming*, 8(3), 231–274): deterministic exit ordering for `<window onunload="...">` (`KillTimer` for all active timers before running `onunload` and `PostQuitMessage`) and `<daemon>`/`<service>` `onstart` → `ontick` → `onstop` transitions.
 
 ---
 
@@ -196,9 +221,10 @@ waml/
     db_parser.inc       # Room-style SQLite3 (db.*) parser bindings
     parser.inc          # JS parser, type/null/DOM checks, string freeing & Win32 glue
     pe_emit.inc         # Standalone PE64 emitter (.text, .rdata, .data, .rsrc, .reloc)
-  examples/             # 20 .waml files (19 apps/tests + math_mod.waml) & waml.ico
+  examples/             # 22 .waml files (21 apps/tests + math_mod.waml) & waml.ico
+  tests/                # Pure FASM x86-64 assembly unit tests (unit_lifecycle_test.asm)
   docs/                 # React + Vite SWC static documentation site (GitHub Pages)
-  build.ps1             # Assembles waml.exe, compiles 19 examples (--Werror), runs CLI/GUI/compiler checks
+  build.ps1             # Assembles waml.exe, compiles 21 examples (--Werror), runs ASM/CLI/GUI/compiler checks
   .github/workflows/    # Windows CI (ci-windows.yml) and GitHub Pages deployment (deploy-docs.yml)
 ```
 
@@ -222,7 +248,7 @@ Can Waml compile an existing HTML/CSS/React app?
 No. Waml is its own native Win32 programming language with HTML-like markup and JS/TS-style logic. It does not include a browser engine, CSS layout engine, or Node.js runtime.
 
 Does Waml bundle Electron, WebView2, or runtime DLLs?
-No. It emits x86-64 machine code that calls Win32 and Common Controls v6 directly. Across the 19 included examples, compiled binaries range from 22,528 to 37,376 bytes.
+No. It emits x86-64 machine code that calls Win32 and Common Controls v6 directly. Across the 21 included examples, compiled binaries range from 22,528 to 37,888 bytes.
 
 Does Waml handle Unicode and High-DPI displays?
 Yes. Compiled apps call UTF-16LE (`*W`) Win32 APIs with dynamic length sizing, set console output to UTF-8 (`65001`), embed Per-Monitor DPI Awareness v2 manifests, and rescale live on `WM_DPICHANGED`.
