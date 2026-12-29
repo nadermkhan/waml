@@ -25,10 +25,10 @@ jobs:
         if: steps.cache-fasm.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          # Use curl.exe (avoids .NET Schannel HandshakeFailure against flatassembler.net)
-          curl.exe -fsSL --retry 3 --retry-delay 2 -o fasm.zip "https://flatassembler.net/fasmw17335.zip"
-          if ($LASTEXITCODE -ne 0) {
-            throw "curl.exe failed to download FASM (exit=$LASTEXITCODE)"
+          # Use Python's OpenSSL stack (Windows Server Schannel fails TLS handshake with flatassembler.net's HeavyThing server)
+          python -c "import urllib.request; urllib.request.urlretrieve('https://flatassembler.net/fasmw17335.zip', 'fasm.zip')"
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path fasm.zip)) {
+            throw "Failed to download FASM via Python OpenSSL"
           }
           Expand-Archive -Path fasm.zip -DestinationPath C:\fasm -Force
           Remove-Item fasm.zip
