@@ -1,0 +1,160 @@
+{
+  "name": "waml-lang",
+  "displayName": "Waml — Native Win32 Language",
+  "description": "Syntax highlighting, live waml.exe diagnostics, IntelliSense, Quick Fixes, Go-to-Definition, and one-click PE64 build/run for Waml (.waml).",
+  "version": "3.0.0",
+  "publisher": "nadermkhan",
+  "author": {
+    "name": "Nader Mahbub Khan"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nadermkhan/waml"
+  },
+  "homepage": "https://nadermkhan.github.io/waml/",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets",
+    "Linters"
+  ],
+  "keywords": [
+    "waml",
+    "win32",
+    "windows",
+    "fasm",
+    "native",
+    "pe64",
+    "gui"
+  ],
+  "icon": "images/icon.png",
+  "activationEvents": [
+    "onLanguage:waml"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "waml",
+        "aliases": [
+          "Waml",
+          "waml"
+        ],
+        "extensions": [
+          ".waml"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "waml",
+        "scopeName": "source.waml",
+        "path": "./syntaxes/waml.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "waml",
+        "path": "./snippets/waml.code-snippets"
+      }
+    ],
+    "commands": [
+      {
+        "command": "waml.compile",
+        "title": "Waml: Compile to Native PE64 (.exe)",
+        "icon": "$(tools)"
+      },
+      {
+        "command": "waml.buildAndRun",
+        "title": "Waml: Build and Run",
+        "icon": "$(play)"
+      },
+      {
+        "command": "waml.check",
+        "title": "Waml: Check File (--check)",
+        "icon": "$(check)"
+      },
+      {
+        "command": "waml.debugDump",
+        "title": "Waml: Inspect AST & PE64 Map (--debug)",
+        "icon": "$(bug)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "when": "resourceLangId == waml",
+          "command": "waml.buildAndRun",
+          "group": "navigation"
+        },
+        {
+          "when": "resourceLangId == waml",
+          "command": "waml.compile",
+          "group": "navigation"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "waml.compile",
+        "key": "ctrl+shift+b",
+        "when": "editorLangId == waml"
+      },
+      {
+        "command": "waml.buildAndRun",
+        "key": "f5",
+        "when": "editorLangId == waml && !inDebugMode"
+      }
+    ],
+    "configuration": {
+      "title": "Waml",
+      "properties": {
+        "waml.compilerPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to waml.exe. Leave empty to auto-detect from workspace root or PATH."
+        },
+        "waml.checkOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run `waml.exe --no-color --check` automatically whenever a .waml file is saved."
+        },
+        "waml.checkOnType": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run debounced live `waml.exe --no-color --check` diagnostics while editing."
+        },
+        "waml.checkDebounceMs": {
+          "type": "number",
+          "default": 450,
+          "description": "Debounce delay in milliseconds for check-on-type diagnostics."
+        },
+        "waml.warningsAsErrors": {
+          "type": "boolean",
+          "default": false,
+          "description": "Pass --Werror when compiling via Waml: Compile / Build and Run."
+        },
+        "waml.outputDir": {
+          "type": "string",
+          "default": "build",
+          "description": "Output directory (relative to workspace or source file) for compiled PE64 .exe binaries."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "test": "npm run compile && node test/analyzer.test.js",
+    "package": "npm run compile && npx @vscode/vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.7.0"
+  }
+}

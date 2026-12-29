@@ -1,0 +1,120 @@
+{
+  "Waml GUI Window": {
+    "prefix": "waml-win",
+    "description": "Create a native Win32 Waml GUI application window",
+    "body": [
+      "<window title=\"${1:My Waml App}\" width=${2:480} height=${3:320} resizable=\"true\">",
+      "  <label id=\"status\">${4:Hello from native Win32!}</label>",
+      "  <row>",
+      "    <button onclick=\"onAction()\">${5:Run}</button>",
+      "    <button onclick=\"close()\">Quit</button>",
+      "  </row>",
+      "</window>",
+      "",
+      "<script>",
+      "function onAction() {",
+      "  status.text = \"Clicked!\";",
+      "  $0",
+      "}",
+      "</script>"
+    ]
+  },
+  "Waml Windows 11 Dark Window": {
+    "prefix": "waml-dark",
+    "description": "Create a Windows 11 Dark Mode window with contextmenu and canvas",
+    "body": [
+      "<window title=\"${1:Dark App}\" width=${2:600} height=${3:420} theme=\"dark\" resizable=\"true\" onload=\"draw()\">",
+      "  <contextmenu>",
+      "    <item title=\"Redraw\" onclick=\"draw()\" />",
+      "    <hr />",
+      "    <item title=\"Quit\" onclick=\"close()\" />",
+      "  </contextmenu>",
+      "  <canvas id=\"cv\" x=16 y=16 w=568 h=340 anchor=\"fill\" />",
+      "</window>",
+      "",
+      "<script>",
+      "function draw() {",
+      "  cv.clear(0x1E1E2E);",
+      "  cv.fillRect(24, 24, 160, 80, 0x89B4FA);",
+      "  cv.drawText(36, 52, \"Waml 2D Canvas\", 0x11111B);",
+      "  $0",
+      "}",
+      "</script>"
+    ]
+  },
+  "Waml Console CLI App": {
+    "prefix": "waml-cli",
+    "description": "Create a native PE64 console CLI tool",
+    "body": [
+      "<console />",
+      "<script>",
+      "let args: string[] = env.args();",
+      "console.log(\"Args: \" + args.length);",
+      "$0",
+      "</script>"
+    ]
+  },
+  "Waml Background Daemon": {
+    "prefix": "waml-daemon",
+    "description": "Create a headless Windows background daemon with lifecycle hooks",
+    "body": [
+      "<daemon name=\"${1:MyDaemon}\" interval=${2:5000} onstart=\"onStart()\" ontick=\"onTick()\" onstop=\"onStop()\" tray=\"${1:MyDaemon}\" />",
+      "",
+      "<script>",
+      "function onStart() {",
+      "  daemon.log(\"Daemon started\");",
+      "}",
+      "function onTick() {",
+      "  $0",
+      "}",
+      "function onStop() {",
+      "  daemon.log(\"Daemon stopped\");",
+      "}",
+      "</script>"
+    ]
+  },
+  "Waml Struct Record": {
+    "prefix": "waml-struct",
+    "description": "Declare a compile-time nominal struct and instantiate it",
+    "body": [
+      "struct ${1:Record} {",
+      "  ${2:name}: ${3:string};",
+      "  ${4:score}: ${5:float};",
+      "}",
+      "",
+      "let ${6:item}: ${1:Record} = new ${1:Record}(\"${7:value}\", ${8:1.0});$0"
+    ]
+  },
+  "Waml Room SQLite3 Table": {
+    "prefix": "waml-db",
+    "description": "Open SQLite3 database and define a Room-style table",
+    "body": [
+      "db.open(\"${1:app.db}\");",
+      "db.table(\"${2:items}\", \"id INTEGER PRIMARY KEY AUTOINCREMENT, ${3:title} TEXT NOT NULL\");",
+      "let row: map = {};",
+      "row.set(\"${3:title}\", \"${4:First item}\");",
+      "db.insert(\"${2:items}\", row);$0"
+    ]
+  },
+  "Waml Background Worker Task": {
+    "prefix": "waml-task",
+    "description": "Run blocking work on a Win32 worker thread and marshal UI update via WM_APP+1",
+    "body": [
+      "function ${1:doWork}(): string {",
+      "  let res: string = http.get(\"${2:https://example.com}\");",
+      "  return res;",
+      "}",
+      "function ${3:onDone}(res: string) {",
+      "  $0",
+      "}",
+      "task.run(${1:doWork}, ${3:onDone});"
+    ]
+  },
+  "Waml C FFI Extern Declaration": {
+    "prefix": "waml-extern",
+    "description": "Declare a declarative Win64 C FFI external DLL function",
+    "body": [
+      "extern \"${1:user32.dll}\" function ${2:MessageBeep}(kind: int): int;$0"
+    ]
+  }
+}

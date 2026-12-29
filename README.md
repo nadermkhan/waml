@@ -256,9 +256,30 @@ waml/
     pe_emit.inc         # Standalone PE64 emitter (.text, .rdata, .data, .rsrc, .reloc)
   examples/             # 30 .waml files (29 apps/tests + math_mod.waml) & waml.ico
   tests/                # Pure FASM x86-64 assembly unit tests (unit_lifecycle_test.asm, 34 tests)
+  vscode-waml/          # VS Code extension (TextMate grammar, live waml.exe diagnostics, IntelliSense, Quick Fixes, F5 run)
   docs/                 # React + Vite SWC static documentation site (GitHub Pages)
   build.ps1             # Assembles waml.exe, compiles 29 examples (--Werror), runs ASM/CLI/GUI/HTTP/compiler checks
   .github/workflows/    # Windows CI (ci-windows.yml) and GitHub Pages deployment (deploy-docs.yml)
+```
+
+---
+
+## VS Code extension
+
+The `vscode-waml/` directory contains a zero-runtime-dependency Visual Studio Code extension for `.waml` files with:
+
+- TextMate syntax highlighting for Waml HTML UI tags, inline event attributes, and embedded `<script>` blocks
+- Live `waml.exe --no-color --check` diagnostics on save and while typing (debounced)
+- Quick Fix lightbulbs wired directly to Waml's x86-64 Levenshtein `did you mean '...'?` suggestions
+- Context-aware IntelliSense, hover docs, and Go-to-Definition for controls (`id`), `struct` records, `function`s, `import`ed modules, and built-in APIs (`env`, `fs`, `clipboard`, `process`, `db`, `http`, `json`, `task`, `arena`, `Math`, `<canvas>`)
+- One-click **Compile** (`Ctrl+Shift+B`), **Build and Run** (`F5`), and **Inspect AST & PE64 Map** (`--debug`) commands
+
+```powershell
+cd vscode-waml
+npm install
+npm test
+npm run package
+code --install-extension waml-lang-3.0.0.vsix
 ```
 
 ---

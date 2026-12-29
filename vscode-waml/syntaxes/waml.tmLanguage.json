@@ -1,0 +1,173 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Waml",
+  "scopeName": "source.waml",
+  "fileTypes": ["waml"],
+  "patterns": [
+    { "include": "#html-comment" },
+    { "include": "#script-block" },
+    { "include": "#html-tag" },
+    { "include": "#js-code" }
+  ],
+  "repository": {
+    "html-comment": {
+      "name": "comment.block.html.waml",
+      "begin": "<!--",
+      "end": "-->"
+    },
+    "script-block": {
+      "begin": "(<)(script)\\b([^>]*)(>)",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.tag.begin.waml" },
+        "2": { "name": "entity.name.tag.script.waml" },
+        "3": { "patterns": [{ "include": "#tag-attributes" }] },
+        "4": { "name": "punctuation.definition.tag.end.waml" }
+      },
+      "end": "(</)(script)(>)",
+      "endCaptures": {
+        "1": { "name": "punctuation.definition.tag.begin.waml" },
+        "2": { "name": "entity.name.tag.script.waml" },
+        "3": { "name": "punctuation.definition.tag.end.waml" }
+      },
+      "contentName": "source.js.embedded.waml",
+      "patterns": [{ "include": "#js-code" }]
+    },
+    "html-tag": {
+      "patterns": [
+        {
+          "name": "meta.tag.close.waml",
+          "match": "(</)(window|daemon|service|console|import|menu|contextmenu|item|option|timer|row|hstack|col|vstack|div|section|form|main|header|footer|br|label|p|span|lbl|button|btn|input|password|pass|textarea|memo|checkbox|chk|radio|progress|bar|slider|range|listbox|list|select|dropdown|combo|group|fieldset|box|hr|divider|sep|scrollbar|scroll|statusbar|status|tabs|tab|spinner|spin|datepicker|date|calendar|cal|tree|treeview|table|listview|grid|lview|a|link|ip|ipinput|hotkey|shortcut|img|image|canvas)\\b\\s*(>)",
+          "captures": {
+            "1": { "name": "punctuation.definition.tag.begin.waml" },
+            "2": { "name": "entity.name.tag.waml" },
+            "3": { "name": "punctuation.definition.tag.end.waml" }
+          }
+        },
+        {
+          "name": "meta.tag.open.waml",
+          "begin": "(<)(window|daemon|service|console|import|menu|contextmenu|item|option|timer|row|hstack|col|vstack|div|section|form|main|header|footer|br|label|p|span|lbl|button|btn|input|password|pass|textarea|memo|checkbox|chk|radio|progress|bar|slider|range|listbox|list|select|dropdown|combo|group|fieldset|box|hr|divider|sep|scrollbar|scroll|statusbar|status|tabs|tab|spinner|spin|datepicker|date|calendar|cal|tree|treeview|table|listview|grid|lview|a|link|ip|ipinput|hotkey|shortcut|img|image|canvas)\\b",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.tag.begin.waml" },
+            "2": { "name": "entity.name.tag.waml" }
+          },
+          "end": "(/?>)",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.tag.end.waml" }
+          },
+          "patterns": [{ "include": "#tag-attributes" }]
+        }
+      ]
+    },
+    "tag-attributes": {
+      "patterns": [
+        {
+          "name": "meta.attribute.event.waml",
+          "begin": "\\b(on(?:click|change|select|input|dblclick|load|close|unload|resize|keydown|focus|blur|drop|tick|start|stop))\\s*(=)\\s*(\")",
+          "beginCaptures": {
+            "1": { "name": "entity.other.attribute-name.event.waml" },
+            "2": { "name": "punctuation.separator.key-value.waml" },
+            "3": { "name": "punctuation.definition.string.begin.waml" }
+          },
+          "end": "(\")",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.string.end.waml" }
+          },
+          "patterns": [{ "include": "#js-code" }]
+        },
+        {
+          "name": "entity.other.attribute-name.waml",
+          "match": "\\b(id|type|x|y|w|h|left|top|width|height|text|title|label|value|checked|tip|tooltip|shortcut|anchor|flex|resizable|resizeable|fixed|theme|dark|src|from|as|icon|app|name|version|ver|author|company|description|desc|uac|shield|tray|ms|interval)\\b"
+        },
+        {
+          "name": "string.quoted.double.html.waml",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [{ "name": "constant.character.escape.waml", "match": "\\\\." }]
+        },
+        {
+          "name": "string.quoted.single.html.waml",
+          "begin": "'",
+          "end": "'",
+          "patterns": [{ "name": "constant.character.escape.waml", "match": "\\\\." }]
+        },
+        {
+          "name": "constant.numeric.html.waml",
+          "match": "\\b-?\\d+\\b"
+        }
+      ]
+    },
+    "js-code": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.waml",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.waml",
+          "begin": "/\\*",
+          "end": "\\*/"
+        },
+        {
+          "name": "string.quoted.double.waml",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [{ "name": "constant.character.escape.waml", "match": "\\\\." }]
+        },
+        {
+          "name": "string.quoted.single.waml",
+          "begin": "'",
+          "end": "'",
+          "patterns": [{ "name": "constant.character.escape.waml", "match": "\\\\." }]
+        },
+        {
+          "name": "keyword.control.waml",
+          "match": "\\b(if|else|while|for|return|ret|import|extern|as|new)\\b"
+        },
+        {
+          "name": "storage.type.waml",
+          "match": "\\b(let|var|const|function|fn|struct)\\b"
+        },
+        {
+          "name": "support.type.primitive.waml",
+          "match": "\\b(int|i64|number|float|f64|double|string|str|bool|boolean|array|arr|map|dict|ptr)\\b(\\[\\])?(\\?)?"
+        },
+        {
+          "name": "constant.language.waml",
+          "match": "\\b(true|false|null)\\b"
+        },
+        {
+          "name": "support.class.builtin.waml",
+          "match": "\\b(console|window|document|Math|Date|mem|ffi|uac|daemon|db|event|json|http|task|arena|env|fs|clipboard|process)\\b"
+        },
+        {
+          "name": "support.function.builtin.waml",
+          "match": "\\b(alert|info|warn|error|confirm|confirmCancel|askYesNoCancel|retryCancel|msgBox|prompt|print|openFile|saveFile|pickFolder|pickColor|pickFont|printDialog|aboutDialog|readFile|writeFile|openUrl|openPath|beep|close|exit|stopTimer|Number|parseInt|Float|parseFloat|String|len|random|ticks)(?=\\s*\\()"
+        },
+        {
+          "name": "entity.name.type.struct.waml",
+          "match": "(?<=\\b(?:struct|new)\\s+)[A-Za-z_][A-Za-z0-9_]*"
+        },
+        {
+          "name": "entity.name.function.waml",
+          "match": "\\b[A-Za-z_$][A-Za-z0-9_$]*(?=\\s*\\()"
+        },
+        {
+          "name": "constant.numeric.hex.waml",
+          "match": "\\b0[xX][0-9a-fA-F]+\\b"
+        },
+        {
+          "name": "constant.numeric.float.waml",
+          "match": "\\b\\d+\\.\\d+(?:[eE][+-]?\\d+)?\\b"
+        },
+        {
+          "name": "constant.numeric.integer.waml",
+          "match": "\\b\\d+\\b"
+        },
+        {
+          "name": "keyword.operator.waml",
+          "match": "(\\?\\?|===|!==|==|!=|<=|>=|&&|\\|\\||\\+\\+|--|\\+=|-=|\\*=|[+\\-*/%=<>!&|^:])"
+        }
+      ]
+    }
+  }
+}
