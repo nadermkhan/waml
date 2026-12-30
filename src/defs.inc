@@ -156,7 +156,7 @@ DLG.src_off     = 36            ; dd
 ; Reactive {{...}} UI binding structure (48 bytes)
 BIND.ctrl_idx   = 0             ; dd
 BIND.ctrl_kind  = 4             ; dd
-BIND.is_value   = 8             ; dd (0 = text/caption, 1 = numeric/text value attr)
+BIND.is_value   = 8             ; dd (0=text/caption, 1=value, 2=checked, 3=disabled, 4=visible)
 BIND.src_off    = 12            ; dd
 BIND.tpl_ptr    = 16            ; dq
 BIND.tpl_len    = 24            ; dq
@@ -238,6 +238,11 @@ INIT_LVIEW_COL  = 13            ; insert column on <table> (rdata_off = title, i
 INIT_LVIEW_ROW  = 14            ; insert TSV row on <table> (rdata_off = "c0\tc1\tc2")
 INIT_NOTE       = 15            ; set BCM_SETNOTE on <commandlink> (rdata_off = note)
 INIT_NUM_BUDDY  = 16            ; attach updown buddy to <input type="number"> (ival = min | (max<<32))
+INIT_RANGE      = 17            ; set min/max range on <slider>, <progress>, <spinner> (ival = min | (max<<32))
+INIT_DATE_VAL   = 18            ; set initial ISO date/time string on <datepicker>/<calendar>
+INIT_LV_CHECK   = 19            ; enable LVS_EX_CHECKBOXES on <table checkboxes>
+INIT_STATUS_PARTS = 20          ; set multi-part pane widths on <statusbar parts="...">
+INIT_PANEL_STYLE = 21           ; set bg COLORREF & border flag on <panel>
 
 ; UAC Execution Levels (RT_MANIFEST <trustInfo>)
 UAC_AS_INVOKER  = 0             ; asInvoker (default, least privilege)
@@ -300,7 +305,10 @@ CTRL_CMDLINK    = 28            ; <commandlink>           -> BUTTON (BS_COMMANDL
 CTRL_SPLITBTN   = 29            ; <splitbutton>           -> BUTTON (BS_SPLITBUTTON)
 CTRL_SCROLLVIEW = 30            ; <scrollview> / <div scrollable> -> WamlScrollClass
 CTRL_SPLITTER   = 31            ; <splitter> / <split>    -> WamlSplitClass
-CTRL_KIND_COUNT = 32
+CTRL_PANEL      = 32            ; <panel> / <card>        -> WamlPanelClass (styled container)
+CTRL_DROPZONE   = 33            ; <dropzone>              -> WamlDropClass (native WM_DROPFILES target)
+CTRL_TOGGLE     = 34            ; <toggle> / <switch>     -> WamlToggleClass (owner-drawn pill switch)
+CTRL_KIND_COUNT = 35
 
 ; Per-control HTML attribute capability bitmask (Visser 2008 / WebDSL static schema checking)
 ATTR_BIT_ID       = 0
@@ -327,32 +335,48 @@ ATTR_BIT_NOTE     = 20          ; note (<commandlink>)
 ATTR_BIT_MINMAX   = 21          ; min, max (<input type="number">, <slider>, <progress>, <spinner>)
 ATTR_BIT_SPLIT    = 22          ; split (<splitter>)
 ATTR_BIT_SCROLLABLE = 23        ; scrollable (<scrollview> / <div scrollable>)
-ATTR_CAP_COUNT    = 24
+ATTR_BIT_VISIBLE  = 24          ; visible (all controls, static or reactive {{flag}})
+ATTR_BIT_EDITABLE = 25          ; editable (<select editable> -> CBS_DROPDOWN)
+ATTR_BIT_MULTIPLE = 26          ; multiple (<listbox multiple> -> LBS_MULTIPLESEL)
+ATTR_BIT_CHECKBOXES = 27        ; checkboxes (<table checkboxes> -> LVS_EX_CHECKBOXES)
+ATTR_BIT_BG       = 28          ; bg, border (<panel bg="#..." border>)
+ATTR_BIT_PARTS    = 29          ; parts (<statusbar parts="200,120,-1">)
+ATTR_BIT_ONDROP   = 30          ; ondrop (<dropzone ondrop="...">)
+ATTR_BIT_MODE     = 31          ; mode (<datepicker mode="time">)
+ATTR_CAP_COUNT    = 32
 
-ATTR_ID           = 0x0001
-ATTR_GEOM         = 0x0002
-ATTR_LAYOUT       = 0x0004
-ATTR_TIP          = 0x0008
-ATTR_TEXT         = 0x0010
-ATTR_VALUE        = 0x0020
-ATTR_CHECKED      = 0x0040
-ATTR_SHIELD       = 0x0080
-ATTR_SRC          = 0x0100
-ATTR_TYPE         = 0x0200
-ATTR_ONCLICK      = 0x0400
-ATTR_ONCHANGE     = 0x0800
-ATTR_ONINPUT      = 0x1000
-ATTR_ONDBL        = 0x2000
-ATTR_PLACEHOLDER  = 0x4000
-ATTR_DISABLED     = 0x8000
-ATTR_READONLY     = 0x10000
-ATTR_STYLE        = 0x20000
-ATTR_INDET        = 0x40000
-ATTR_COLS         = 0x80000
-ATTR_NOTE         = 0x100000
-ATTR_MINMAX       = 0x200000
-ATTR_SPLIT        = 0x400000
-ATTR_SCROLLABLE   = 0x800000
+ATTR_ID           = 0x00000001
+ATTR_GEOM         = 0x00000002
+ATTR_LAYOUT       = 0x00000004
+ATTR_TIP          = 0x00000008
+ATTR_TEXT         = 0x00000010
+ATTR_VALUE        = 0x00000020
+ATTR_CHECKED      = 0x00000040
+ATTR_SHIELD       = 0x00000080
+ATTR_SRC          = 0x00000100
+ATTR_TYPE         = 0x00000200
+ATTR_ONCLICK      = 0x00000400
+ATTR_ONCHANGE     = 0x00000800
+ATTR_ONINPUT      = 0x00001000
+ATTR_ONDBL        = 0x00002000
+ATTR_PLACEHOLDER  = 0x00004000
+ATTR_DISABLED     = 0x00008000
+ATTR_READONLY     = 0x00010000
+ATTR_STYLE        = 0x00020000
+ATTR_INDET        = 0x00040000
+ATTR_COLS         = 0x00080000
+ATTR_NOTE         = 0x00100000
+ATTR_MINMAX       = 0x00200000
+ATTR_SPLIT        = 0x00400000
+ATTR_SCROLLABLE   = 0x00800000
+ATTR_VISIBLE      = 0x01000000
+ATTR_EDITABLE     = 0x02000000
+ATTR_MULTIPLE     = 0x04000000
+ATTR_CHECKBOXES   = 0x08000000
+ATTR_BG           = 0x10000000
+ATTR_PARTS        = 0x20000000
+ATTR_ONDROP       = 0x40000000
+ATTR_MODE         = 0x80000000
 
 ; JS Token types
 TOK_EOF         = 0
@@ -541,65 +565,67 @@ IMP_SetWindowLongPtrW       = 111
 IMP_ScrollWindowEx          = 112
 IMP_SetCapture              = 113
 IMP_ReleaseCapture          = 114
+IMP_GetFocus                = 115
 
-; gdi32.dll (115..132)
-IMP_CreateFontA            = 115
-IMP_DeleteObject           = 116
-IMP_GetDeviceCaps          = 117
-IMP_SetBkMode              = 118
-IMP_GetStockObject         = 119
-IMP_CreateSolidBrush       = 120
-IMP_SetTextColor           = 121
-IMP_SetBkColor             = 122
-IMP_CreateCompatibleDC     = 123
-IMP_CreateCompatibleBitmap = 124
-IMP_SelectObject           = 125
-IMP_DeleteDC               = 126
-IMP_BitBlt                 = 127
-IMP_CreatePen              = 128
-IMP_MoveToEx               = 129
-IMP_LineTo                 = 130
-IMP_Rectangle              = 131
-IMP_Ellipse                = 132
+; gdi32.dll (116..134)
+IMP_CreateFontA            = 116
+IMP_DeleteObject           = 117
+IMP_GetDeviceCaps          = 118
+IMP_SetBkMode              = 119
+IMP_GetStockObject         = 120
+IMP_CreateSolidBrush       = 121
+IMP_SetTextColor           = 122
+IMP_SetBkColor             = 123
+IMP_CreateCompatibleDC     = 124
+IMP_CreateCompatibleBitmap = 125
+IMP_SelectObject           = 126
+IMP_DeleteDC               = 127
+IMP_BitBlt                 = 128
+IMP_CreatePen              = 129
+IMP_MoveToEx               = 130
+IMP_LineTo                 = 131
+IMP_Rectangle              = 132
+IMP_Ellipse                = 133
+IMP_RoundRect              = 134
 
-; comctl32.dll (133)
-IMP_InitCommonControlsEx = 133
+; comctl32.dll (135)
+IMP_InitCommonControlsEx = 135
 
-; shell32.dll (134..142)
-IMP_ShellExecuteW        = 134
-IMP_SHBrowseForFolderA   = 135
-IMP_SHGetPathFromIDListA = 136
-IMP_ShellAboutW          = 137
-IMP_Shell_NotifyIconA    = 138
-IMP_DragAcceptFiles      = 139
-IMP_DragQueryFileW       = 140
-IMP_DragFinish           = 141
-IMP_CommandLineToArgvW   = 142
+; shell32.dll (136..144)
+IMP_ShellExecuteW        = 136
+IMP_SHBrowseForFolderA   = 137
+IMP_SHGetPathFromIDListA = 138
+IMP_ShellAboutW          = 139
+IMP_Shell_NotifyIconA    = 140
+IMP_DragAcceptFiles      = 141
+IMP_DragQueryFileW       = 142
+IMP_DragFinish           = 143
+IMP_CommandLineToArgvW   = 144
 
-; comdlg32.dll (143..147)
-IMP_GetOpenFileNameA     = 143
-IMP_GetSaveFileNameA     = 144
-IMP_ChooseColorA         = 145
-IMP_ChooseFontA          = 146
-IMP_PrintDlgA            = 147
+; comdlg32.dll (145..149)
+IMP_GetOpenFileNameA     = 145
+IMP_GetSaveFileNameA     = 146
+IMP_ChooseColorA         = 147
+IMP_ChooseFontA          = 148
+IMP_PrintDlgA            = 149
 
-; ole32.dll (148..149)
-IMP_CoTaskMemFree        = 148
-IMP_CreateStreamOnHGlobal = 149
+; ole32.dll (150..151)
+IMP_CoTaskMemFree        = 150
+IMP_CreateStreamOnHGlobal = 151
 
-; advapi32.dll (150..159) - UAC Token Inspection & Windows Service Control Manager (SCM)
-IMP_OpenProcessToken            = 150
-IMP_GetTokenInformation         = 151
-IMP_StartServiceCtrlDispatcherA = 152
-IMP_RegisterServiceCtrlHandlerA = 153
-IMP_SetServiceStatus            = 154
-IMP_OpenSCManagerA              = 155
-IMP_CreateServiceA              = 156
-IMP_OpenServiceA                = 157
-IMP_DeleteService               = 158
-IMP_CloseServiceHandle          = 159
+; advapi32.dll (152..161) - UAC Token Inspection & Windows Service Control Manager (SCM)
+IMP_OpenProcessToken            = 152
+IMP_GetTokenInformation         = 153
+IMP_StartServiceCtrlDispatcherA = 154
+IMP_RegisterServiceCtrlHandlerA = 155
+IMP_SetServiceStatus            = 156
+IMP_OpenSCManagerA              = 157
+IMP_CreateServiceA              = 158
+IMP_OpenServiceA                = 159
+IMP_DeleteService               = 160
+IMP_CloseServiceHandle          = 161
 
-IMP_COUNT                = 160
+IMP_COUNT                = 162
 PE_DLL_COUNT             = 8
 PE_IAT_QWORDS            = IMP_COUNT + PE_DLL_COUNT  ; 168 qwords = 1344 bytes
 
@@ -838,6 +864,19 @@ RT_TIME_ISO              = 230
 RT_TIME_PART             = 231
 RT_PATH_JOIN             = 232
 RT_PATH_PART             = 233
+RT_DATE_GET              = 234
+RT_DATE_SET              = 235
+RT_TREE_GET_SEL          = 236
+RT_LIST_GET_TEXT         = 237
+RT_SPLIT_APPLY           = 238
+RT_PANEL_WNDPROC         = 239
+RT_DROPZONE_WNDPROC      = 240
+RT_TOGGLE_WNDPROC        = 241
+RT_STATUS_SET_PARTS      = 242
+RT_STATUS_SET_PART       = 243
+RT_LVIEW_GET_CHECK       = 244
+RT_LVIEW_SET_CHECK       = 245
+RT_LIST_GET_SEL_ARR      = 246
 
 ; Target .data fixed layout
 G_HINST                  = 0
@@ -948,8 +987,10 @@ G_SPLITBTN_MENUS         = 85832        ; 256 * 8 = 2048 bytes (85832..87880): p
 G_RICHEDIT_DLL           = 87880        ; HMODULE of msftedit.dll (lazy)
 G_TD_FN                  = 87888        ; TaskDialog proc ptr from comctl32.dll (lazy)
 G_SPLIT_DRAG_IDX         = 87896        ; active dragged splitter ctrl idx (-1 = none)
-G_UI_EXT_CLS_DONE        = 87904        ; 1 once WamlScrollClass / WamlSplitClass registered
-G_VARS_BASE              = 87912        ; dynamic user globals start here
+G_UI_EXT_CLS_DONE        = 87904        ; 1 once WamlScrollClass / WamlSplitClass / WamlPanelClass / WamlDropClass / WamlToggleClass registered
+G_CTRL_FONTS             = 87912        ; 256 * 16 = 4096 bytes (87912..92008): [0]=HFONT, [8]=dd style_flags
+G_PANEL_BG               = 92008        ; 256 * 8 = 2048 bytes (92008..94056): [0]=dd bg_colorref (-1=none), [4]=dd border_flag
+G_VARS_BASE              = 94056        ; dynamic user globals start here
 
 ; Target ControlMeta entry (32 bytes each in G_CTRL_TABLE)
 CMETA_SIZE               = 32

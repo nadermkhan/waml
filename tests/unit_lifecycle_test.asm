@@ -15,10 +15,10 @@ include 'win64a.inc'
 include '../src/defs.inc'
 
 ; Compile-time structural invariant assertions (fail FASM assembly if violated)
-if IMP_COUNT <> 160
+if IMP_COUNT <> 162
     err 'IMP_COUNT mismatch'
 end if
-if PE_IAT_QWORDS <> 168
+if PE_IAT_QWORDS <> 170
     err 'PE_IAT_QWORDS mismatch'
 end if
 if IMP_CreateThread <> 29
@@ -57,31 +57,31 @@ end if
 if IMP_IsDialogMessageW <> 109
     err 'IMP_IsDialogMessageW index mismatch'
 end if
-if IMP_GetWindowLongPtrW <> 110 | IMP_SetWindowLongPtrW <> 111 | IMP_ScrollWindowEx <> 112 | IMP_SetCapture <> 113 | IMP_ReleaseCapture <> 114
+if IMP_GetWindowLongPtrW <> 110 | IMP_SetWindowLongPtrW <> 111 | IMP_ScrollWindowEx <> 112 | IMP_SetCapture <> 113 | IMP_ReleaseCapture <> 114 | IMP_GetFocus <> 115
     err 'Tier 4 UI extension user32 import index mismatch'
 end if
-if IMP_BitBlt <> 127
-    err 'IMP_BitBlt index mismatch'
+if IMP_BitBlt <> 128 | IMP_RoundRect <> 134
+    err 'IMP_BitBlt / IMP_RoundRect index mismatch'
 end if
-if IMP_DragAcceptFiles <> 139
+if IMP_DragAcceptFiles <> 141
     err 'IMP_DragAcceptFiles index mismatch'
 end if
-if IMP_DragQueryFileW <> 140
+if IMP_DragQueryFileW <> 142
     err 'IMP_DragQueryFileW index mismatch'
 end if
-if IMP_DragFinish <> 141
+if IMP_DragFinish <> 143
     err 'IMP_DragFinish index mismatch'
 end if
-if IMP_CommandLineToArgvW <> 142
+if IMP_CommandLineToArgvW <> 144
     err 'IMP_CommandLineToArgvW index mismatch'
 end if
-if IMP_CreateStreamOnHGlobal <> 149
+if IMP_CreateStreamOnHGlobal <> 151
     err 'IMP_CreateStreamOnHGlobal index mismatch'
 end if
-if (G_EV_KEY and 7) <> 0 | (G_TASK_ACTIVE and 7) <> 0 | (G_ARENA_HEAD and 7) <> 0 | (G_ARENA_TLS_IDX and 7) <> 0 | (G_GDIP_FN_LOADSTREAM and 7) <> 0 | (G_GFX_AUX_TABLE and 7) <> 0 | (G_CTRL_COLORS and 7) <> 0 | (G_CTRL_TAB_INFO and 7) <> 0 | (G_SPLIT_INFO and 7) <> 0 | (G_SPLITBTN_MENUS and 7) <> 0 | (G_VARS_BASE and 7) <> 0
+if (G_EV_KEY and 7) <> 0 | (G_TASK_ACTIVE and 7) <> 0 | (G_ARENA_HEAD and 7) <> 0 | (G_ARENA_TLS_IDX and 7) <> 0 | (G_GDIP_FN_LOADSTREAM and 7) <> 0 | (G_GFX_AUX_TABLE and 7) <> 0 | (G_CTRL_COLORS and 7) <> 0 | (G_CTRL_TAB_INFO and 7) <> 0 | (G_SPLIT_INFO and 7) <> 0 | (G_SPLITBTN_MENUS and 7) <> 0 | (G_CTRL_FONTS and 7) <> 0 | (G_PANEL_BG and 7) <> 0 | (G_VARS_BASE and 7) <> 0
     err 'Event/JSON/HTTP/Task/Arena/Gfx/UIExt global slots must be 8-byte aligned'
 end if
-if G_GFX_AUX_TABLE + 4096 > G_CTRL_COLORS | G_SPLITBTN_MENUS + 2048 > G_VARS_BASE
+if G_GFX_AUX_TABLE + 4096 > G_CTRL_COLORS | G_SPLITBTN_MENUS + 2048 > G_CTRL_FONTS | G_CTRL_FONTS + 4096 > G_PANEL_BG | G_PANEL_BG + 2048 > G_VARS_BASE
     err 'Global runtime tables overlap G_VARS_BASE'
 end if
 if SYM.elem_type <> 56 | SYM.elem_sub <> 60 | SYM.is_state <> 64 | SYM_SIZE <> 72
@@ -90,11 +90,11 @@ end if
 if CTRL.owner_dlg <> 124 | CTRL.first_item <> 156 | CTRL_SIZE <> 160
     err 'CTRL layout mismatch'
 end if
-if CTRL_KIND_COUNT <> 32 | ATTR_CAP_COUNT <> 24
+if CTRL_KIND_COUNT <> 35 | ATTR_CAP_COUNT <> 32
     err 'Control kind or attribute capability schema count mismatch'
 end if
-if (ATTR_ID or ATTR_GEOM or ATTR_LAYOUT or ATTR_TIP or ATTR_TEXT or ATTR_VALUE or ATTR_CHECKED or ATTR_SHIELD or ATTR_SRC or ATTR_TYPE or ATTR_ONCLICK or ATTR_ONCHANGE or ATTR_ONINPUT or ATTR_ONDBL or ATTR_PLACEHOLDER or ATTR_DISABLED or ATTR_READONLY or ATTR_STYLE or ATTR_INDET or ATTR_COLS or ATTR_NOTE or ATTR_MINMAX or ATTR_SPLIT or ATTR_SCROLLABLE) <> 0xFFFFFF
-    err 'ATTR_* capability bitmask is not contiguous 24-bit mask'
+if (ATTR_ID or ATTR_GEOM or ATTR_LAYOUT or ATTR_TIP or ATTR_TEXT or ATTR_VALUE or ATTR_CHECKED or ATTR_SHIELD or ATTR_SRC or ATTR_TYPE or ATTR_ONCLICK or ATTR_ONCHANGE or ATTR_ONINPUT or ATTR_ONDBL or ATTR_PLACEHOLDER or ATTR_DISABLED or ATTR_READONLY or ATTR_STYLE or ATTR_INDET or ATTR_COLS or ATTR_NOTE or ATTR_MINMAX or ATTR_SPLIT or ATTR_SCROLLABLE or ATTR_VISIBLE or ATTR_EDITABLE or ATTR_MULTIPLE or ATTR_CHECKBOXES or ATTR_BG or ATTR_PARTS or ATTR_ONDROP or ATTR_MODE) <> 0xFFFFFFFF
+    err 'ATTR_* capability bitmask is not contiguous 32-bit mask'
 end if
 
 ; ============================================================================

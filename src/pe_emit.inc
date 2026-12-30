@@ -72,9 +72,9 @@ pe_import_spec:
     db 'LockResource', 0
     db 'SizeofResource', 0
 
-    ; DLL 1: user32.dll (60 APIs: 55..114 — Unicode *W!)
+    ; DLL 1: user32.dll (61 APIs: 55..115 — Unicode *W!)
     db 'user32.dll', 0
-    dd 60
+    dd 61
     db 'RegisterClassExW', 0
     db 'CreateWindowExW', 0
     db 'ShowWindow', 0
@@ -135,10 +135,11 @@ pe_import_spec:
     db 'ScrollWindowEx', 0
     db 'SetCapture', 0
     db 'ReleaseCapture', 0
+    db 'GetFocus', 0
 
-    ; DLL 2: gdi32.dll (18 APIs: 110..127)
+    ; DLL 2: gdi32.dll (19 APIs: 116..134)
     db 'gdi32.dll', 0
-    dd 18
+    dd 19
     db 'CreateFontA', 0
     db 'DeleteObject', 0
     db 'GetDeviceCaps', 0
@@ -157,6 +158,7 @@ pe_import_spec:
     db 'LineTo', 0
     db 'Rectangle', 0
     db 'Ellipse', 0
+    db 'RoundRect', 0
 
     ; DLL 3: comctl32.dll (1 API: 123)
     db 'comctl32.dll', 0

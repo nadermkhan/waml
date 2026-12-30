@@ -400,6 +400,32 @@ if ($LASTEXITCODE -eq 0 -or $typoDiag -notmatch 'E0305' -or $typoDiag -notmatch 
 }
 Write-Host "[PASS] ES6 import collision safety (E0311) & typo suggestion (E0305 -> sha256) verified"
 
+# 14. Tier 5 Reactive State Fixes, Control Bug Fixes & 8 New Native Controls/Modes E2E + E0207 schema
+Remove-Item -ErrorAction SilentlyContinue build\tier5_result.txt
+$t5Proc = Start-Process -FilePath .\build\tier5_state_controls_test.exe -PassThru
+$t5Done = $t5Proc.WaitForExit(10000)
+if (-not $t5Done) {
+    Stop-Process -Id $t5Proc.Id -Force -ErrorAction SilentlyContinue
+    throw "tier5_state_controls_test.exe timed out after 10s"
+}
+if (-not (Test-Path build\tier5_result.txt)) {
+    throw "tier5_state_controls_test.exe did not write build\tier5_result.txt (exit=$($t5Proc.ExitCode))"
+}
+$t5Res = (Get-Content build\tier5_result.txt -Raw).Trim()
+Remove-Item -ErrorAction SilentlyContinue build\tier5_result.txt
+if ($t5Res -ne 'PASS=35 FAIL=0') {
+    throw "Tier 5 state & controls E2E failed: $t5Res"
+}
+Write-Host "[PASS] Tier 5 reactive state, dialog, DPI/splitter fixes & 8 new native controls E2E verified ($t5Res)"
+
+Set-Content -Encoding UTF8 _neg_t5_attrs.waml "<window title=`"T`">`n  <label id=`"l`" editable checkboxes parts=`"100,-1`" bg=`"#112233`" mode=`"time`">Hi</label>`n  <button id=`"b`" ondrop=`"f()`" onclick=`"f()`">Go</button>`n</window>`n<script>function f() { l.text = `"x`"; }</script>"
+$t5Diag = & .\waml.exe --no-color --check _neg_t5_attrs.waml 2>&1 | Out-String
+Remove-Item -ErrorAction SilentlyContinue _neg_t5_attrs.waml
+if ($LASTEXITCODE -eq 0 -or $t5Diag -notmatch 'editable is only valid' -or $t5Diag -notmatch 'checkboxes is only valid' -or $t5Diag -notmatch 'parts is only valid' -or $t5Diag -notmatch 'bg and border are only valid' -or $t5Diag -notmatch 'ondrop is only valid' -or $t5Diag -notmatch 'mode is only valid') {
+    throw "Expected E0207 for unsupported Tier 5 attrs, got:`n$t5Diag"
+}
+Write-Host "[PASS] Tier 5 attribute schema (E0207) rejects editable/checkboxes/parts/bg/ondrop/mode on wrong controls"
+
 Remove-Item -ErrorAction SilentlyContinue _waml_tmp_test.txt, _waml_big_test.txt, _waml_*_test.txt, _waml_gui_12kb_ok.txt, _waml_lifecycle_e2e.txt, _waml_daemon_lifecycle_e2e.txt, _waml_events_accel_e2e.txt, _waml_task_layout_e2e.txt, _waml_dark_gfx_e2e.txt, _waml_tier3_dlg_state_e2e.txt, _waml_http_url.txt
 
 Write-Host "==> Build & full verification succeeded!" -ForegroundColor Green

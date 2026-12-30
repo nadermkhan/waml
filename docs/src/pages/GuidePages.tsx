@@ -108,7 +108,7 @@ export function GuidePages({ pageId, onNavigate }: GuideProps) {
             <button type="button" className="route-card" onClick={() => onNavigate('ref-api')}>
               <span className="route-tag">Reference</span>
               <strong>UI controls &amp; Standard Library API</strong>
-              <span>Look up all 32 controls, db.*, http.*, json.*, fs.*, task.*, and CLI packaging flags.</span>
+              <span>Look up all 35 controls, db.*, http.*, json.*, fs.*, task.*, and CLI packaging flags.</span>
             </button>
           </div>
         </section>

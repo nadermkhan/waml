@@ -69,7 +69,7 @@ To check a file without building it:
 
 ## What you get
 
-- **Native UI:** 32 HTML-aligned Win32 controls (including `<h1>`–`<h3>`, multi-column `<table>`, declarative `<tab>` panels, `<toolbar>`, `<richedit>`, `<scrollview>`, `<splitter>`, `<commandlink>`, `<splitbutton>`, `<radiogroup>`, `<input type="number">`, `taskDialog`), menus, dialogs, dark mode, a canvas and images.
+- **Native UI:** 35 HTML-aligned Win32 controls (including `<h1>`–`<h3>`, multi-column `<table checkboxes>`, declarative `<tab>` panels, `<toolbar>`, `<richedit>`, `<scrollview>`, `<splitter>`, `<panel bg border>`, `<dropzone>`, `<toggle>`, `<select editable>`, `<listbox multiple>`, `<input type="time">`, multi-part `<statusbar>`, `<commandlink>`, `<splitbutton>`, `<radiogroup>`, `taskDialog`, `toast`), menus, dialogs, dark mode, a canvas and images.
 - **A typed language:** structs, arrays, maps, null safety, `defer` and modules.
 - **Batteries included (single binary, zero external headers):** JSON, HTTP, SQLite, files, clipboard, processes, threads, `crypto.*` (SHA-256/HMAC/CSPRNG/DPAPI), `reg.*`, `sys.*`, `time.*`, `path.*`, embedded `std.*` modules (`import { sha256 } from std.crypto;`, `import * as win from std.win32;`), and calls into any DLL.
 - **More than windows:** console tools, background daemons and Windows services.

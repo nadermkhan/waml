@@ -1482,6 +1482,9 @@ emit_runtime_code:
 .cmw_no_gfx:
     mov eax, [has_ctrl_colors]
     or eax, [has_ui_ext_cls]
+    or eax, [has_panel_ctrls]
+    or eax, [has_drop_ctrls]
+    or eax, [has_toggle_ctrls]
     test eax, eax
     jz .cmw_no_ui_ext
     mov rcx, RT_UI_EXT_INIT
@@ -1637,9 +1640,29 @@ emit_runtime_code:
     mov ecx, 8
     mov dl, REG_RCX
     call emit_mov_rbp_reg
-    mov ecx, 16
+    ; Unpack rdx = kind | (create_flags << 8): [rbp-136]=create_flags, [rbp-16]=kind&0xFF
+    mov cl, REG_RAX
     mov dl, REG_RDX
-    call emit_mov_rbp_reg
+    call emit_mov_reg_reg
+    mov ax, 0xE8C1              ; shr eax, 8
+    call emit_w
+    mov al, 8
+    call emit_b
+    mov ecx, 136
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-136] = create_flags
+    mov cl, REG_RAX
+    mov dl, REG_RDX
+    call emit_mov_reg_reg
+    mov ax, 0xFF25              ; and eax, 0xFF
+    call emit_w
+    xor al, al
+    call emit_b
+    xor ax, ax
+    call emit_w
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-16] = clean kind (0..34)
     mov ecx, 24
     mov dl, REG_R8
     call emit_mov_rbp_reg
@@ -1769,6 +1792,83 @@ emit_runtime_code:
     emit_ctrl_case CTRL_SCROLLVIEW, off_s_cls_scrollview, 0x52200000, 0x00000200
     emit_ctrl_case CTRL_SPLITTER,   off_s_cls_split,      0x52000000, 0
 .cc_no_ui_ext_cases:
+    cmp dword [has_panel_ctrls], 0
+    je .cc_no_panel_case
+    lea rsi, [uiext2_s_cls_panel]
+    call rdata_add_zstr
+    mov [off_s_cls_panel], rax
+    emit_ctrl_case CTRL_PANEL, off_s_cls_panel, 0x52000000, 0
+.cc_no_panel_case:
+    cmp dword [has_drop_ctrls], 0
+    je .cc_no_drop_case
+    lea rsi, [uiext2_s_cls_drop]
+    call rdata_add_zstr
+    mov [off_s_cls_drop], rax
+    emit_ctrl_case CTRL_DROPZONE, off_s_cls_drop, 0x50000000, 0
+.cc_no_drop_case:
+    cmp dword [has_toggle_ctrls], 0
+    je .cc_no_toggle_case
+    lea rsi, [uiext2_s_cls_toggle]
+    call rdata_add_zstr
+    mov [off_s_cls_toggle], rax
+    emit_ctrl_case CTRL_TOGGLE, off_s_cls_toggle, 0x50010000, 0
+.cc_no_toggle_case:
+
+    ; Apply creation-time style variant flags ([rbp-136]):
+    ;   b0 (1): <select editable>  -> CBS_DROPDOWN (0x50210002)
+    ;   b1 (2): <listbox multiple> -> LBS_MULTIPLESEL|LBS_EXTENDEDSEL (0x50210909)
+    ;   b2 (4): <input type="time"> / <datepicker mode="time"> -> DTS_TIMEFORMAT (0x50010009)
+    mov cl, REG_RAX
+    mov edx, 136
+    call emit_mov_reg_rbp
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov al, 0xA8
+    call emit_b
+    mov al, 1
+    call emit_b
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    push rax
+    mov ecx, 72
+    mov edx, 0x50210002
+    call emit_mov_rbp_q_imm
+    pop rcx
+    call patch_rel32_here
+    mov cl, REG_RAX
+    mov edx, 136
+    call emit_mov_reg_rbp
+    mov al, 0xA8
+    call emit_b
+    mov al, 2
+    call emit_b
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    push rax
+    mov ecx, 72
+    mov edx, 0x50210909
+    call emit_mov_rbp_q_imm
+    pop rcx
+    call patch_rel32_here
+    mov cl, REG_RAX
+    mov edx, 136
+    call emit_mov_reg_rbp
+    mov al, 0xA8
+    call emit_b
+    mov al, 4
+    call emit_b
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    push rax
+    mov ecx, 72
+    mov edx, 0x50010009
+    call emit_mov_rbp_q_imm
+    pop rcx
+    call patch_rel32_here
+    mov rcx, r12
+    call patch_rel32_here
 
     ; Scale x,y,w,h -> [rbp-88], [rbp-96], [rbp-104], [rbp-112]
     mov cl, REG_RCX
@@ -2028,6 +2128,31 @@ emit_runtime_code:
     mov rcx, RT_DARK_APPLY_CTRL
     call emit_call_rt
 .cc_no_dark_ctrl:
+
+    ; Enable DragAcceptFiles(hwnd, 1) automatically on CTRL_DROPZONE!
+    cmp dword [has_drop_ctrls], 0
+    je .cc_no_drop_accept
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov al, 0x83
+    call emit_b
+    mov ax, (CTRL_DROPZONE shl 8) or 0xF8
+    call emit_w
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RCX
+    mov edx, 120
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov edx, 1
+    call emit_mov_reg_imm32
+    mov rcx, IMP_DragAcceptFiles
+    call emit_call_iat
+    mov rcx, r12
+    call patch_rel32_here
+.cc_no_drop_accept:
 
     ; --- Post-creation initialization for specialized controls ---
     ; 1) CTRL_SLIDER: TBM_SETRANGE(1, MAKELONG(0, 100) = 0x00640000)
@@ -3473,7 +3598,39 @@ emit_runtime_code:
     mov rcx, r15
     call patch_rel32_here
 
-    ; SendMessageA(ctrl.hwnd, WM_SETFONT, G_FONT, 1)
+    ; Preserve custom fonts (<h1>-<h3>, bold, size) across DPI monitor changes!
+    cmp byte [rt_used + RT_CTRL_SET_FONT], 0
+    je .dpi_std_font
+    mov cl, REG_RAX
+    mov edx, 24                 ; ctrl index i
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov rdx, G_CTRL_FONTS
+    call emit_lea_data
+    mov eax, 0x04E0C148         ; shl rax, 4
+    call emit_d
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xC201              ; add rdx, rax
+    call emit_w
+    mov eax, 0x08426348         ; movsxd rax, dword [rdx+8] (style_flags)
+    call emit_d
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    push rax                    ; -> use default G_FONT
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov rcx, RT_CTRL_SET_FONT
+    call emit_call_rt
+    call emit_jmp_placeholder
+    push rax                    ; -> done_font
+    mov rcx, [rsp + 8]
+    call patch_rel32_here
     mov cl, REG_RAX
     mov edx, 32
     call emit_mov_reg_rbp
@@ -3494,6 +3651,33 @@ emit_runtime_code:
     call emit_mov_reg_imm64
     mov rcx, IMP_SendMessageW
     call emit_call_iat
+    pop rcx                     ; done_font
+    call patch_rel32_here
+    add rsp, 8
+    jmp .dpi_after_font
+.dpi_std_font:
+    ; SendMessageW(ctrl.hwnd, WM_SETFONT, G_FONT, 1)
+    mov cl, REG_RAX
+    mov edx, 32
+    call emit_mov_reg_rbp
+    mov al, 0x48
+    call emit_b
+    mov al, 0x8B
+    call emit_b
+    mov al, 0x08
+    call emit_b
+    mov cl, REG_RDX
+    mov rdx, 0x30
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    mov rdx, G_FONT
+    call emit_mov_reg_data
+    mov cl, REG_R9
+    mov rdx, 1
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageW
+    call emit_call_iat
+.dpi_after_font:
 
     mov rcx, r14
     call patch_rel32_here
@@ -8556,6 +8740,7 @@ emit_runtime_code:
 
     ; Extended Tier 1 & Tier 2 UI Runtime (per-routine Debray tree-shaken!)
     call emit_ui_ext_runtime
+    call emit_ui_ext2_runtime
 
     ; Layer 1 Standard Library Extensions: crypto.*, reg.*, sys.*, time.*, path.* (Debray tree-shaken!)
     call emit_stdlib_ext_runtime
@@ -8646,6 +8831,105 @@ emit_dlg_runtime:
     mov rcx, r12
     call patch_rel32_here
 
+    ; WM_HSCROLL (0x0114) -> dispatch <slider>/<scrollbar> inside <dialog>!
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov al, 0x3D
+    call emit_b
+    mov eax, 0x0114
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov edx, 32
+    call emit_mov_reg_rbp
+    mov rcx, RT_ON_HSCROLL
+    call emit_call_rt
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    call emit_epilogue
+    mov rcx, r12
+    call patch_rel32_here
+
+    ; Forward WM_CTLCOLOR* (0x0133..0x0138) to G_HWND so Dark Mode & color="#..." work inside <dialog>!
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov al, 0x2D
+    call emit_b
+    mov eax, 0x0133
+    call emit_d
+    mov al, 0x83
+    call emit_b
+    mov ax, 0x05F8
+    call emit_w
+    mov cl, CC_A
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RCX
+    mov rdx, G_HWND
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov cl, REG_R8
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov cl, REG_R9
+    mov edx, 32
+    call emit_mov_reg_rbp
+    mov rcx, IMP_SendMessageW
+    call emit_call_iat
+    call emit_epilogue
+    mov rcx, r12
+    call patch_rel32_here
+
+    ; Dark Mode WM_ERASEBKGND (0x0014) inside <dialog> when theme="dark"
+    cmp dword [win_dark_mode], 0
+    je .dlg_no_dark_bg
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov al, 0x3D
+    call emit_b
+    mov eax, 0x0014
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov edx, 48
+    call emit_lea_rbp
+    mov rcx, IMP_GetClientRect
+    call emit_call_iat
+    mov cl, REG_RCX
+    mov edx, 24                 ; wParam = hdc
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov edx, 48
+    call emit_lea_rbp
+    mov cl, REG_R8
+    mov rdx, G_DARK_BRUSH
+    call emit_mov_reg_data
+    mov rcx, IMP_FillRect
+    call emit_call_iat
+    mov cl, REG_RAX
+    mov edx, 1
+    call emit_mov_reg_imm32
+    call emit_epilogue
+    mov rcx, r12
+    call patch_rel32_here
+.dlg_no_dark_bg:
+
     ; WM_CLOSE (0x0010)
     mov cl, REG_RAX
     mov edx, 16
@@ -8695,6 +8979,12 @@ emit_dlg_runtime:
     mov rcx, G_DLG_HWND
     mov dl, REG_RAX
     call emit_mov_data_reg
+    ; Zero stale child HWNDs in G_CTRL_TABLE so RT_SYNC_BINDINGS never touches destroyed dialog controls!
+    mov cl, REG_RCX
+    mov rdx, -1
+    call emit_mov_reg_imm64
+    mov rcx, RT_DLG_CREATE_CTRLS
+    call emit_call_rt
     mov cl, REG_RAX
     xor rdx, rdx
     call emit_mov_reg_imm64
@@ -9557,6 +9847,7 @@ include 'os_runtime.inc'
 include 'gfx_runtime.inc'
 include 'float_runtime.inc'
 include 'ui_ext_runtime.inc'
+include 'ui_ext2_runtime.inc'
 include 'stdlib_ext_runtime.inc'
 
 ; Runtime constant strings

@@ -477,6 +477,11 @@ html_lookup_ctrl_tag:
     tag_match ht_scrollview, CTRL_SCROLLVIEW
     tag_match ht_splitter,   CTRL_SPLITTER
     tag_match ht_split,      CTRL_SPLITTER
+    tag_match ht_panel,      CTRL_PANEL
+    tag_match ht_card,       CTRL_PANEL
+    tag_match ht_dropzone,   CTRL_DROPZONE
+    tag_match ht_toggle,     CTRL_TOGGLE
+    tag_match ht_switch,     CTRL_TOGGLE
     mov eax, -1
     ret
 
@@ -2273,6 +2278,22 @@ parse_html_document:
     push rsi
     mov rsi, r8
     mov rcx, r9
+    lea rdi, [ht_panel]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .wc_end_scrollview
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_card]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .wc_end_scrollview
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
     lea rdi, [ht_splitter]
     call html_ieq
     pop rsi
@@ -2395,7 +2416,10 @@ parse_html_document:
     imul rbx, rbx, CTRL_SIZE
     add rbx, [ctrl_table]
     cmp dword [rbx + CTRL.kind], CTRL_SCROLLVIEW
+    je .wesc_ok
+    cmp dword [rbx + CTRL.kind], CTRL_PANEL
     jne .win_child_lp
+.wesc_ok:
     mov eax, [hp_auto_y]
     cmp dword [hp_row_mode], 0
     je .wesc_nr
@@ -3601,11 +3625,32 @@ parse_html_document:
     jmp .def_done
 .def_sp:
     cmp r14d, CTRL_SPLITTER
-    jne .def_done
+    jne .def_panel
     mov dword [has_ui_ext_cls], 1
     mov dword [rbx + CTRL.w], 440
     mov dword [rbx + CTRL.h], 200
     mov dword [rbx + CTRL.extra_val2], -1
+    jmp .def_done
+.def_panel:
+    cmp r14d, CTRL_PANEL
+    jne .def_drop
+    mov dword [has_panel_ctrls], 1
+    mov dword [rbx + CTRL.w], 340
+    mov dword [rbx + CTRL.h], 140
+    jmp .def_done
+.def_drop:
+    cmp r14d, CTRL_DROPZONE
+    jne .def_toggle
+    mov dword [has_drop_ctrls], 1
+    mov dword [rbx + CTRL.w], 320
+    mov dword [rbx + CTRL.h], 84
+    jmp .def_done
+.def_toggle:
+    cmp r14d, CTRL_TOGGLE
+    jne .def_done
+    mov dword [has_toggle_ctrls], 1
+    mov dword [rbx + CTRL.w], 180
+    mov dword [rbx + CTRL.h], 28
 .def_done:
 
     ; Temporary state for deferred attributes & schema validation
@@ -3641,6 +3686,21 @@ parse_html_document:
     mov dword [hp_is_num_input], 0
     mov dword [hp_split_pos], 180
     mov dword [hp_scrollable], 0
+    mov dword [hp_editable], 0
+    mov dword [hp_multiple], 0
+    mov dword [hp_checkboxes], 0
+    mov dword [hp_is_time_picker], 0
+    mov dword [hp_panel_bg], -1
+    mov dword [hp_panel_border], 0
+    mov qword [hp_parts_ptr], 0
+    mov qword [hp_parts_len], 0
+    mov dword [hp_visible_val], 1
+    mov qword [hp_chk_bind_ptr], 0
+    mov qword [hp_chk_bind_len], 0
+    mov qword [hp_dis_bind_ptr], 0
+    mov qword [hp_dis_bind_len], 0
+    mov qword [hp_vis_bind_ptr], 0
+    mov qword [hp_vis_bind_len], 0
     ; Apply HTML heading defaults (<h1>=18pt bold, <h2>=14pt bold, <h3>=12pt bold)
     mov eax, [hp_is_heading]
     cmp eax, 1
@@ -3818,8 +3878,20 @@ parse_html_document:
     call html_ieq
     pop rsi
     test eax, eax
-    jz .ty_bad
+    jz .ty_time
     mov dword [hp_is_num_input], 1
+    jmp .ca_lp
+.ty_time:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_time]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jz .ty_bad
+    mov dword [rbx + CTRL.kind], CTRL_DATE
+    mov dword [hp_is_time_picker], 1
     jmp .ca_lp
 .ty_bad:
     ; E0206: Unsupported <input type="...">
@@ -3969,6 +4041,20 @@ parse_html_document:
     jz .ca_tip
     mov ecx, ATTR_BIT_CHECKED
     call html_mark_attr
+    ; Support reactive checked={{flag}}!
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    call html_has_mustache
+    pop rsi
+    test eax, eax
+    jz .chk_static
+    mov [hp_chk_bind_ptr], r8
+    mov [hp_chk_bind_len], r9
+    mov eax, [hp_val_src_off]
+    mov [hp_chk_bind_off], eax
+    jmp .ca_lp
+.chk_static:
     ; check if not "false" and not "0"
     cmp r9, 1
     jne .chk_t
@@ -4041,6 +4127,24 @@ parse_html_document:
     jnz .set_split_val
     attr_is ha_scrollable
     jnz .set_scrollable_val
+    attr_is ha_visible
+    jnz .set_visible_val
+    attr_is ha_editable
+    jnz .set_editable_val
+    attr_is ha_multiple
+    jnz .set_multiple_val
+    attr_is ha_checkboxes
+    jnz .set_checkboxes_val
+    attr_is ha_bg
+    jnz .set_bg_val
+    attr_is ha_border
+    jnz .set_border_val
+    attr_is ha_parts
+    jnz .set_parts_val
+    attr_is ha_ondrop
+    jnz .set_ev_drop
+    attr_is ha_mode
+    jnz .set_mode_val
     attr_is ha_shield
     jz .ca_unknown
     mov ecx, ATTR_BIT_SHIELD
@@ -4146,6 +4250,19 @@ parse_html_document:
 .set_disabled_val:
     mov ecx, ATTR_BIT_DISABLED
     call html_mark_attr
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    call html_has_mustache
+    pop rsi
+    test eax, eax
+    jz .sdv_static
+    mov [hp_dis_bind_ptr], r8
+    mov [hp_dis_bind_len], r9
+    mov eax, [hp_val_src_off]
+    mov [hp_dis_bind_off], eax
+    jmp .ca_lp
+.sdv_static:
     cmp r9, 1
     jne .sdv_chk_f
     cmp byte [r8], '0'
@@ -4314,6 +4431,154 @@ parse_html_document:
     mov dword [hp_scrollable], 1
     jmp .ca_lp
 
+.set_visible_val:
+    mov ecx, ATTR_BIT_VISIBLE
+    call html_mark_attr
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    call html_has_mustache
+    pop rsi
+    test eax, eax
+    jz .svv_static
+    mov [hp_vis_bind_ptr], r8
+    mov [hp_vis_bind_len], r9
+    mov eax, [hp_val_src_off]
+    mov [hp_vis_bind_off], eax
+    jmp .ca_lp
+.svv_static:
+    cmp r9, 1
+    jne .svv_chk_f
+    cmp byte [r8], '0'
+    je .svv_off
+.svv_chk_f:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ha_false]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .svv_off
+    mov dword [hp_visible_val], 1
+    jmp .ca_lp
+.svv_off:
+    mov dword [hp_visible_val], 0
+    jmp .ca_lp
+
+.set_editable_val:
+    mov ecx, ATTR_BIT_EDITABLE
+    call html_mark_attr
+    cmp r9, 1
+    jne .sed_f
+    cmp byte [r8], '0'
+    je .ca_lp
+.sed_f:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ha_false]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .ca_lp
+    mov dword [hp_editable], 1
+    jmp .ca_lp
+
+.set_multiple_val:
+    mov ecx, ATTR_BIT_MULTIPLE
+    call html_mark_attr
+    cmp r9, 1
+    jne .smu_f
+    cmp byte [r8], '0'
+    je .ca_lp
+.smu_f:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ha_false]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .ca_lp
+    mov dword [hp_multiple], 1
+    jmp .ca_lp
+
+.set_checkboxes_val:
+    mov ecx, ATTR_BIT_CHECKBOXES
+    call html_mark_attr
+    cmp r9, 1
+    jne .scb_f
+    cmp byte [r8], '0'
+    je .ca_lp
+.scb_f:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ha_false]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .ca_lp
+    mov dword [hp_checkboxes], 1
+    jmp .ca_lp
+
+.set_bg_val:
+    mov ecx, ATTR_BIT_BG
+    call html_mark_attr
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    call html_parse_hex_color
+    pop rsi
+    mov [hp_panel_bg], eax
+    jmp .ca_lp
+
+.set_border_val:
+    mov ecx, ATTR_BIT_BG
+    call html_mark_attr
+    cmp r9, 1
+    jne .sbd_f
+    cmp byte [r8], '0'
+    je .ca_lp
+.sbd_f:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ha_false]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .ca_lp
+    mov dword [hp_panel_border], 1
+    jmp .ca_lp
+
+.set_parts_val:
+    mov ecx, ATTR_BIT_PARTS
+    call html_mark_attr
+    mov [hp_parts_ptr], r8
+    mov [hp_parts_len], r9
+    jmp .ca_lp
+
+.set_ev_drop:
+    mov ecx, ATTR_BIT_ONDROP
+    call html_mark_attr
+    jmp .set_ev
+
+.set_mode_val:
+    mov ecx, ATTR_BIT_MODE
+    call html_mark_attr
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_time]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jz .ca_lp
+    mov dword [hp_is_time_picker], 1
+    jmp .ca_lp
+
 .ca_unknown:
     call html_emit_unknown_attr
     jmp .ca_lp
@@ -4362,10 +4627,38 @@ parse_html_document:
     jmp .ca_lp
 .cba_scroll:
     attr_is ha_scrollable
-    jz .ca_unknown
+    jz .cba_editable
     mov ecx, ATTR_BIT_SCROLLABLE
     call html_mark_attr
     mov dword [hp_scrollable], 1
+    jmp .ca_lp
+.cba_editable:
+    attr_is ha_editable
+    jz .cba_multiple
+    mov ecx, ATTR_BIT_EDITABLE
+    call html_mark_attr
+    mov dword [hp_editable], 1
+    jmp .ca_lp
+.cba_multiple:
+    attr_is ha_multiple
+    jz .cba_checkboxes
+    mov ecx, ATTR_BIT_MULTIPLE
+    call html_mark_attr
+    mov dword [hp_multiple], 1
+    jmp .ca_lp
+.cba_checkboxes:
+    attr_is ha_checkboxes
+    jz .cba_border
+    mov ecx, ATTR_BIT_CHECKBOXES
+    call html_mark_attr
+    mov dword [hp_checkboxes], 1
+    jmp .ca_lp
+.cba_border:
+    attr_is ha_border
+    jz .ca_unknown
+    mov ecx, ATTR_BIT_BG
+    call html_mark_attr
+    mov dword [hp_panel_border], 1
     jmp .ca_lp
 
 .ca_s1:
@@ -4676,9 +4969,22 @@ parse_html_document:
     xor r10, r10
     call html_add_initop
 .fin_num_op:
-    ; <input type="number" min=.. max=.. /> -> INIT_NUM_BUDDY
+    ; Persist creation-time style variant bits into CTRL.style_flags
+    cmp dword [hp_is_time_picker], 0
+    je .fin_sf_ed
+    or dword [rbx + CTRL.style_flags], 0x80
+.fin_sf_ed:
+    cmp dword [hp_editable], 0
+    je .fin_sf_mu
+    or dword [rbx + CTRL.style_flags], 0x10000
+.fin_sf_mu:
+    cmp dword [hp_multiple], 0
+    je .fin_sf_num
+    or dword [rbx + CTRL.style_flags], 0x20000
+.fin_sf_num:
+    ; <input type="number" min=.. max=.. /> -> INIT_NUM_BUDDY; else <slider>/<progress>/<spinner> min/max -> INIT_RANGE!
     cmp dword [hp_is_num_input], 0
-    je .fin_cols_op
+    je .fin_rng_op
     mov eax, [hp_max_val]
     shl rax, 32
     mov edx, [hp_min_val]
@@ -4689,6 +4995,101 @@ parse_html_document:
     mov r8d, [rbx + CTRL.kind]
     xor r9, r9
     call html_add_initop
+    jmp .fin_lvchk_op
+.fin_rng_op:
+    cmp dword [hp_has_minmax], 0
+    je .fin_lvchk_op
+    mov eax, [hp_max_val]
+    shl rax, 32
+    mov edx, [hp_min_val]
+    or rax, rdx
+    mov r10, rax
+    mov ecx, INIT_RANGE
+    mov edx, [rbx + CTRL.index]
+    mov r8d, [rbx + CTRL.kind]
+    xor r9, r9
+    call html_add_initop
+.fin_lvchk_op:
+    cmp dword [hp_checkboxes], 0
+    je .fin_parts_op
+    mov ecx, INIT_LV_CHECK
+    mov edx, [rbx + CTRL.index]
+    mov r8d, [rbx + CTRL.kind]
+    xor r9, r9
+    mov r10, 1
+    call html_add_initop
+.fin_parts_op:
+    cmp qword [hp_parts_ptr], 0
+    je .fin_panel_op
+    push rsi
+    mov rsi, [hp_parts_ptr]
+    mov rcx, [hp_parts_len]
+    call rdata_add_cstr
+    pop rsi
+    mov ecx, INIT_STATUS_PARTS
+    mov edx, [rbx + CTRL.index]
+    mov r8d, CTRL_STATUS
+    mov r9, rax
+    xor r10, r10
+    call html_add_initop
+.fin_panel_op:
+    cmp dword [rbx + CTRL.kind], CTRL_PANEL
+    jne .fin_vis_op
+    mov eax, [hp_panel_bg]
+    cmp eax, -1
+    jne .fin_panel_emit
+    cmp dword [hp_panel_border], 0
+    je .fin_vis_op
+.fin_panel_emit:
+    mov r10d, [hp_panel_border]
+    shl r10, 32
+    mov eax, [hp_panel_bg]
+    or r10, rax
+    mov ecx, INIT_PANEL_STYLE
+    mov edx, [rbx + CTRL.index]
+    mov r8d, CTRL_PANEL
+    xor r9, r9
+    call html_add_initop
+.fin_vis_op:
+    cmp dword [hp_visible_val], 0
+    jne .fin_attr_binds
+    mov ecx, INIT_DISABLED
+    mov edx, [rbx + CTRL.index]
+    mov r8d, [rbx + CTRL.kind]
+    xor r9, r9
+    mov r10, 2                  ; ival=2 -> ShowWindow(hwnd, SW_HIDE)
+    call html_add_initop
+.fin_attr_binds:
+    ; Register reactive checked={{...}}, disabled={{...}}, visible={{...}} bindings!
+    cmp qword [hp_chk_bind_ptr], 0
+    je .fin_dis_bind
+    mov ecx, [rbx + CTRL.index]
+    mov edx, [rbx + CTRL.kind]
+    mov r8d, 2                  ; checked
+    mov r9, [hp_chk_bind_ptr]
+    mov r10, [hp_chk_bind_len]
+    mov r11d, [hp_chk_bind_off]
+    call html_add_bind
+.fin_dis_bind:
+    cmp qword [hp_dis_bind_ptr], 0
+    je .fin_vis_bind
+    mov ecx, [rbx + CTRL.index]
+    mov edx, [rbx + CTRL.kind]
+    mov r8d, 3                  ; disabled
+    mov r9, [hp_dis_bind_ptr]
+    mov r10, [hp_dis_bind_len]
+    mov r11d, [hp_dis_bind_off]
+    call html_add_bind
+.fin_vis_bind:
+    cmp qword [hp_vis_bind_ptr], 0
+    je .fin_cols_op
+    mov ecx, [rbx + CTRL.index]
+    mov edx, [rbx + CTRL.kind]
+    mov r8d, 4                  ; visible
+    mov r9, [hp_vis_bind_ptr]
+    mov r10, [hp_vis_bind_len]
+    mov r11d, [hp_vis_bind_off]
+    call html_add_bind
 .fin_cols_op:
     ; <table columns="Name,Size,Modified"> -> split CSV -> INIT_LVIEW_COL
     cmp qword [hp_cols_ptr], 0
@@ -4807,6 +5208,11 @@ parse_html_document:
     ; For IP -> INIT_IP_VAL
     cmp eax, CTRL_IP
     je .fv_ip
+    ; For Date/Time/Calendar -> INIT_DATE_VAL
+    cmp eax, CTRL_DATE
+    je .fv_date
+    cmp eax, CTRL_CAL
+    je .fv_date
     ; For numeric controls -> INIT_INT_VAL
     cmp eax, CTRL_BAR
     je .fv_int
@@ -4824,6 +5230,8 @@ parse_html_document:
     je .fv_int
     cmp eax, CTRL_TAB
     je .fv_int
+    cmp eax, CTRL_TOGGLE
+    je .fv_int
     ; Otherwise (in, pass, memo, lbl, btn, status, etc.) -> set initial text!
     push rsi
     mov rsi, [hp_val_ptr]
@@ -4831,6 +5239,20 @@ parse_html_document:
     call rdata_add_cstr
     pop rsi
     mov [rbx + CTRL.text_off], rax
+    jmp .fin_body
+
+.fv_date:
+    push rsi
+    mov rsi, [hp_val_ptr]
+    mov rcx, [hp_val_len]
+    call rdata_add_cstr
+    pop rsi
+    mov ecx, INIT_DATE_VAL
+    mov edx, [rbx + CTRL.index]
+    mov r8d, [rbx + CTRL.kind]
+    mov r9, rax
+    xor r10, r10
+    call html_add_initop
     jmp .fin_body
 
 .fv_ip:
@@ -4875,8 +5297,10 @@ parse_html_document:
     cmp eax, CTRL_LVIEW
     je .parse_options
 
-    ; Container controls: scrollview, splitter, toolbar, splitbutton
+    ; Container controls: scrollview, panel, splitter, toolbar, splitbutton
     cmp eax, CTRL_SCROLLVIEW
+    je .enter_scrollview
+    cmp eax, CTRL_PANEL
     je .enter_scrollview
     cmp eax, CTRL_SPLITTER
     je .enter_splitter
@@ -4885,7 +5309,7 @@ parse_html_document:
     cmp eax, CTRL_SPLITBTN
     je .parse_splitbtn_items
 
-    ; Text-body controls: lbl, btn, chk, radio, memo, box, link, cmdlink, richedit
+    ; Text-body controls: lbl, btn, chk, radio, memo, box, link, cmdlink, richedit, dropzone, toggle
     cmp eax, CTRL_LBL
     je .read_txt_body
     cmp eax, CTRL_BTN
@@ -4903,6 +5327,10 @@ parse_html_document:
     cmp eax, CTRL_CMDLINK
     je .read_txt_body
     cmp eax, CTRL_RICHEDIT
+    je .read_txt_body
+    cmp eax, CTRL_DROPZONE
+    je .read_txt_body
+    cmp eax, CTRL_TOGGLE
     je .read_txt_body
     ; Void controls (input, progress, slider, hr, statusbar, spin, date, cal, ip, hotkey)
     jmp .win_child_lp
@@ -5866,6 +6294,12 @@ ht_scrollview   db 'scrollview', 0
 ht_splitter     db 'splitter', 0
 ht_split        db 'split', 0
 ht_pane         db 'pane', 0
+ht_panel        db 'panel', 0
+ht_card         db 'card', 0
+ht_dropzone     db 'dropzone', 0
+ht_toggle       db 'toggle', 0
+ht_switch       db 'switch', 0
+ht_time         db 'time', 0
 ht_radiogroup   db 'radiogroup', 0
 ht_thead        db 'thead', 0
 ht_tbody        db 'tbody', 0
@@ -5954,6 +6388,14 @@ ha_max          db 'max', 0
 ha_split        db 'split', 0
 ha_scrollable   db 'scrollable', 0
 ha_number       db 'number', 0
+ha_visible      db 'visible', 0
+ha_editable     db 'editable', 0
+ha_multiple     db 'multiple', 0
+ha_checkboxes   db 'checkboxes', 0
+ha_bg           db 'bg', 0
+ha_border       db 'border', 0
+ha_parts        db 'parts', 0
+ha_mode         db 'mode', 0
 
 ht_a_open       db '<a href="#">'
 ht_a_close      db '</a>'
@@ -6256,8 +6698,8 @@ html_peek_div_scrollable:
     pop rsi
     ret
 
-; Per-control attribute capability table (indexed by CTRL_* 0..31)
-A_BASE = ATTR_ID or ATTR_GEOM or ATTR_LAYOUT or ATTR_TIP
+; Per-control attribute capability table (indexed by CTRL_* 0..34)
+A_BASE = ATTR_ID or ATTR_GEOM or ATTR_LAYOUT or ATTR_TIP or ATTR_VISIBLE
 ctrl_attr_caps:
     dd A_BASE or ATTR_TEXT or ATTR_STYLE                                                                                                         ; 0  CTRL_LBL (<h1>-<h3>/<label>)
     dd A_BASE or ATTR_TEXT or ATTR_SHIELD or ATTR_ONCLICK or ATTR_DISABLED or ATTR_STYLE                                                         ; 1  CTRL_BTN
@@ -6268,18 +6710,18 @@ ctrl_attr_caps:
     dd A_BASE or ATTR_TEXT or ATTR_CHECKED or ATTR_ONCLICK or ATTR_ONCHANGE or ATTR_DISABLED or ATTR_STYLE                                       ; 6  CTRL_RADIO
     dd A_BASE or ATTR_VALUE or ATTR_INDET or ATTR_MINMAX                                                                                         ; 7  CTRL_BAR
     dd A_BASE or ATTR_VALUE or ATTR_ONCHANGE or ATTR_DISABLED or ATTR_MINMAX                                                                     ; 8  CTRL_SLIDER
-    dd A_BASE or ATTR_VALUE or ATTR_ONCHANGE or ATTR_ONDBL or ATTR_DISABLED                                                                      ; 9  CTRL_LIST
-    dd A_BASE or ATTR_VALUE or ATTR_ONCHANGE or ATTR_DISABLED                                                                                    ; 10 CTRL_COMBO
+    dd A_BASE or ATTR_VALUE or ATTR_ONCHANGE or ATTR_ONDBL or ATTR_DISABLED or ATTR_MULTIPLE                                                     ; 9  CTRL_LIST
+    dd A_BASE or ATTR_VALUE or ATTR_ONCHANGE or ATTR_ONINPUT or ATTR_DISABLED or ATTR_EDITABLE                                                   ; 10 CTRL_COMBO
     dd A_BASE or ATTR_TEXT or ATTR_STYLE                                                                                                         ; 11 CTRL_BOX
-    dd ATTR_ID or ATTR_GEOM or ATTR_LAYOUT                                                                                                       ; 12 CTRL_SEP (<hr>)
+    dd ATTR_ID or ATTR_GEOM or ATTR_LAYOUT or ATTR_VISIBLE                                                                                       ; 12 CTRL_SEP (<hr>)
     dd A_BASE or ATTR_VALUE or ATTR_ONCHANGE or ATTR_DISABLED                                                                                    ; 13 CTRL_SCROLL
-    dd ATTR_ID or ATTR_TEXT                                                                                                                      ; 14 CTRL_STATUS
+    dd ATTR_ID or ATTR_TEXT or ATTR_PARTS or ATTR_VISIBLE                                                                                        ; 14 CTRL_STATUS
     dd A_BASE or ATTR_VALUE or ATTR_ONCHANGE or ATTR_DISABLED                                                                                    ; 15 CTRL_TAB
-    dd ATTR_ID or ATTR_VALUE or ATTR_DISABLED or ATTR_MINMAX                                                                                     ; 16 CTRL_SPIN
-    dd A_BASE or ATTR_VALUE or ATTR_ONCHANGE or ATTR_DISABLED                                                                                    ; 17 CTRL_DATE
-    dd A_BASE or ATTR_ONCHANGE or ATTR_DISABLED                                                                                                  ; 18 CTRL_CAL
+    dd ATTR_ID or ATTR_VALUE or ATTR_DISABLED or ATTR_MINMAX or ATTR_VISIBLE                                                                     ; 16 CTRL_SPIN
+    dd A_BASE or ATTR_VALUE or ATTR_ONCHANGE or ATTR_DISABLED or ATTR_MODE                                                                       ; 17 CTRL_DATE
+    dd A_BASE or ATTR_VALUE or ATTR_ONCHANGE or ATTR_DISABLED                                                                                    ; 18 CTRL_CAL
     dd A_BASE or ATTR_ONCHANGE or ATTR_ONDBL or ATTR_DISABLED                                                                                    ; 19 CTRL_TREE
-    dd A_BASE or ATTR_ONCHANGE or ATTR_ONDBL or ATTR_DISABLED or ATTR_COLS                                                                       ; 20 CTRL_LVIEW
+    dd A_BASE or ATTR_ONCHANGE or ATTR_ONDBL or ATTR_DISABLED or ATTR_COLS or ATTR_CHECKBOXES                                                    ; 20 CTRL_LVIEW
     dd A_BASE or ATTR_TEXT or ATTR_ONCLICK or ATTR_DISABLED                                                                                      ; 21 CTRL_LINK
     dd A_BASE or ATTR_VALUE or ATTR_DISABLED                                                                                                     ; 22 CTRL_IP
     dd A_BASE or ATTR_VALUE or ATTR_DISABLED                                                                                                     ; 23 CTRL_HOTKEY
@@ -6291,6 +6733,9 @@ ctrl_attr_caps:
     dd A_BASE or ATTR_TEXT or ATTR_ONCLICK or ATTR_DISABLED                                                                                      ; 29 CTRL_SPLITBTN
     dd A_BASE or ATTR_SCROLLABLE                                                                                                                 ; 30 CTRL_SCROLLVIEW
     dd A_BASE or ATTR_SPLIT or ATTR_VALUE                                                                                                        ; 31 CTRL_SPLITTER
+    dd A_BASE or ATTR_BG                                                                                                                         ; 32 CTRL_PANEL
+    dd A_BASE or ATTR_TEXT or ATTR_ONDROP or ATTR_DISABLED                                                                                       ; 33 CTRL_DROPZONE
+    dd A_BASE or ATTR_TEXT or ATTR_VALUE or ATTR_CHECKED or ATTR_ONCLICK or ATTR_ONCHANGE or ATTR_DISABLED                                       ; 34 CTRL_TOGGLE
 
 ctrl_kind_names:
     dq ckn_lbl, ckn_btn, ckn_in, ckn_pass, ckn_memo, ckn_chk, ckn_radio
@@ -6298,6 +6743,7 @@ ctrl_kind_names:
     dq ckn_status, ckn_tab, ckn_spin, ckn_date, ckn_cal, ckn_tree, ckn_lview
     dq ckn_link, ckn_ip, ckn_hotkey, ckn_img, ckn_canvas
     dq ckn_richedit, ckn_toolbar, ckn_cmdlink, ckn_splitbtn, ckn_scrollview, ckn_splitter
+    dq ckn_panel, ckn_dropzone, ckn_toggle
 
 ckn_lbl     db '<label>', 0
 ckn_btn     db '<button>', 0
@@ -6331,6 +6777,9 @@ ckn_cmdlink db '<commandlink>', 0
 ckn_splitbtn db '<splitbutton>', 0
 ckn_scrollview db '<scrollview>', 0
 ckn_splitter db '<splitter>', 0
+ckn_panel   db '<panel>', 0
+ckn_dropzone db '<dropzone>', 0
+ckn_toggle  db '<toggle>', 0
 
 attr_help_table:
     dq 0                ; 0 ID
@@ -6357,19 +6806,27 @@ attr_help_table:
     dq ah_minmax        ; 21 MINMAX
     dq ah_split         ; 22 SPLIT
     dq ah_scrollable    ; 23 SCROLLABLE
+    dq ah_visible       ; 24 VISIBLE
+    dq ah_editable      ; 25 EDITABLE
+    dq ah_multiple      ; 26 MULTIPLE
+    dq ah_checkboxes    ; 27 CHECKBOXES
+    dq ah_bg            ; 28 BG
+    dq ah_parts         ; 29 PARTS
+    dq ah_ondrop        ; 30 ONDROP
+    dq ah_mode          ; 31 MODE
 
 ah_geom     db 'auto-positioned controls (<statusbar>, <spinner>) do not accept x/y/w/h', 0
 ah_layout   db 'anchor/flex cannot be used on auto-docked controls', 0
 ah_tip      db 'tooltips are not supported on <hr>, <statusbar>, or <spinner>', 0
 ah_text     db 'this control does not display caption text', 0
-ah_value    db 'value is supported on input, progress, slider, scrollbar, spinner, select, listbox, tabs, datepicker, ip, and hotkey', 0
-ah_checked  db 'checked is only valid on <checkbox> and <radio>', 0
-ah_shield   db 'shield is only valid on <button>', 0
+ah_value    db 'value is supported on input, progress, slider, scrollbar, spinner, select, listbox, tabs, datepicker, calendar, toggle, splitter, ip, and hotkey', 0
+ah_checked  db 'checked is only valid on <checkbox>, <radio>, and <toggle>', 0
+ah_shield   db 'shield is only valid on <button> and <commandlink>', 0
 ah_src      db 'src is only valid on <img>', 0
 ah_type     db 'type is only valid on <input>', 0
-ah_onclick  db 'onclick is only valid on <button>, <checkbox>, <radio>, and <a>', 0
+ah_onclick  db 'onclick is only valid on <button>, <checkbox>, <radio>, <toggle>, <commandlink>, <splitbutton>, and <a>', 0
 ah_onchange db 'onchange is only valid on interactive input, toggle, range, date, or list controls', 0
-ah_oninput  db 'oninput is only valid on <input>, <password>, and <textarea>', 0
+ah_oninput  db 'oninput is only valid on <input>, <password>, <textarea>, <richedit>, and <select editable>', 0
 ah_ondbl    db 'ondblclick is only valid on <listbox>, <table>, and <tree>', 0
 ah_placeholder db 'placeholder is only valid on <input> and <password>', 0
 ah_disabled db 'disabled is only valid on interactive controls (not <label>, <progress>, <group>, <hr>, <statusbar>, <img>, or <canvas>)', 0
@@ -6381,5 +6838,13 @@ ah_note     db 'note is only valid on <commandlink>', 0
 ah_minmax   db 'min/max are only valid on <input type="number">, <slider>, <progress>, and <spinner>', 0
 ah_split    db 'split is only valid on <splitter>', 0
 ah_scrollable db 'scrollable is only valid on <scrollview> or <div scrollable>', 0
+ah_visible  db 'visible controls initial or reactive show/hide state', 0
+ah_editable db 'editable is only valid on <select>', 0
+ah_multiple db 'multiple is only valid on <listbox>', 0
+ah_checkboxes db 'checkboxes is only valid on <table>', 0
+ah_bg       db 'bg and border are only valid on <panel> or <card>', 0
+ah_parts    db 'parts is only valid on <statusbar>', 0
+ah_ondrop   db 'ondrop is only valid on <window> and <dropzone>', 0
+ah_mode     db 'mode is only valid on <datepicker> (use mode="time")', 0
 
 include 'es6_import.inc'

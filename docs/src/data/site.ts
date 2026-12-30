@@ -183,10 +183,10 @@ export const DOC_PAGES: DocPageMeta[] = [
     route: '/reference/controls',
     section: 'reference',
     sectionLabel: 'Reference',
-    title: 'UI controls reference (32 widgets)',
-    shortTitle: 'UI Controls (32)',
+    title: 'UI controls reference (35 widgets)',
+    shortTitle: 'UI Controls (35)',
     summary:
-      'Complete reference for all root tags and 32 native Windows HTML-aligned UI widgets, aliases, allowed attributes, and script properties and methods.',
+      'Complete reference for all root tags and 35 native Windows HTML-aligned UI widgets, aliases, allowed attributes, and script properties and methods.',
     audience: 'All developers',
     headings: [
       { id: 'schema-overview', title: 'Compile-time attribute validation', level: 2 },

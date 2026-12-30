@@ -210,6 +210,57 @@ emit_ui_ext_runtime:
     mov dl, REG_RAX
     call emit_mov_rbp_reg       ; [rbp-40] = hFont
 
+    ; Persist HFONT & style_flags in G_CTRL_FONTS[ctrl_idx] (freeing previous HFONT to avoid GDI leak on DPI changes!)
+    mov cl, REG_RAX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov rdx, G_CTRL_FONTS
+    call emit_lea_data
+    mov eax, 0x04E0C148         ; shl rax, 4 (16 bytes per entry)
+    call emit_d
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xC201              ; add rdx, rax
+    call emit_w
+    mov ecx, 48
+    mov dl, REG_RDX
+    call emit_mov_rbp_reg       ; [rbp-48] = &G_CTRL_FONTS[idx]
+    ; oldHFont = [rdx]; if oldHFont != 0 -> DeleteObject(oldHFont)
+    mov al, 0x48
+    call emit_b
+    mov ax, 0x028B              ; mov rax, [rdx]
+    call emit_w
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, IMP_DeleteObject
+    call emit_call_iat
+    mov rcx, r12
+    call patch_rel32_here
+    ; Store new HFONT at [entry+0] and style_flags at [entry+8]
+    mov cl, REG_RDX
+    mov edx, 48
+    call emit_mov_reg_rbp
+    mov cl, REG_RAX
+    mov edx, 40
+    call emit_mov_reg_rbp
+    mov al, 0x48
+    call emit_b
+    mov ax, 0x0289              ; mov [rdx], rax
+    call emit_w
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov al, 0x89
+    call emit_b
+    mov ax, 0x0842              ; mov [rdx+8], eax
+    call emit_w
+
     ; SendMessageW(hwnd, WM_SETFONT=0x30, hFont, 1)
     mov ecx, 8
     call uiext_emit_load_hwnd
@@ -2210,7 +2261,7 @@ emit_ui_ext_runtime:
     ; --- 213. RT_SPLIT_WNDPROC(rcx=hwnd, edx=msg, r8=wp, r9=lp) ---
     mov rcx, RT_SPLIT_WNDPROC
     call set_rt_entry
-    mov ecx, 0x90
+    mov ecx, 0xB0
     call emit_prologue
     mov ecx, 8
     mov dl, REG_RCX
@@ -2620,6 +2671,116 @@ emit_ui_ext_runtime:
     mov rcx, r12
     call patch_rel32_here
 
+    ; WM_SIZE (0x0005): re-fit pane0 & pane1 cleanly when splitter resizes!
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov al, 0x3D
+    call emit_b
+    mov eax, 0x0005
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov rdx, -12                ; GWL_ID
+    call emit_mov_reg_imm64
+    mov rcx, IMP_GetWindowLongPtrW
+    call emit_call_iat
+    mov ax, 0x2D48
+    call emit_w
+    mov eax, 1000
+    call emit_d
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_SPLIT_APPLY
+    call emit_call_rt
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    call emit_epilogue
+    mov rcx, r12
+    call patch_rel32_here
+
+    ; WM_PAINT (0x000F): draw visible 6px native splitter bar + subtle center grip!
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov al, 0x3D
+    call emit_b
+    mov eax, 0x000F
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    ; Use [rbp-136] for PAINTSTRUCT(72B) & [rbp-64] for RECT(16B) — wait: frame is 0x90 (144B),
+    ; so [rbp-144..rbp-73] = PAINTSTRUCT(72B) and [rbp-64..rbp-49] = RECT(16B), [rbp-40]=hdc, [rbp-48]=hBr!
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov edx, 144
+    call emit_lea_rbp
+    mov rcx, IMP_BeginPaint
+    call emit_call_iat
+    mov ecx, 40
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; hdc
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov edx, 64
+    call emit_lea_rbp
+    mov rcx, IMP_GetClientRect
+    call emit_call_iat
+    mov cl, REG_RCX
+    mov edx, 0x00D8D8D8
+    cmp dword [win_dark_mode], 0
+    je .sp_bar_l
+    mov edx, 0x003C3C3C
+.sp_bar_l:
+    call emit_mov_reg_imm32
+    mov rcx, IMP_CreateSolidBrush
+    call emit_call_iat
+    mov ecx, 48
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; hBr
+    mov cl, REG_RCX
+    mov edx, 40
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov edx, 64
+    call emit_lea_rbp
+    mov cl, REG_R8
+    mov edx, 48
+    call emit_mov_reg_rbp
+    mov rcx, IMP_FillRect
+    call emit_call_iat
+    mov cl, REG_RCX
+    mov edx, 48
+    call emit_mov_reg_rbp
+    mov rcx, IMP_DeleteObject
+    call emit_call_iat
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov edx, 144
+    call emit_lea_rbp
+    mov rcx, IMP_EndPaint
+    call emit_call_iat
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    call emit_epilogue
+    mov rcx, r12
+    call patch_rel32_here
+
     ; Default DefWindowProcW
     mov cl, REG_RCX
     mov edx, 8
@@ -2940,10 +3101,13 @@ emit_ui_ext_runtime:
 .skip_num_buddy:
 
     ; ========================================================================
-    ; 216. RT_UI_EXT_INIT() — init G_CTRL_COLORS (-1) & register custom classes
+    ; 216. RT_UI_EXT_INIT() — init G_CTRL_COLORS / G_PANEL_BG & register custom classes
     ; ========================================================================
     mov eax, [has_ctrl_colors]
     or eax, [has_ui_ext_cls]
+    or eax, [has_panel_ctrls]
+    or eax, [has_drop_ctrls]
+    or eax, [has_toggle_ctrls]
     test eax, eax
     jz .skip_ui_ext_init
 
@@ -2971,8 +3135,31 @@ emit_ui_ext_runtime:
     call emit_w
 .uei_no_colors:
 
-    cmp dword [has_ui_ext_cls], 0
-    je .uei_no_cls
+    cmp dword [has_panel_ctrls], 0
+    je .uei_no_pbg
+    ; Fill G_PANEL_BG (256 qwords) with low32=-1 (default bg), high32=0 (no border)
+    mov cl, REG_RDI
+    mov rdx, G_PANEL_BG
+    call emit_lea_data
+    mov cl, REG_RAX
+    mov rdx, 0x00000000FFFFFFFF
+    call emit_mov_reg_imm64
+    mov al, 0xB9                ; mov ecx, 256
+    call emit_b
+    mov eax, 256
+    call emit_d
+    mov al, 0xF3
+    call emit_b
+    mov ax, 0xAB48              ; rep stosq
+    call emit_w
+.uei_no_pbg:
+
+    mov eax, [has_ui_ext_cls]
+    or eax, [has_panel_ctrls]
+    or eax, [has_drop_ctrls]
+    or eax, [has_toggle_ctrls]
+    test eax, eax
+    jz .uei_no_cls
     mov cl, REG_RAX
     mov rdx, G_UI_EXT_CLS_DONE
     call emit_mov_reg_data
@@ -3051,8 +3238,23 @@ emit_ui_ext_runtime:
         mov rcx, IMP_RegisterClassExW
         call emit_call_iat
     }
+    cmp dword [has_ui_ext_cls], 0
+    je .uei_no_scsp
     uiext_reg_cls RT_SCROLL_WNDPROC, 32512, off_s_cls_scrollview
     uiext_reg_cls RT_SPLIT_WNDPROC,  32644, off_s_cls_split
+.uei_no_scsp:
+    cmp dword [has_panel_ctrls], 0
+    je .uei_no_pn
+    uiext_reg_cls RT_PANEL_WNDPROC,  32512, off_s_cls_panel
+.uei_no_pn:
+    cmp dword [has_drop_ctrls], 0
+    je .uei_no_dz
+    uiext_reg_cls RT_DROPZONE_WNDPROC, 32512, off_s_cls_drop
+.uei_no_dz:
+    cmp dword [has_toggle_ctrls], 0
+    je .uei_no_tg
+    uiext_reg_cls RT_TOGGLE_WNDPROC, 32649, off_s_cls_toggle
+.uei_no_tg:
     mov rcx, r12
     call patch_rel32_here
 .uei_no_cls:
