@@ -49,10 +49,17 @@ if ($LASTEXITCODE -ne 0) { throw "FASM assembly failed for tests/unit_lifecycle_
 if ($LASTEXITCODE -ne 0) { throw "Pure FASM assembly unit test suite failed with exit code $LASTEXITCODE" }
 
 Write-Host "==> Running native CLI verification suites..." -ForegroundColor Cyan
-foreach ($suite in @('cli_test.exe', 'v2_test.exe', 'ffi_test.exe', 'unicode_ns_test.exe', 'db_test.exe', 'regression_test.exe', 'str_json_test.exe', 'arena_mem_test.exe', 'os_tls_test.exe', 'float_struct_test.exe')) {
+foreach ($suite in @('cli_test.exe', 'v2_test.exe', 'ffi_test.exe', 'unicode_ns_test.exe', 'db_test.exe', 'regression_test.exe', 'str_json_test.exe', 'arena_mem_test.exe', 'os_tls_test.exe', 'float_struct_test.exe', 'tier1_lang_test.exe', 'tier2_defer_test.exe', 'tier3_opt_test.exe')) {
     & (Join-Path build $suite)
     if ($LASTEXITCODE -ne 0) { throw "Native $suite failed with exit code $LASTEXITCODE" }
 }
+
+Write-Host "==> Running live PC-to-line hardware crash stack trace E2E (tier2_crash_test.exe)..." -ForegroundColor Cyan
+$crashOut = (& .\build\tier2_crash_test.exe 2>&1 | Out-String).Trim()
+if ($LASTEXITCODE -eq 0 -or $crashOut -notmatch 'waml crash: exception 0xC0000005 at tier2_crash_test\.waml:6') {
+    throw "Expected PC-to-line crash trace at tier2_crash_test.waml:6 (exit!=0), got exit=$LASTEXITCODE output:`n$crashOut"
+}
+Write-Host "[PASS] Hardware AV crash trace resolved exact source line: $crashOut"
 
 Write-Host "==> Running Win32 Textarea >10KB UTF-8 roundtrip test (notepad_12kb_test.exe)..." -ForegroundColor Cyan
 Remove-Item -ErrorAction SilentlyContinue _waml_gui_12kb_ok.txt
@@ -123,6 +130,31 @@ if ($procGfx.ExitCode -ne 0 -or $actualGfx -ne $expectedGfx) {
     throw "dark_gfx_test.exe failed (exit=$($procGfx.ExitCode))`n  expected: $expectedGfx`n  actual:   $actualGfx"
 }
 Write-Host "[PASS] Win32 Dark Mode, ContextMenu & 2D Canvas/Img E2E: $actualGfx"
+
+Write-Host "==> Running Tier 1 UI (placeholder/disabled/readonly/Tab) & Standalone Embedded Asset E2E (tier1_ui_embed_test.exe)..." -ForegroundColor Cyan
+$embedRunDir = Join-Path (Get-Location) 'build\_standalone_embed_run'
+Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $embedRunDir
+New-Item -ItemType Directory -Force -Path $embedRunDir | Out-Null
+Copy-Item build\tier1_ui_embed_test.exe (Join-Path $embedRunDir 'tier1_ui_embed_test.exe')
+$procT1 = Start-Process -FilePath (Join-Path $embedRunDir 'tier1_ui_embed_test.exe') -WorkingDirectory $embedRunDir -PassThru -Wait
+$expectedT1 = 'DISABLED_OK|READONLY_OK|PLACEHOLDER_OK|TABSTOP_OK|RSRC_70B|EMBED_DRAW_OK'
+$t1OutFile = Join-Path $embedRunDir '_waml_tier1_ui_e2e.txt'
+$actualT1 = if (Test-Path $t1OutFile) { (Get-Content $t1OutFile -Raw).Trim() } else { '<missing>' }
+Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $embedRunDir
+if ($procT1.ExitCode -ne 0 -or $actualT1 -ne $expectedT1) {
+    throw "tier1_ui_embed_test.exe failed (exit=$($procT1.ExitCode))`n  expected: $expectedT1`n  actual:   $actualT1"
+}
+Write-Host "[PASS] Tier 1 UI & Standalone PE .rsrc Embedded Asset E2E: $actualT1"
+
+Write-Host "==> Running Tier 3 Modal <dialog> & Reactive state/{{...}} E2E (tier3_dialog_state_test.exe)..." -ForegroundColor Cyan
+Remove-Item -ErrorAction SilentlyContinue _waml_tier3_dlg_state_e2e.txt
+$procT3 = Start-Process -FilePath (Resolve-Path build\tier3_dialog_state_test.exe) -PassThru -Wait
+$expectedT3 = 'INIT_SYNC_OK|MUT_SYNC_OK|MODAL_OPEN_OK|MODAL_DISABLED_OWNER|MODAL_REACTIVE_OK|MODAL_RETURN_OK|FINAL_SYNC_OK'
+$actualT3 = if (Test-Path _waml_tier3_dlg_state_e2e.txt) { (Get-Content _waml_tier3_dlg_state_e2e.txt -Raw).Trim() } else { '<missing>' }
+if ($procT3.ExitCode -ne 0 -or $actualT3 -ne $expectedT3) {
+    throw "tier3_dialog_state_test.exe failed (exit=$($procT3.ExitCode))`n  expected: $expectedT3`n  actual:   $actualT3"
+}
+Write-Host "[PASS] Tier 3 Modal <dialog> & Reactive State E2E: $actualT3"
 
 Write-Host "==> Running live WinHTTP + JSON E2E test against local loopback server (http_test.exe)..." -ForegroundColor Cyan
 Remove-Item -ErrorAction SilentlyContinue _waml_http_url.txt
@@ -219,16 +251,85 @@ if ($rc1 -ne 0 -or $rc2 -ne 0) {
 }
 Write-Host "[PASS] Inline onclose idioms ('return false;' and void call) verified under --Werror"
 
-# 6. Unknown struct field must fail at compile time with E0305
-Set-Content -Encoding UTF8 _neg_bad_struct.waml "<console />`n<script>`nstruct Pt { x: float; y: float; }`nlet p: Pt = new Pt(1.0, 2.0);`nconsole.log(String(p.z));`n</script>"
+# 6. Unknown struct field must fail at compile time with E0305 (no bogus suggestion on 1-char, exact match on typo)
+Set-Content -Encoding UTF8 _neg_bad_struct.waml "<console />`n<script>`nstruct Pt { score: float; y: float; }`nlet p: Pt = new Pt(1.0, 2.0);`nconsole.log(String(p.z));`nconsole.log(String(p.scor));`n</script>"
 $stDiag = & .\waml.exe --no-color --check _neg_bad_struct.waml 2>&1 | Out-String
 Remove-Item -ErrorAction SilentlyContinue _neg_bad_struct.waml
-if ($LASTEXITCODE -eq 0 -or $stDiag -notmatch 'E0305') {
-    throw "Expected compile-time E0305 on unknown struct field p.z, got:`n$stDiag"
+if ($LASTEXITCODE -eq 0 -or $stDiag -notmatch 'E0305' -or $stDiag -notmatch "did you mean 'score'\?" -or $stDiag -match "did you mean 'ok'\?") {
+    throw "Expected scoped E0305 struct field diagnostics, got:`n$stDiag"
 }
-Write-Host "[PASS] Compile-time struct field safety rejects unknown field with E0305"
+Write-Host "[PASS] Compile-time struct field safety rejects unknown fields with scoped suggestions"
 
-Remove-Item -ErrorAction SilentlyContinue _waml_tmp_test.txt, _waml_big_test.txt, _waml_*_test.txt, _waml_gui_12kb_ok.txt, _waml_lifecycle_e2e.txt, _waml_daemon_lifecycle_e2e.txt, _waml_events_accel_e2e.txt, _waml_task_layout_e2e.txt, _waml_dark_gfx_e2e.txt, _waml_http_url.txt
+# 7. Per-control HTML attribute capability validation (E0207) + order-independent <input checked type="checkbox">
+Set-Content -Encoding UTF8 _neg_bad_attr.waml "<window title=`"T`">`n  <label id=`"lbl`" shield checked src=`"a.png`" type=`"password`" onclick=`"f()`">Hi</label>`n  <statusbar id=`"sb`" x=10>Ready</statusbar>`n</window>`n<script>function f() { lbl.text = `"x`"; }</script>"
+$atDiag = & .\waml.exe --no-color --check _neg_bad_attr.waml 2>&1 | Out-String
+Remove-Item -ErrorAction SilentlyContinue _neg_bad_attr.waml
+if ($LASTEXITCODE -eq 0 -or $atDiag -notmatch 'E0207' -or $atDiag -notmatch 'not supported on <label>' -or $atDiag -notmatch 'not supported on <statusbar>') {
+    throw "Expected E0207 per-control attribute diagnostics, got:`n$atDiag"
+}
+Set-Content -Encoding UTF8 _pos_input_order.waml "<window title=`"T`">`n  <input id=`"chk`" checked type=`"checkbox`" onclick=`"f()`" />`n</window>`n<script>function f() { let b: bool = chk.checked; if (b) { beep(); } }</script>"
+& .\waml.exe --no-color --check --Werror _pos_input_order.waml | Out-Null
+$rcOrder = $LASTEXITCODE
+Remove-Item -ErrorAction SilentlyContinue _pos_input_order.waml
+if ($rcOrder -ne 0) {
+    throw "Expected order-independent <input checked type=`"checkbox`"> to pass --Werror (rc=$rcOrder)"
+}
+Write-Host "[PASS] Per-control HTML attribute schema rejects unsupported attrs (E0207) & validates <input> order-independently"
+
+# 8. Per-control script property/method validation (E0306)
+Set-Content -Encoding UTF8 _neg_bad_ctrl_op.waml "<window title=`"T`">`n  <label id=`"lbl`">Hi</label>`n</window>`n<script>`nlbl.src = `"x.png`";`nlbl.fillRect(0, 0, 10, 10, 0);`nlet c: bool = lbl.checked;`nif (c) { beep(); }`n</script>"
+$opDiag = & .\waml.exe --no-color --check _neg_bad_ctrl_op.waml 2>&1 | Out-String
+Remove-Item -ErrorAction SilentlyContinue _neg_bad_ctrl_op.waml
+if ($LASTEXITCODE -eq 0 -or $opDiag -notmatch 'E0306' -or $opDiag -notmatch 'not supported on <label>') {
+    throw "Expected E0306 per-control member diagnostics, got:`n$opDiag"
+}
+Write-Host "[PASS] Per-control script member safety rejects invalid .src/.fillRect/.checked on <label> (E0306)"
+
+# 9. Tier 1 compile-time checks: E0317 (break/continue outside loop), E0207 (placeholder/readonly/disabled), E0403 (missing embed:)
+Set-Content -Encoding UTF8 _neg_t1_loop.waml "<console />`n<script>`nbreak;`ncontinue;`n</script>"
+$lpDiag = & .\waml.exe --no-color --check _neg_t1_loop.waml 2>&1 | Out-String
+Remove-Item -ErrorAction SilentlyContinue _neg_t1_loop.waml
+if ($LASTEXITCODE -eq 0 -or $lpDiag -notmatch 'E0317') {
+    throw "Expected E0317 for break/continue outside loop, got:`n$lpDiag"
+}
+Set-Content -Encoding UTF8 _neg_t1_attrs.waml "<window title=`"T`">`n  <label id=`"l`" placeholder=`"x`" disabled>Hi</label>`n  <button id=`"b`" readonly onclick=`"noop()`">Go</button>`n</window>`n<script>function noop() { l.text = `"ok`"; }</script>"
+$t1AtDiag = & .\waml.exe --no-color --check _neg_t1_attrs.waml 2>&1 | Out-String
+Remove-Item -ErrorAction SilentlyContinue _neg_t1_attrs.waml
+if ($LASTEXITCODE -eq 0 -or $t1AtDiag -notmatch 'E0207' -or $t1AtDiag -notmatch 'placeholder is only valid' -or $t1AtDiag -notmatch 'readonly is only valid') {
+    throw "Expected E0207 for unsupported placeholder/disabled/readonly, got:`n$t1AtDiag"
+}
+Set-Content -Encoding UTF8 _neg_t1_embed.waml "<window title=`"T`">`n  <img id=`"p`" src=`"embed:does_not_exist_999.png`" />`n</window>"
+$embDiag = & .\waml.exe --no-color --check _neg_t1_embed.waml 2>&1 | Out-String
+Remove-Item -ErrorAction SilentlyContinue _neg_t1_embed.waml
+if ($LASTEXITCODE -eq 0 -or $embDiag -notmatch 'E0403') {
+    throw "Expected E0403 for missing embed: asset, got:`n$embDiag"
+}
+Write-Host "[PASS] Tier 1 compile-time diagnostics verified (E0317 loop control, E0207 placeholder/disabled/readonly, E0403 missing embed:)"
+
+# 10. Tier 2 compile-time checks: E0318 (top-level defer & return inside defer) + --check --json valid JSON
+Set-Content -Encoding UTF8 _neg_t2_defer.waml "<console />`n<script>`ndefer console.log(`"top`");`nfunction bad(): int { defer { return 1; } return 0; }`nconsole.log(String(bad()));`n</script>"
+$dfJsonRaw = & .\waml.exe --check --json _neg_t2_defer.waml 2>&1 | Out-String
+$dfRc = $LASTEXITCODE
+Remove-Item -ErrorAction SilentlyContinue _neg_t2_defer.waml
+$dfObj = $dfJsonRaw | ConvertFrom-Json
+if ($dfRc -eq 0 -or $dfObj.ok -ne $false -or @($dfObj.diagnostics | Where-Object { $_.code -eq 'E0318' }).Count -lt 2) {
+    throw "Expected --check --json to report E0318 for top-level defer and return-in-defer, got:`n$dfJsonRaw"
+}
+$okJsonRaw = & .\waml.exe --check --json examples\tier1_ui_embed_test.waml | Out-String
+$okObj = $okJsonRaw | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $okObj.ok -ne $true -or $okObj.controls.Count -ne 6 -or $okObj.controls[0].tag -ne '<input>') {
+    throw "Expected clean --check --json metadata for tier1_ui_embed_test.waml, got:`n$okJsonRaw"
+}
+Write-Host "[PASS] Tier 2 compile-time E0318 (defer rules) & --check --json structured metadata verified"
+
+# 11. Tier 3 compile-time constant folding & strength reduction proof via --check --json stats
+$optJson = (& .\waml.exe --check --json examples\tier3_opt_test.waml | Out-String) | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $optJson.ok -ne $true -or $optJson.stats.folds -lt 8 -or $optJson.stats.strengthReductions -lt 10) {
+    throw "Expected Tier 3 optimizer stats (folds>=8, strengthReductions>=10), got folds=$($optJson.stats.folds) strength=$($optJson.stats.strengthReductions)"
+}
+Write-Host "[PASS] Tier 3 optimizer proof: $($optJson.stats.folds) constant folds + $($optJson.stats.strengthReductions) algebraic strength reductions"
+
+Remove-Item -ErrorAction SilentlyContinue _waml_tmp_test.txt, _waml_big_test.txt, _waml_*_test.txt, _waml_gui_12kb_ok.txt, _waml_lifecycle_e2e.txt, _waml_daemon_lifecycle_e2e.txt, _waml_events_accel_e2e.txt, _waml_task_layout_e2e.txt, _waml_dark_gfx_e2e.txt, _waml_tier3_dlg_state_e2e.txt, _waml_http_url.txt
 
 Write-Host "==> Build & full verification succeeded!" -ForegroundColor Green
 exit 0

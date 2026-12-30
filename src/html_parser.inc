@@ -1381,6 +1381,16 @@ parse_html_document:
     test eax, eax
     jnz .tag_window
 
+    ; Check <dialog id="..." title="..." width=... height=...>
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_dialog]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .tag_dialog
+
     ; Ignore wrapper tags (<html>, <body>, <head>, etc.)
 .skip_top_tag:
     call html_skip_tag_end
@@ -1544,7 +1554,9 @@ parse_html_document:
     attr_is ha_description
     jnz .da_set_desc
     attr_is ha_desc
-    jz .da_attr_lp
+    jnz .da_set_desc
+    call html_emit_unknown_attr
+    jmp .da_attr_lp
 .da_set_desc:
     push rsi
     push rdi
@@ -1595,7 +1607,10 @@ parse_html_document:
     attr_is ha_from
     jnz .imp_save_src
     attr_is ha_as
-    jz .imp_attr_lp
+    jnz .imp_set_as
+    call html_emit_unknown_attr
+    jmp .imp_attr_lp
+.imp_set_as:
     mov [imp_ns_ptr], r8
     mov [imp_ns_len], r9
     jmp .imp_attr_lp
@@ -2026,34 +2041,11 @@ parse_html_document:
     jmp .win_attr_lp
 .wba_dark:
     attr_is ha_dark
-    jz .win_attr_lp
+    jz .wa_unknown
     mov dword [win_dark_mode], 1
     jmp .win_attr_lp
 .wa_unknown:
-    ; E0202: Unknown attribute on <window>
-    call diag_reset_req
-    mov dword [diag_req_sev], 1
-    lea rax, [ec_E0202]
-    mov [diag_req_code], rax
-    lea rax, [em_html_attr]
-    mov [diag_req_msg], rax
-    mov rax, [hp_attr_ptr]
-    mov [diag_req_subj_ptr], rax
-    mov rax, [hp_attr_len]
-    mov [diag_req_subj_len], rax
-    mov rax, [hp_attr_ptr]
-    sub rax, [src_buf]
-    mov [diag_req_off], eax
-    mov eax, dword [hp_attr_len]
-    mov [diag_req_span], eax
-    lea rax, [el_html_attr]
-    mov [diag_req_label], rax
-    push rsi
-    mov rsi, [hp_attr_ptr]
-    mov rcx, [hp_attr_len]
-    call suggest_html_attr
-    pop rsi
-    call diag_emit
+    call html_emit_unknown_attr
     jmp .win_attr_lp
 .win_skip_bad:
     inc rsi
@@ -2100,6 +2092,30 @@ parse_html_document:
     pop rsi
     test eax, eax
     jnz .wc_end_row
+    ; Check if </dialog> when inside <dialog>
+    cmp dword [cur_dlg_owner], 0
+    je .wc_chk_end_win
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ht_dialog]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jz .wc_chk_end_win
+    call html_skip_tag_end
+    mov dword [cur_dlg_owner], 0
+    pop qword [hp_has_statusbar]
+    pop qword [hp_win_has_h]
+    pop qword [hp_row_max_h]
+    pop qword [hp_row_mode]
+    pop qword [hp_auto_y]
+    pop qword [hp_auto_x]
+    pop qword [win_h]
+    pop qword [win_w]
+    jmp .doc_loop
+
+.wc_chk_end_win:
     ; Check if </window>
     push rsi
     mov rsi, r8
@@ -2144,6 +2160,110 @@ parse_html_document:
     mov dword [hp_auto_x], 16
     mov dword [hp_row_mode], 0
     mov dword [hp_row_max_h], 0
+    jmp .win_child_lp
+
+; --- <dialog id="..." title="..." width=... height=...> ... </dialog> ---
+.tag_dialog:
+    mov r14, [dlg_count]
+    cmp r14, DLG_CAP
+    jae .skip_top_tag
+    imul rbx, r14, DLG_SIZE
+    add rbx, [dlg_table]
+    mov qword [rbx + DLG.name_ptr], 0
+    mov qword [rbx + DLG.name_len], 0
+    mov rax, [off_s_app]
+    mov [rbx + DLG.title_off], rax
+    mov dword [rbx + DLG.w], 360
+    mov dword [rbx + DLG.h], 220
+    mov [rbx + DLG.index], r14d
+    mov rax, r8
+    sub rax, [src_buf]
+    mov [rbx + DLG.src_off], eax
+    inc qword [dlg_count]
+
+.da_dlg_lp:
+    call html_skip_ws
+    cmp rsi, r12
+    jae .done
+    cmp byte [rsi], '>'
+    je .da_dlg_body
+    cmp byte [rsi], '/'
+    je .da_dlg_self
+    call html_read_ident
+    test r9, r9
+    jz .da_dlg_s1
+    mov [hp_attr_ptr], r8
+    mov [hp_attr_len], r9
+    call html_skip_ws
+    cmp rsi, r12
+    jae .done
+    cmp byte [rsi], '='
+    jne .da_dlg_lp
+    inc rsi
+    call html_read_attr_val
+    attr_is ha_id
+    jnz .dd_id
+    attr_is ha_title
+    jnz .dd_title
+    attr_is ha_w
+    jnz .dd_w
+    attr_is ha_width
+    jnz .dd_w
+    attr_is ha_h
+    jnz .dd_h
+    attr_is ha_height
+    jnz .dd_h
+    call html_emit_unknown_attr
+    jmp .da_dlg_lp
+.dd_id:
+    mov [rbx + DLG.name_ptr], r8
+    mov [rbx + DLG.name_len], r9
+    jmp .da_dlg_lp
+.dd_title:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    call rdata_add_cstr
+    pop rsi
+    mov [rbx + DLG.title_off], rax
+    jmp .da_dlg_lp
+.dd_w:
+    call html_parse_int_checked
+    mov [rbx + DLG.w], eax
+    jmp .da_dlg_lp
+.dd_h:
+    call html_parse_int_checked
+    mov [rbx + DLG.h], eax
+    jmp .da_dlg_lp
+.da_dlg_s1:
+    inc rsi
+    jmp .da_dlg_lp
+.da_dlg_self:
+    call html_skip_tag_end
+    jmp .doc_loop
+.da_dlg_body:
+    inc rsi
+    ; Save main window layout state on stack, set dialog layout state, reuse .win_child_lp!
+    push qword [win_w]
+    push qword [win_h]
+    push qword [hp_auto_x]
+    push qword [hp_auto_y]
+    push qword [hp_row_mode]
+    push qword [hp_row_max_h]
+    push qword [hp_win_has_h]
+    push qword [hp_has_statusbar]
+    mov eax, [rbx + DLG.w]
+    mov [win_w], eax
+    mov eax, [rbx + DLG.h]
+    mov [win_h], eax
+    mov dword [hp_auto_x], 16
+    mov dword [hp_auto_y], 16
+    mov dword [hp_row_mode], 0
+    mov dword [hp_row_max_h], 0
+    mov dword [hp_win_has_h], 1
+    mov dword [hp_has_statusbar], 0
+    lea eax, [r14d + 1]
+    mov [cur_dlg_owner], eax
     jmp .win_child_lp
 
 .win_unclosed:
@@ -2477,7 +2597,9 @@ parse_html_document:
     attr_is ha_text
     jnz .ma_set_t
     attr_is ha_label
-    jz .ma_lp
+    jnz .ma_set_t
+    call html_emit_unknown_attr
+    jmp .ma_lp
 .ma_set_t:
     push rsi
     mov rsi, r8
@@ -2599,7 +2721,10 @@ parse_html_document:
     attr_is ht_shortcut
     jnz .mia_sc
     attr_is ha_onclick
-    jz .mia_lp
+    jnz .mia_ev
+    call html_emit_unknown_attr
+    jmp .mia_lp
+.mia_ev:
     mov [r14 + MITEM.ev_ptr], r8
     mov [r14 + MITEM.ev_len], r9
     mov eax, [hp_val_src_off]
@@ -2807,7 +2932,10 @@ parse_html_document:
     attr_is ha_label
     jnz .cmia_t
     attr_is ha_onclick
-    jz .cmia_lp
+    jnz .cmia_ev
+    call html_emit_unknown_attr
+    jmp .cmia_lp
+.cmia_ev:
     mov [r14 + MITEM.ev_ptr], r8
     mov [r14 + MITEM.ev_len], r9
     mov eax, [hp_val_src_off]
@@ -2902,7 +3030,9 @@ parse_html_document:
     attr_is ha_onclick
     jnz .ta_ev
     attr_is ha_onchange
-    jz .ta_lp
+    jnz .ta_ev
+    call html_emit_unknown_attr
+    jmp .ta_lp
 .ta_ev:
     mov [rbx + TMR.ev_ptr], r8
     mov [rbx + TMR.ev_len], r9
@@ -2966,6 +3096,8 @@ parse_html_document:
     mov dword [rbx + CTRL.has_ev2], 0
     mov dword [rbx + CTRL.ev_is_input], 0
     mov dword [rbx + CTRL.anchor], 0
+    mov eax, [cur_dlg_owner]
+    mov [rbx + CTRL.owner_dlg], eax
 
     ; Per-kind smart default sizes
     cmp r14d, CTRL_STATUS
@@ -3011,11 +3143,15 @@ parse_html_document:
     mov dword [rbx + CTRL.h], 200
 .def_done:
 
-    ; Temporary state for deferred value/checked/tip attributes (resolved after 'type' is known!)
+    ; Temporary state for deferred value/checked/tip/placeholder/disabled/readonly & schema validation
     mov qword [hp_val_ptr], 0
     mov qword [hp_val_len], 0
     mov qword [hp_tip_ptr], 0
     mov qword [hp_tip_len], 0
+    mov qword [hp_placeholder_ptr], 0
+    mov qword [hp_placeholder_len], 0
+    mov dword [hp_disabled], 0
+    mov dword [hp_readonly], 0
     mov dword [hp_checked], 0
     mov dword [hp_shield], 0
     mov dword [hp_has_text], 0
@@ -3023,6 +3159,11 @@ parse_html_document:
     mov dword [hp_has_y], 0
     mov dword [hp_has_w], 0
     mov dword [hp_has_h], 0
+    mov dword [hp_seen_attrs], 0
+    mov dword [hp_tag_is_input], 0
+    cmp r14d, CTRL_IN
+    jne .ca_lp
+    mov dword [hp_tag_is_input], 1
 
 .ca_lp:
     call html_skip_ws
@@ -3048,6 +3189,8 @@ parse_html_document:
     ; id="..." (check for duplicate control id -> E0204!)
     attr_is ha_id
     jz .ca_type
+    mov ecx, ATTR_BIT_ID
+    call html_mark_attr
     push rsi
     mov rsi, r8
     mov rcx, r9
@@ -3084,10 +3227,14 @@ parse_html_document:
     mov [rbx + CTRL.name_len], r9
     jmp .ca_lp
 
-    ; type="..." (for <input type="text|password|checkbox|radio|range|date|button">)
+    ; type="..." (ONLY valid on <input>!)
 .ca_type:
     attr_is ha_type
     jz .ca_x
+    mov ecx, ATTR_BIT_TYPE
+    call html_mark_attr
+    cmp dword [hp_tag_is_input], 0
+    je .ca_lp                   ; deferred E0207 at .ca_finalize; do NOT mutate non-<input> kind!
     push rsi
     mov rsi, r8
     mov rcx, r9
@@ -3192,6 +3339,8 @@ parse_html_document:
     attr_is ha_left
     jz .ca_y
 .set_x:
+    mov ecx, ATTR_BIT_GEOM
+    call html_mark_attr
     call html_parse_int_checked
     mov [rbx + CTRL.x], eax
     mov dword [hp_has_x], 1
@@ -3203,6 +3352,8 @@ parse_html_document:
     attr_is ha_top
     jz .ca_w
 .set_y:
+    mov ecx, ATTR_BIT_GEOM
+    call html_mark_attr
     call html_parse_int_checked
     mov [rbx + CTRL.y], eax
     mov dword [hp_has_y], 1
@@ -3214,6 +3365,8 @@ parse_html_document:
     attr_is ha_width
     jz .ca_h
 .set_w:
+    mov ecx, ATTR_BIT_GEOM
+    call html_mark_attr
     call html_parse_int_checked
     mov [rbx + CTRL.w], eax
     mov dword [hp_has_w], 1
@@ -3225,22 +3378,56 @@ parse_html_document:
     attr_is ha_height
     jz .ca_text
 .set_h:
+    mov ecx, ATTR_BIT_GEOM
+    call html_mark_attr
     call html_parse_int_checked
     mov [rbx + CTRL.h], eax
     mov dword [hp_has_h], 1
     jmp .ca_lp
 
 .ca_text:
+    attr_is ha_src
+    jnz .set_src
     attr_is ha_text
     jnz .set_text
     attr_is ha_title
     jnz .set_text
     attr_is ha_label
-    jnz .set_text
-    attr_is ha_src
     jz .ca_val
 .set_text:
+    mov ecx, ATTR_BIT_TEXT
+    call html_mark_attr
+    jmp .set_text_store
+.set_src:
+    mov ecx, ATTR_BIT_SRC
+    call html_mark_attr
     mov dword [hp_has_text], 1
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    mov edx, [hp_val_src_off]
+    call embed_maybe_transform
+    pop rsi
+    mov [rbx + CTRL.text_off], rax
+    jmp .ca_lp
+.set_text_store:
+    mov dword [hp_has_text], 1
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    call html_has_mustache
+    pop rsi
+    test eax, eax
+    jz .sts_static
+    mov r10, r9                 ; tpl_len
+    mov r9, r8                  ; tpl_ptr
+    xor r8d, r8d                ; is_value = 0
+    mov ecx, [rbx + CTRL.index]
+    mov edx, [rbx + CTRL.kind]
+    mov r11d, [hp_val_src_off]
+    call html_add_bind
+    jmp .ca_lp
+.sts_static:
     cmp dword [rbx + CTRL.kind], CTRL_LINK
     je .set_link_txt
     push rsi
@@ -3258,6 +3445,8 @@ parse_html_document:
 .ca_val:
     attr_is ha_value
     jz .ca_chk
+    mov ecx, ATTR_BIT_VALUE
+    call html_mark_attr
     mov [hp_val_ptr], r8
     mov [hp_val_len], r9
     jmp .ca_lp
@@ -3265,6 +3454,8 @@ parse_html_document:
 .ca_chk:
     attr_is ha_checked
     jz .ca_tip
+    mov ecx, ATTR_BIT_CHECKED
+    call html_mark_attr
     ; check if not "false" and not "0"
     cmp r9, 1
     jne .chk_t
@@ -3288,17 +3479,19 @@ parse_html_document:
     attr_is ha_tooltip
     jz .ca_ev
 .set_tip:
+    mov ecx, ATTR_BIT_TIP
+    call html_mark_attr
     mov [hp_tip_ptr], r8
     mov [hp_tip_len], r9
     jmp .ca_lp
 
 .ca_ev:
     attr_is ha_onclick
-    jnz .set_ev
+    jnz .set_ev_click
     attr_is ha_onchange
-    jnz .set_ev
+    jnz .set_ev_change
     attr_is ha_onselect
-    jnz .set_ev
+    jnz .set_ev_change
     attr_is ha_oninput
     jnz .set_ev_input
     attr_is ha_ondblclick
@@ -3307,8 +3500,16 @@ parse_html_document:
     jnz .set_anchor
     attr_is ha_flex
     jnz .set_flex
+    attr_is ha_placeholder
+    jnz .set_placeholder
+    attr_is ha_disabled
+    jnz .set_disabled_val
+    attr_is ha_readonly
+    jnz .set_readonly_val
     attr_is ha_shield
     jz .ca_unknown
+    mov ecx, ATTR_BIT_SHIELD
+    call html_mark_attr
     cmp r9, 1
     jne .sh_chk_f
     cmp byte [r8], '0'
@@ -3325,6 +3526,8 @@ parse_html_document:
     mov dword [hp_shield], 1
     jmp .ca_lp
 .set_anchor:
+    mov ecx, ATTR_BIT_LAYOUT
+    call html_mark_attr
     push rsi
     mov rsi, r8
     mov rcx, r9
@@ -3336,6 +3539,8 @@ parse_html_document:
     mov dword [has_anchors], 1
     jmp .ca_lp
 .set_flex:
+    mov ecx, ATTR_BIT_LAYOUT
+    call html_mark_attr
     cmp r9, 1
     jne .fl_chk_f
     cmp byte [r8], '0'
@@ -3369,7 +3574,17 @@ parse_html_document:
     mov [rbx + CTRL.anchor], eax
     mov dword [has_anchors], 1
     jmp .ca_lp
+.set_ev_click:
+    mov ecx, ATTR_BIT_ONCLICK
+    call html_mark_attr
+    jmp .set_ev
+.set_ev_change:
+    mov ecx, ATTR_BIT_ONCHANGE
+    call html_mark_attr
+    jmp .set_ev
 .set_ev_input:
+    mov ecx, ATTR_BIT_ONINPUT
+    call html_mark_attr
     mov dword [rbx + CTRL.ev_is_input], 1
 .set_ev:
     mov [rbx + CTRL.ev_ptr], r8
@@ -3378,50 +3593,90 @@ parse_html_document:
     mov [rbx + CTRL.ev_src_off], eax
     jmp .ca_lp
 .set_ev2:
+    mov ecx, ATTR_BIT_ONDBL
+    call html_mark_attr
     mov [rbx + CTRL.ev2_ptr], r8
     mov [rbx + CTRL.ev2_len], r9
     mov eax, [hp_val_src_off]
     mov [rbx + CTRL.ev2_src_off], eax
     jmp .ca_lp
 
-.ca_unknown:
-    ; E0202: Unknown HTML attribute with Levenshtein "Did you mean?"
-    call diag_reset_req
-    mov dword [diag_req_sev], 1
-    lea rax, [ec_E0202]
-    mov [diag_req_code], rax
-    lea rax, [em_html_attr]
-    mov [diag_req_msg], rax
-    mov rax, [hp_attr_ptr]
-    mov [diag_req_subj_ptr], rax
-    mov rax, [hp_attr_len]
-    mov [diag_req_subj_len], rax
-    mov rax, [hp_attr_ptr]
-    sub rax, [src_buf]
-    mov [diag_req_off], eax
-    mov eax, dword [hp_attr_len]
-    mov [diag_req_span], eax
-    lea rax, [el_html_attr]
-    mov [diag_req_label], rax
-    lea rax, [en_html_attr]
-    mov [diag_req_note], rax
+.set_placeholder:
+    mov ecx, ATTR_BIT_PLACEHOLDER
+    call html_mark_attr
+    mov [hp_placeholder_ptr], r8
+    mov [hp_placeholder_len], r9
+    jmp .ca_lp
+
+.set_disabled_val:
+    mov ecx, ATTR_BIT_DISABLED
+    call html_mark_attr
+    cmp r9, 1
+    jne .sdv_chk_f
+    cmp byte [r8], '0'
+    je .ca_lp
+.sdv_chk_f:
     push rsi
-    mov rsi, [hp_attr_ptr]
-    mov rcx, [hp_attr_len]
-    call suggest_html_attr
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ha_false]
+    call html_ieq
     pop rsi
-    call diag_emit
+    test eax, eax
+    jnz .ca_lp
+    mov dword [hp_disabled], 1
+    jmp .ca_lp
+
+.set_readonly_val:
+    mov ecx, ATTR_BIT_READONLY
+    call html_mark_attr
+    cmp r9, 1
+    jne .srv_chk_f
+    cmp byte [r8], '0'
+    je .ca_lp
+.srv_chk_f:
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    lea rdi, [ha_false]
+    call html_ieq
+    pop rsi
+    test eax, eax
+    jnz .ca_lp
+    mov dword [hp_readonly], 1
+    jmp .ca_lp
+
+.ca_unknown:
+    call html_emit_unknown_attr
     jmp .ca_lp
 
 .ca_bool_attr:
     attr_is ha_checked
     jz .cba_shield
+    mov ecx, ATTR_BIT_CHECKED
+    call html_mark_attr
     mov dword [hp_checked], 1
     jmp .ca_lp
 .cba_shield:
     attr_is ha_shield
-    jz .ca_lp
+    jz .cba_disabled
+    mov ecx, ATTR_BIT_SHIELD
+    call html_mark_attr
     mov dword [hp_shield], 1
+    jmp .ca_lp
+.cba_disabled:
+    attr_is ha_disabled
+    jz .cba_readonly
+    mov ecx, ATTR_BIT_DISABLED
+    call html_mark_attr
+    mov dword [hp_disabled], 1
+    jmp .ca_lp
+.cba_readonly:
+    attr_is ha_readonly
+    jz .ca_unknown
+    mov ecx, ATTR_BIT_READONLY
+    call html_mark_attr
+    mov dword [hp_readonly], 1
     jmp .ca_lp
 
 .ca_s1:
@@ -3437,6 +3692,10 @@ parse_html_document:
     xor r14d, r14d              ; self_closed = 0
 
 .ca_finalize:
+    ; Compile-time per-control attribute schema validation (E0207, Visser 2008 / WebDSL)
+    mov ecx, [rbx + CTRL.kind]
+    call html_validate_ctrl_attrs
+
     ; Optional HTML Auto-Layout: x, y, w, h are each individually optional!
     mov eax, [rbx + CTRL.kind]
     cmp eax, CTRL_STATUS
@@ -3556,9 +3815,50 @@ parse_html_document:
     pop rax
 .fin_chk2:
     cmp dword [hp_checked], 0
-    je .fin_val
+    je .fin_ph
     push rax
     mov ecx, INIT_INT_VAL
+    mov edx, [rbx + CTRL.index]
+    mov r8d, [rbx + CTRL.kind]
+    xor r9, r9
+    mov r10, 1
+    call html_add_initop
+    pop rax
+
+.fin_ph:
+    cmp qword [hp_placeholder_ptr], 0
+    je .fin_dis
+    push rax
+    push rsi
+    mov rsi, [hp_placeholder_ptr]
+    mov rcx, [hp_placeholder_len]
+    call rdata_add_cstr
+    pop rsi
+    mov ecx, INIT_PLACEHOLDER
+    mov edx, [rbx + CTRL.index]
+    mov r8d, [rbx + CTRL.kind]
+    mov r9, rax
+    xor r10, r10
+    call html_add_initop
+    pop rax
+
+.fin_dis:
+    cmp dword [hp_disabled], 0
+    je .fin_ro
+    push rax
+    mov ecx, INIT_DISABLED
+    mov edx, [rbx + CTRL.index]
+    mov r8d, [rbx + CTRL.kind]
+    xor r9, r9
+    mov r10, 1
+    call html_add_initop
+    pop rax
+
+.fin_ro:
+    cmp dword [hp_readonly], 0
+    je .fin_val
+    push rax
+    mov ecx, INIT_READONLY
     mov edx, [rbx + CTRL.index]
     mov r8d, [rbx + CTRL.kind]
     xor r9, r9
@@ -3569,6 +3869,25 @@ parse_html_document:
 .fin_val:
     cmp qword [hp_val_ptr], 0
     je .fin_body
+    ; Reactive {{...}} binding in value="..." / value={{var}}?
+    push rsi
+    mov rsi, [hp_val_ptr]
+    mov rcx, [hp_val_len]
+    call html_has_mustache
+    pop rsi
+    test eax, eax
+    jz .fv_static
+    mov ecx, [rbx + CTRL.index]
+    mov edx, [rbx + CTRL.kind]
+    mov r8d, 1                  ; is_value = 1
+    mov r9, [hp_val_ptr]
+    mov r10, [hp_val_len]
+    mov r11, r9
+    sub r11, [src_buf]
+    call html_add_bind
+    jmp .fin_body
+.fv_static:
+    mov eax, [rbx + CTRL.kind]
     ; For IP -> INIT_IP_VAL
     cmp eax, CTRL_IP
     je .fv_ip
@@ -3682,6 +4001,24 @@ parse_html_document:
     call html_read_inner_text
     test r9, r9
     jz .win_child_lp
+    ; Check reactive {{...}} interpolation in control body text
+    push rsi
+    mov rsi, r8
+    mov rcx, r9
+    call html_has_mustache
+    pop rsi
+    test eax, eax
+    jz .drt_static
+    mov r10, r9                 ; tpl_len
+    mov r9, r8                  ; tpl_ptr
+    xor r8d, r8d                ; is_value = 0
+    mov ecx, [rbx + CTRL.index]
+    mov edx, [rbx + CTRL.kind]
+    mov r11, r9
+    sub r11, [src_buf]
+    call html_add_bind
+    jmp .win_child_lp
+.drt_static:
     cmp dword [rbx + CTRL.kind], CTRL_LINK
     je .body_link
     push rsi
@@ -4092,6 +4429,7 @@ anc_bottom      db 'bottom', 0
 
 ; HTML Tag & Attribute Name Strings
 ht_window       db 'window', 0
+ht_dialog       db 'dialog', 0
 ht_daemon       db 'daemon', 0
 ht_service      db 'service', 0
 ht_script       db 'script', 0
@@ -4220,6 +4558,9 @@ ha_description  db 'description', 0
 ha_desc         db 'desc', 0
 ha_uac          db 'uac', 0
 ha_shield       db 'shield', 0
+ha_placeholder  db 'placeholder', 0
+ha_disabled     db 'disabled', 0
+ha_readonly     db 'readonly', 0
 ha_tray         db 'tray', 0
 ha_ms           db 'ms', 0
 
@@ -4239,3 +4580,281 @@ ha_dark         db 'dark', 0
 
 ht_a_open       db '<a href="#">'
 ht_a_close      db '</a>'
+
+; ----------------------------------------------------------------------------
+; Per-Control Attribute Capability Schema & Helpers (Visser 2008 / WebDSL)
+; ----------------------------------------------------------------------------
+
+; html_has_mustache(rsi = ptr, rcx = len) -> eax = 1 if contains "{{" and "}}"
+html_has_mustache:
+    push rsi
+    push rcx
+    cmp rcx, 5
+    jb .hm_no
+    xor edx, edx                ; found_open = 0
+.hm_lp:
+    cmp rcx, 2
+    jb .hm_no
+    cmp word [rsi], '{{'
+    jne .hm_chk_c
+    mov edx, 1
+    add rsi, 2
+    sub rcx, 2
+    jmp .hm_lp
+.hm_chk_c:
+    test edx, edx
+    jz .hm_nx
+    cmp word [rsi], '}}'
+    je .hm_yes
+.hm_nx:
+    inc rsi
+    dec rcx
+    jmp .hm_lp
+.hm_yes:
+    mov eax, 1
+    pop rcx
+    pop rsi
+    ret
+.hm_no:
+    xor eax, eax
+    pop rcx
+    pop rsi
+    ret
+
+; html_add_bind(ecx=ctrl_idx, edx=ctrl_kind, r8d=is_value, r9=tpl_ptr, r10=tpl_len, r11d=src_off)
+html_add_bind:
+    push rbx
+    mov rax, [bind_count]
+    cmp rax, BIND_CAP
+    jae .hab_done
+    imul rbx, rax, BIND_SIZE
+    add rbx, [bind_table]
+    mov [rbx + BIND.ctrl_idx], ecx
+    mov [rbx + BIND.ctrl_kind], edx
+    mov [rbx + BIND.is_value], r8d
+    mov [rbx + BIND.src_off], r11d
+    mov [rbx + BIND.tpl_ptr], r9
+    mov [rbx + BIND.tpl_len], r10
+    inc qword [bind_count]
+.hab_done:
+    pop rbx
+    ret
+
+; html_mark_attr(ecx = ATTR_BIT_*) — records seen attribute category & span
+html_mark_attr:
+    push rax
+    push rdx
+    mov eax, 1
+    shl eax, cl
+    or [hp_seen_attrs], eax
+    mov eax, ecx
+    mov rdx, [hp_attr_ptr]
+    mov [hp_attr_ptrs + rax*8], rdx
+    mov rdx, [hp_attr_len]
+    mov [hp_attr_lens + rax*8], rdx
+    mov rdx, [hp_attr_ptr]
+    sub rdx, [src_buf]
+    mov [hp_attr_offs + rax*4], edx
+    mov rdx, [hp_attr_len]
+    mov [hp_attr_spans + rax*4], edx
+    pop rdx
+    pop rax
+    ret
+
+; html_emit_unknown_attr() — emits concise E0202 with Levenshtein suggestion
+html_emit_unknown_attr:
+    push rsi
+    push rcx
+    call diag_reset_req
+    mov dword [diag_req_sev], 1
+    lea rax, [ec_E0202]
+    mov [diag_req_code], rax
+    lea rax, [em_html_attr]
+    mov [diag_req_msg], rax
+    mov rax, [hp_attr_ptr]
+    mov [diag_req_subj_ptr], rax
+    mov rax, [hp_attr_len]
+    mov [diag_req_subj_len], rax
+    mov rax, [hp_attr_ptr]
+    sub rax, [src_buf]
+    mov [diag_req_off], eax
+    mov eax, dword [hp_attr_len]
+    mov [diag_req_span], eax
+    lea rax, [el_html_attr]
+    mov [diag_req_label], rax
+    mov rsi, [hp_attr_ptr]
+    mov rcx, [hp_attr_len]
+    call suggest_html_attr
+    call diag_emit
+    pop rcx
+    pop rsi
+    ret
+
+; html_validate_ctrl_attrs(ecx = final CTRL.kind 0..25)
+; Checks [hp_seen_attrs] against ctrl_attr_caps[kind] & emits E0207 per mismatch
+html_validate_ctrl_attrs:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    mov r12d, ecx               ; kind
+    cmp r12d, CTRL_KIND_COUNT
+    jae .done
+    lea rbx, [ctrl_attr_caps]
+    mov edx, [rbx + r12*4]      ; allowed capability bitmask
+    ; `type` is ONLY permitted on <input>, regardless of resulting kind
+    cmp dword [hp_tag_is_input], 0
+    je .clr_type
+    or edx, ATTR_TYPE
+    jmp .mask_ready
+.clr_type:
+    and edx, not ATTR_TYPE
+.mask_ready:
+    mov r14d, [hp_seen_attrs]
+    not edx
+    and r14d, edx               ; r14d = unsupported attribute bitmask
+    test r14d, r14d
+    jz .done
+
+    xor r15d, r15d
+.bit_lp:
+    cmp r15d, ATTR_CAP_COUNT
+    jae .done
+    bt r14d, r15d
+    jnc .bit_nx
+
+    call diag_reset_req
+    mov dword [diag_req_sev], 1
+    lea rax, [ec_E0207]
+    mov [diag_req_code], rax
+    lea rax, [em_unsup_attr]
+    mov [diag_req_msg], rax
+    mov rax, [hp_attr_ptrs + r15*8]
+    mov [diag_req_subj_ptr], rax
+    mov rax, [hp_attr_lens + r15*8]
+    mov [diag_req_subj_len], rax
+    mov eax, [hp_attr_offs + r15*4]
+    mov [diag_req_off], eax
+    mov eax, [hp_attr_spans + r15*4]
+    mov [diag_req_span], eax
+    lea rax, [el_not_on_ctrl]
+    mov [diag_req_label], rax
+    lea rbx, [ctrl_kind_names]
+    mov rax, [rbx + r12*8]
+    mov [diag_req_label_sfx], rax
+    lea rbx, [attr_help_table]
+    mov rax, [rbx + r15*8]
+    mov [diag_req_help], rax
+    call diag_emit
+
+.bit_nx:
+    inc r15d
+    jmp .bit_lp
+.done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; Per-control attribute capability table (indexed by CTRL_* 0..25)
+A_BASE = ATTR_ID or ATTR_GEOM or ATTR_LAYOUT or ATTR_TIP
+ctrl_attr_caps:
+    dd A_BASE or ATTR_TEXT                                                                                        ; 0  CTRL_LBL
+    dd A_BASE or ATTR_TEXT or ATTR_SHIELD or ATTR_ONCLICK or ATTR_DISABLED                                        ; 1  CTRL_BTN
+    dd A_BASE or ATTR_TEXT or ATTR_VALUE or ATTR_ONCHANGE or ATTR_ONINPUT or ATTR_PLACEHOLDER or ATTR_DISABLED or ATTR_READONLY ; 2 CTRL_IN
+    dd A_BASE or ATTR_TEXT or ATTR_VALUE or ATTR_ONCHANGE or ATTR_ONINPUT or ATTR_PLACEHOLDER or ATTR_DISABLED or ATTR_READONLY ; 3 CTRL_PASS
+    dd A_BASE or ATTR_TEXT or ATTR_VALUE or ATTR_ONCHANGE or ATTR_ONINPUT or ATTR_DISABLED or ATTR_READONLY       ; 4  CTRL_MEMO
+    dd A_BASE or ATTR_TEXT or ATTR_CHECKED or ATTR_ONCLICK or ATTR_ONCHANGE or ATTR_DISABLED                      ; 5  CTRL_CHK
+    dd A_BASE or ATTR_TEXT or ATTR_CHECKED or ATTR_ONCLICK or ATTR_ONCHANGE or ATTR_DISABLED                      ; 6  CTRL_RADIO
+    dd A_BASE or ATTR_VALUE                                                                                       ; 7  CTRL_BAR
+    dd A_BASE or ATTR_VALUE or ATTR_ONCHANGE or ATTR_DISABLED                                                     ; 8  CTRL_SLIDER
+    dd A_BASE or ATTR_VALUE or ATTR_ONCHANGE or ATTR_ONDBL or ATTR_DISABLED                                       ; 9  CTRL_LIST
+    dd A_BASE or ATTR_VALUE or ATTR_ONCHANGE or ATTR_DISABLED                                                     ; 10 CTRL_COMBO
+    dd A_BASE or ATTR_TEXT                                                                                        ; 11 CTRL_BOX
+    dd ATTR_ID or ATTR_GEOM or ATTR_LAYOUT                                                                        ; 12 CTRL_SEP (<hr>)
+    dd A_BASE or ATTR_VALUE or ATTR_ONCHANGE or ATTR_DISABLED                                                     ; 13 CTRL_SCROLL
+    dd ATTR_ID or ATTR_TEXT                                                                                       ; 14 CTRL_STATUS
+    dd A_BASE or ATTR_VALUE or ATTR_ONCHANGE or ATTR_DISABLED                                                     ; 15 CTRL_TAB
+    dd ATTR_ID or ATTR_VALUE or ATTR_DISABLED                                                                     ; 16 CTRL_SPIN
+    dd A_BASE or ATTR_VALUE or ATTR_ONCHANGE or ATTR_DISABLED                                                     ; 17 CTRL_DATE
+    dd A_BASE or ATTR_ONCHANGE or ATTR_DISABLED                                                                   ; 18 CTRL_CAL
+    dd A_BASE or ATTR_ONCHANGE or ATTR_ONDBL or ATTR_DISABLED                                                     ; 19 CTRL_TREE
+    dd A_BASE or ATTR_ONCHANGE or ATTR_ONDBL or ATTR_DISABLED                                                     ; 20 CTRL_LVIEW
+    dd A_BASE or ATTR_TEXT or ATTR_ONCLICK or ATTR_DISABLED                                                       ; 21 CTRL_LINK
+    dd A_BASE or ATTR_VALUE or ATTR_DISABLED                                                                      ; 22 CTRL_IP
+    dd A_BASE or ATTR_VALUE or ATTR_DISABLED                                                                      ; 23 CTRL_HOTKEY
+    dd A_BASE or ATTR_SRC                                                                                         ; 24 CTRL_IMG
+    dd A_BASE                                                                                                     ; 25 CTRL_CANVAS
+
+ctrl_kind_names:
+    dq ckn_lbl, ckn_btn, ckn_in, ckn_pass, ckn_memo, ckn_chk, ckn_radio
+    dq ckn_bar, ckn_slider, ckn_list, ckn_combo, ckn_box, ckn_sep, ckn_scroll
+    dq ckn_status, ckn_tab, ckn_spin, ckn_date, ckn_cal, ckn_tree, ckn_lview
+    dq ckn_link, ckn_ip, ckn_hotkey, ckn_img, ckn_canvas
+
+ckn_lbl     db '<label>', 0
+ckn_btn     db '<button>', 0
+ckn_in      db '<input>', 0
+ckn_pass    db '<password>', 0
+ckn_memo    db '<textarea>', 0
+ckn_chk     db '<checkbox>', 0
+ckn_radio   db '<radio>', 0
+ckn_bar     db '<progress>', 0
+ckn_slider  db '<slider>', 0
+ckn_list    db '<listbox>', 0
+ckn_combo   db '<select>', 0
+ckn_box     db '<group>', 0
+ckn_sep     db '<hr>', 0
+ckn_scroll  db '<scrollbar>', 0
+ckn_status  db '<statusbar>', 0
+ckn_tab     db '<tabs>', 0
+ckn_spin    db '<spinner>', 0
+ckn_date    db '<datepicker>', 0
+ckn_cal     db '<calendar>', 0
+ckn_tree    db '<tree>', 0
+ckn_lview   db '<table>', 0
+ckn_link    db '<a>', 0
+ckn_ip      db '<ip>', 0
+ckn_hotkey  db '<hotkey>', 0
+ckn_img     db '<img>', 0
+ckn_canvas  db '<canvas>', 0
+
+attr_help_table:
+    dq 0                ; 0 ID
+    dq ah_geom          ; 1 GEOM
+    dq ah_layout        ; 2 LAYOUT
+    dq ah_tip           ; 3 TIP
+    dq ah_text          ; 4 TEXT
+    dq ah_value         ; 5 VALUE
+    dq ah_checked       ; 6 CHECKED
+    dq ah_shield        ; 7 SHIELD
+    dq ah_src           ; 8 SRC
+    dq ah_type          ; 9 TYPE
+    dq ah_onclick       ; 10 ONCLICK
+    dq ah_onchange      ; 11 ONCHANGE
+    dq ah_oninput       ; 12 ONINPUT
+    dq ah_ondbl         ; 13 ONDBL
+    dq ah_placeholder   ; 14 PLACEHOLDER
+    dq ah_disabled      ; 15 DISABLED
+    dq ah_readonly      ; 16 READONLY
+
+ah_geom     db 'auto-positioned controls (<statusbar>, <spinner>) do not accept x/y/w/h', 0
+ah_layout   db 'anchor/flex cannot be used on auto-docked controls', 0
+ah_tip      db 'tooltips are not supported on <hr>, <statusbar>, or <spinner>', 0
+ah_text     db 'this control does not display caption text', 0
+ah_value    db 'value is supported on input, progress, slider, scrollbar, spinner, select, listbox, tabs, datepicker, ip, and hotkey', 0
+ah_checked  db 'checked is only valid on <checkbox> and <radio>', 0
+ah_shield   db 'shield is only valid on <button>', 0
+ah_src      db 'src is only valid on <img>', 0
+ah_type     db 'type is only valid on <input>', 0
+ah_onclick  db 'onclick is only valid on <button>, <checkbox>, <radio>, and <a>', 0
+ah_onchange db 'onchange is only valid on interactive input, toggle, range, date, or list controls', 0
+ah_oninput  db 'oninput is only valid on <input>, <password>, and <textarea>', 0
+ah_ondbl    db 'ondblclick is only valid on <listbox>, <table>, and <tree>', 0
+ah_placeholder db 'placeholder is only valid on <input> and <password>', 0
+ah_disabled db 'disabled is only valid on interactive controls (not <label>, <progress>, <group>, <hr>, <statusbar>, <img>, or <canvas>)', 0
+ah_readonly db 'readonly is only valid on <input>, <password>, and <textarea>', 0

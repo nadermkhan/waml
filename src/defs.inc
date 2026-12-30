@@ -8,8 +8,10 @@ SRC_CAP         = 4194304       ; 4 MB source buffer
 TOK_CAP         = 32768         ; 32768 tokens * 32 bytes = 1 MB
 TEXT_CAP        = 524288        ; 512 KB emitted .text
 RDATA_CAP       = 524288        ; 512 KB emitted .rdata
-RSRC_CAP        = 524288        ; 512 KB emitted .rsrc (icons + version + manifest)
-PE_CAP          = 2097152       ; 2 MB final PE buffer
+RSRC_CAP        = 2097152       ; 2 MB emitted .rsrc (icons + embedded assets + version + manifest)
+PE_CAP          = 4194304       ; 4 MB final PE buffer
+EMBED_CAP       = 16            ; max 16 embedded RT_RCDATA assets (IDs 101..116)
+EMBED_BUF_CAP   = 2097152       ; 2 MB embedded asset staging buffer
 FIXUP_CAP       = 16384         ; 16384 fixups * 24 bytes
 SYM_CAP         = 1024          ; 1024 variables (global + local)
 CTRL_CAP        = 256           ; 256 UI controls
@@ -21,6 +23,14 @@ INITOP_CAP      = 512           ; 512 declarative HTML init ops (options, tips, 
 SCRIPT_CAP      = 128           ; 128 <script> / imported module blocks
 STRUCT_CAP      = 64            ; 64 user struct definitions
 FIELD_CAP       = 512           ; 512 total struct fields
+DEFER_CAP       = 16            ; max 16 deferred cleanups per function/handler
+LINETAB_CAP     = 4096          ; max 4096 compact PC-to-line entries (8 bytes each)
+JDIAG_CAP       = 64            ; max 64 structured JSON diagnostics for --check --json
+JDIAG_SIZE      = 128           ; 128 bytes per recorded JSON diagnostic
+DLG_CAP         = 16            ; max 16 modal <dialog> sub-windows
+DLG_SIZE        = 64            ; 64 bytes per <dialog> descriptor
+BIND_CAP        = 64            ; max 64 reactive {{...}} UI bindings
+BIND_SIZE       = 48            ; 48 bytes per reactive binding descriptor
 RT_MAX          = 256           ; 256 runtime entry points
 
 ; Token structure (40 bytes -> exact source span tracking!)
@@ -48,8 +58,8 @@ FIX_TEXT        = 4             ; rel32  -> TEXT + target
 FIX_FUNC        = 5             ; rel32  -> TEXT + fn_table[target].text_off
 FIX_RT          = 6             ; rel32  -> TEXT + rt_offsets[target]
 
-; Symbol structure (64 bytes)
-SYM_SIZE        = 64
+; Symbol structure (72 bytes)
+SYM_SIZE        = 72
 SYM.name_ptr    = 0             ; dq
 SYM.name_len    = 8             ; dq
 SYM.vtype       = 16            ; dd (VAL_INT..VAL_PTR)
@@ -62,6 +72,8 @@ SYM.decl_off    = 44            ; dd (byte offset in src_buf of declaration)
 SYM.is_nullable = 48            ; dd (1 if declared T?, can hold null)
 SYM.is_param    = 52            ; dd (1 if function parameter, 0 if local/global)
 SYM.elem_type   = 56            ; dd (element VAL_* for T[] or struct_idx for VAL_STRUCT, 255=untyped)
+SYM.elem_sub    = 60            ; dd (element struct_idx for Task[] typed struct arrays, 255=none)
+SYM.is_state    = 64            ; dd (1 if declared with reactive `state`)
 SYM.str_buf_off = 56            ; dq (compat alias)
 
 ; Struct definition (32 bytes)
@@ -106,6 +118,24 @@ CTRL.ev2_handler_off = 108      ; dd
 CTRL.has_ev2    = 112           ; dd (1 if ondblclick present)
 CTRL.ev_is_input = 116          ; dd (1 if oninput present on edit/textarea)
 CTRL.anchor     = 120           ; dd (bitmask: 1=L, 2=T, 4=R, 8=B)
+CTRL.owner_dlg  = 124           ; dd (0 = main <window>, 1..16 = <dialog> index + 1)
+
+; Modal <dialog> structure (64 bytes)
+DLG.name_ptr    = 0             ; dq
+DLG.name_len    = 8             ; dq
+DLG.title_off   = 16            ; dq (.rdata offset)
+DLG.w           = 24            ; dd
+DLG.h           = 28            ; dd
+DLG.index       = 32            ; dd
+DLG.src_off     = 36            ; dd
+
+; Reactive {{...}} UI binding structure (48 bytes)
+BIND.ctrl_idx   = 0             ; dd
+BIND.ctrl_kind  = 4             ; dd
+BIND.is_value   = 8             ; dd (0 = text/caption, 1 = numeric/text value attr)
+BIND.src_off    = 12            ; dd
+BIND.tpl_ptr    = 16            ; dq
+BIND.tpl_len    = 24            ; dq
 
 ANCHOR_L        = 1
 ANCHOR_T        = 2
@@ -173,6 +203,9 @@ INIT_TIP        = 2             ; attach tooltip string to ctrl
 INIT_INT_VAL    = 3             ; set numeric value/checked/selected on ctrl
 INIT_IP_VAL     = 4             ; set IPv4 string on ip ctrl
 INIT_SHIELD     = 5             ; show native UAC shield icon on button (BCM_SETSHIELD)
+INIT_PLACEHOLDER = 6            ; set Win32 cue banner (EM_SETCUEBANNER) on input/password
+INIT_DISABLED   = 7             ; disable control initially (EnableWindow(hwnd, 0))
+INIT_READONLY   = 8             ; set EM_SETREADONLY on input/password/textarea
 
 ; UAC Execution Levels (RT_MANIFEST <trustInfo>)
 UAC_AS_INVOKER  = 0             ; asInvoker (default, least privilege)
@@ -229,6 +262,45 @@ CTRL_IP         = 22            ; <ip>                    -> SysIPAddress32
 CTRL_HOTKEY     = 23            ; <hotkey> / <shortcut>   -> msctls_hotkey32
 CTRL_IMG        = 24            ; <img>                   -> WamlGfxClass (GDI+ PNG/JPEG/BMP)
 CTRL_CANVAS     = 25            ; <canvas>                -> WamlGfxClass (double-buffered 2D GDI/GDI+)
+CTRL_KIND_COUNT = 26
+
+; Per-control HTML attribute capability bitmask (Visser 2008 / WebDSL static schema checking)
+ATTR_BIT_ID       = 0
+ATTR_BIT_GEOM     = 1           ; x/left, y/top, w/width, h/height
+ATTR_BIT_LAYOUT   = 2           ; anchor, flex
+ATTR_BIT_TIP      = 3           ; tip/tooltip
+ATTR_BIT_TEXT     = 4           ; text/title/label
+ATTR_BIT_VALUE    = 5           ; value
+ATTR_BIT_CHECKED  = 6           ; checked
+ATTR_BIT_SHIELD   = 7           ; shield (UAC button icon)
+ATTR_BIT_SRC      = 8           ; src (image path)
+ATTR_BIT_TYPE     = 9           ; type (<input> only)
+ATTR_BIT_ONCLICK  = 10          ; onclick
+ATTR_BIT_ONCHANGE = 11          ; onchange / onselect
+ATTR_BIT_ONINPUT  = 12          ; oninput (EN_CHANGE)
+ATTR_BIT_ONDBL    = 13          ; ondblclick
+ATTR_BIT_PLACEHOLDER = 14       ; placeholder (EM_SETCUEBANNER)
+ATTR_BIT_DISABLED = 15          ; disabled (EnableWindow 0)
+ATTR_BIT_READONLY = 16          ; readonly (EM_SETREADONLY)
+ATTR_CAP_COUNT    = 17
+
+ATTR_ID           = 0x0001
+ATTR_GEOM         = 0x0002
+ATTR_LAYOUT       = 0x0004
+ATTR_TIP          = 0x0008
+ATTR_TEXT         = 0x0010
+ATTR_VALUE        = 0x0020
+ATTR_CHECKED      = 0x0040
+ATTR_SHIELD       = 0x0080
+ATTR_SRC          = 0x0100
+ATTR_TYPE         = 0x0200
+ATTR_ONCLICK      = 0x0400
+ATTR_ONCHANGE     = 0x0800
+ATTR_ONINPUT      = 0x1000
+ATTR_ONDBL        = 0x2000
+ATTR_PLACEHOLDER  = 0x4000
+ATTR_DISABLED     = 0x8000
+ATTR_READONLY     = 0x10000
 
 ; JS Token types
 TOK_EOF         = 0
@@ -292,6 +364,11 @@ KW_EXTERN       = 63
 KW_AS           = 64
 KW_STRUCT       = 65
 KW_NEW          = 66
+KW_BREAK        = 67
+KW_CONTINUE     = 68
+KW_OF           = 69
+KW_DEFER        = 70
+KW_STATE        = 71
 
 ; Target PE Import indices (90 APIs across 8 DLLs — Full UTF-16LE Unicode *W GUI + Crash Filter!)
 ; kernel32.dll (0..28)
@@ -346,122 +423,128 @@ IMP_GetExitCodeProcess          = 47
 IMP_GlobalAlloc                 = 48
 IMP_GlobalLock                  = 49
 IMP_GlobalUnlock                = 50
+IMP_FindResourceA               = 51
+IMP_LoadResource                = 52
+IMP_LockResource                = 53
+IMP_SizeofResource              = 54
 
-; user32.dll (51..104)
-IMP_RegisterClassExW        = 51
-IMP_CreateWindowExW         = 52
-IMP_ShowWindow              = 53
-IMP_UpdateWindow            = 54
-IMP_GetMessageW             = 55
-IMP_TranslateMessage        = 56
-IMP_DispatchMessageW        = 57
-IMP_DefWindowProcW          = 58
-IMP_PostQuitMessage         = 59
-IMP_DestroyWindow           = 60
-IMP_MessageBoxW             = 61
-IMP_SetWindowTextW          = 62
-IMP_GetWindowTextW          = 63
-IMP_SendMessageW            = 64
-IMP_EnableWindow            = 65
-IMP_SetFocus                = 66
-IMP_SetTimer                = 67
-IMP_KillTimer               = 68
-IMP_MessageBeep             = 69
-IMP_LoadCursorA             = 70
-IMP_LoadIconA               = 71
-IMP_GetSystemMetrics        = 72
-IMP_AdjustWindowRectEx      = 73
-IMP_SetWindowPos            = 74
-IMP_GetDC                   = 75
-IMP_ReleaseDC               = 76
-IMP_InvalidateRect          = 77
-IMP_CreateMenu              = 78
-IMP_CreatePopupMenu         = 79
-IMP_AppendMenuW             = 80
-IMP_SetMenu                 = 81
-IMP_GetScrollPos            = 82
-IMP_SetScrollPos            = 83
-IMP_SetScrollRange          = 84
-IMP_GetKeyState             = 85
-IMP_CreateAcceleratorTableW = 86
-IMP_TranslateAcceleratorW   = 87
-IMP_PostMessageW            = 88
-IMP_BeginDeferWindowPos     = 89
-IMP_DeferWindowPos          = 90
-IMP_EndDeferWindowPos       = 91
-IMP_OpenClipboard           = 92
-IMP_CloseClipboard          = 93
-IMP_EmptyClipboard          = 94
-IMP_GetClipboardData        = 95
-IMP_SetClipboardData        = 96
-IMP_GetCursorPos            = 97
-IMP_TrackPopupMenuEx        = 98
-IMP_SetForegroundWindow     = 99
-IMP_BeginPaint              = 100
-IMP_EndPaint                = 101
-IMP_GetClientRect           = 102
-IMP_FillRect                = 103
-IMP_DrawTextW               = 104
+; user32.dll (55..109)
+IMP_RegisterClassExW        = 55
+IMP_CreateWindowExW         = 56
+IMP_ShowWindow              = 57
+IMP_UpdateWindow            = 58
+IMP_GetMessageW             = 59
+IMP_TranslateMessage        = 60
+IMP_DispatchMessageW        = 61
+IMP_DefWindowProcW          = 62
+IMP_PostQuitMessage         = 63
+IMP_DestroyWindow           = 64
+IMP_MessageBoxW             = 65
+IMP_SetWindowTextW          = 66
+IMP_GetWindowTextW          = 67
+IMP_SendMessageW            = 68
+IMP_EnableWindow            = 69
+IMP_SetFocus                = 70
+IMP_SetTimer                = 71
+IMP_KillTimer               = 72
+IMP_MessageBeep             = 73
+IMP_LoadCursorA             = 74
+IMP_LoadIconA               = 75
+IMP_GetSystemMetrics        = 76
+IMP_AdjustWindowRectEx      = 77
+IMP_SetWindowPos            = 78
+IMP_GetDC                   = 79
+IMP_ReleaseDC               = 80
+IMP_InvalidateRect          = 81
+IMP_CreateMenu              = 82
+IMP_CreatePopupMenu         = 83
+IMP_AppendMenuW             = 84
+IMP_SetMenu                 = 85
+IMP_GetScrollPos            = 86
+IMP_SetScrollPos            = 87
+IMP_SetScrollRange          = 88
+IMP_GetKeyState             = 89
+IMP_CreateAcceleratorTableW = 90
+IMP_TranslateAcceleratorW   = 91
+IMP_PostMessageW            = 92
+IMP_BeginDeferWindowPos     = 93
+IMP_DeferWindowPos          = 94
+IMP_EndDeferWindowPos       = 95
+IMP_OpenClipboard           = 96
+IMP_CloseClipboard          = 97
+IMP_EmptyClipboard          = 98
+IMP_GetClipboardData        = 99
+IMP_SetClipboardData        = 100
+IMP_GetCursorPos            = 101
+IMP_TrackPopupMenuEx        = 102
+IMP_SetForegroundWindow     = 103
+IMP_BeginPaint              = 104
+IMP_EndPaint                = 105
+IMP_GetClientRect           = 106
+IMP_FillRect                = 107
+IMP_DrawTextW               = 108
+IMP_IsDialogMessageW        = 109
 
-; gdi32.dll (105..122)
-IMP_CreateFontA            = 105
-IMP_DeleteObject           = 106
-IMP_GetDeviceCaps          = 107
-IMP_SetBkMode              = 108
-IMP_GetStockObject         = 109
-IMP_CreateSolidBrush       = 110
-IMP_SetTextColor           = 111
-IMP_SetBkColor             = 112
-IMP_CreateCompatibleDC     = 113
-IMP_CreateCompatibleBitmap = 114
-IMP_SelectObject           = 115
-IMP_DeleteDC               = 116
-IMP_BitBlt                 = 117
-IMP_CreatePen              = 118
-IMP_MoveToEx               = 119
-IMP_LineTo                 = 120
-IMP_Rectangle              = 121
-IMP_Ellipse                = 122
+; gdi32.dll (110..127)
+IMP_CreateFontA            = 110
+IMP_DeleteObject           = 111
+IMP_GetDeviceCaps          = 112
+IMP_SetBkMode              = 113
+IMP_GetStockObject         = 114
+IMP_CreateSolidBrush       = 115
+IMP_SetTextColor           = 116
+IMP_SetBkColor             = 117
+IMP_CreateCompatibleDC     = 118
+IMP_CreateCompatibleBitmap = 119
+IMP_SelectObject           = 120
+IMP_DeleteDC               = 121
+IMP_BitBlt                 = 122
+IMP_CreatePen              = 123
+IMP_MoveToEx               = 124
+IMP_LineTo                 = 125
+IMP_Rectangle              = 126
+IMP_Ellipse                = 127
 
-; comctl32.dll (123)
-IMP_InitCommonControlsEx = 123
+; comctl32.dll (128)
+IMP_InitCommonControlsEx = 128
 
-; shell32.dll (124..132)
-IMP_ShellExecuteW        = 124
-IMP_SHBrowseForFolderA   = 125
-IMP_SHGetPathFromIDListA = 126
-IMP_ShellAboutW          = 127
-IMP_Shell_NotifyIconA    = 128
-IMP_DragAcceptFiles      = 129
-IMP_DragQueryFileW       = 130
-IMP_DragFinish           = 131
-IMP_CommandLineToArgvW   = 132
+; shell32.dll (129..137)
+IMP_ShellExecuteW        = 129
+IMP_SHBrowseForFolderA   = 130
+IMP_SHGetPathFromIDListA = 131
+IMP_ShellAboutW          = 132
+IMP_Shell_NotifyIconA    = 133
+IMP_DragAcceptFiles      = 134
+IMP_DragQueryFileW       = 135
+IMP_DragFinish           = 136
+IMP_CommandLineToArgvW   = 137
 
-; comdlg32.dll (133..137)
-IMP_GetOpenFileNameA     = 133
-IMP_GetSaveFileNameA     = 134
-IMP_ChooseColorA         = 135
-IMP_ChooseFontA          = 136
-IMP_PrintDlgA            = 137
+; comdlg32.dll (138..142)
+IMP_GetOpenFileNameA     = 138
+IMP_GetSaveFileNameA     = 139
+IMP_ChooseColorA         = 140
+IMP_ChooseFontA          = 141
+IMP_PrintDlgA            = 142
 
-; ole32.dll (138)
-IMP_CoTaskMemFree        = 138
+; ole32.dll (143..144)
+IMP_CoTaskMemFree        = 143
+IMP_CreateStreamOnHGlobal = 144
 
-; advapi32.dll (139..148) - UAC Token Inspection & Windows Service Control Manager (SCM)
-IMP_OpenProcessToken            = 139
-IMP_GetTokenInformation         = 140
-IMP_StartServiceCtrlDispatcherA = 141
-IMP_RegisterServiceCtrlHandlerA = 142
-IMP_SetServiceStatus            = 143
-IMP_OpenSCManagerA              = 144
-IMP_CreateServiceA              = 145
-IMP_OpenServiceA                = 146
-IMP_DeleteService               = 147
-IMP_CloseServiceHandle          = 148
+; advapi32.dll (145..154) - UAC Token Inspection & Windows Service Control Manager (SCM)
+IMP_OpenProcessToken            = 145
+IMP_GetTokenInformation         = 146
+IMP_StartServiceCtrlDispatcherA = 147
+IMP_RegisterServiceCtrlHandlerA = 148
+IMP_SetServiceStatus            = 149
+IMP_OpenSCManagerA              = 150
+IMP_CreateServiceA              = 151
+IMP_OpenServiceA                = 152
+IMP_DeleteService               = 153
+IMP_CloseServiceHandle          = 154
 
-IMP_COUNT                = 149
+IMP_COUNT                = 155
 PE_DLL_COUNT             = 8
-PE_IAT_QWORDS            = IMP_COUNT + PE_DLL_COUNT  ; 157 qwords = 1256 bytes
+PE_IAT_QWORDS            = IMP_COUNT + PE_DLL_COUNT  ; 163 qwords = 1304 bytes
 
 ; Runtime helper table indices (RT_*)
 RT_START                 = 0
@@ -655,6 +738,12 @@ RT_MATH_FLOOR            = 187
 RT_MATH_CEIL             = 188
 RT_MATH_ROUND            = 189
 RT_JSON_GET_FLOAT        = 190
+RT_GDIP_LOAD_IMG         = 191
+RT_DLG_WNDPROC           = 192
+RT_DLG_OPEN              = 193
+RT_DLG_CLOSE             = 194
+RT_DLG_CREATE_CTRLS      = 195
+RT_SYNC_BINDINGS         = 196
 
 ; Target .data fixed layout
 G_HINST                  = 0
@@ -751,9 +840,14 @@ G_GDIP_FN_FROMHDC        = 74488        ; GdipCreateFromHDC
 G_GDIP_FN_DRAW           = 74496        ; GdipDrawImageRectI
 G_GDIP_FN_DELG           = 74504        ; GdipDeleteGraphics
 G_GDIP_FN_DISPOSE        = 74512        ; GdipDisposeImage
-G_GFX_INIT_DONE          = 74520        ; 1 once WamlGfxClass registered
-G_GFX_AUX_TABLE          = 74528        ; 256 * 16 = 4096 bytes (74528..78624): [0]=img_or_memdc, [8]=bmp_or_flags
-G_VARS_BASE              = 78624        ; dynamic user globals start here
+G_GDIP_FN_LOADSTREAM     = 74520        ; GdipLoadImageFromStream
+G_GFX_INIT_DONE          = 74528        ; 1 once WamlGfxClass registered
+G_GFX_AUX_TABLE          = 74536        ; 256 * 16 = 4096 bytes (74536..78632): [0]=img_or_memdc, [8]=bmp_or_flags
+G_CUR_PARENT             = 78632        ; current parent HWND for RT_CREATE_CTRL (G_HWND or G_DLG_HWND)
+G_DLG_HWND               = 78640        ; active modal <dialog> HWND (0 if none)
+G_DLG_OPEN               = 78648        ; 1 while modal <dialog> loop is active
+G_DLG_CLS_DONE           = 78656        ; 1 once WamlDlgClass is registered
+G_VARS_BASE              = 78664        ; dynamic user globals start here
 
 ; Target ControlMeta entry (32 bytes each in G_CTRL_TABLE)
 CMETA_SIZE               = 32

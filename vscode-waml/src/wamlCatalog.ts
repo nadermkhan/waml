@@ -7,6 +7,7 @@ export interface DocEntry {
 
 export const WAML_TAGS: DocEntry[] = [
   { name: 'window', detail: 'Root Win32 GUI window', doc: 'Main application window. Supports `title`, `width`, `height`, `resizable="true"`, `theme="dark"`, `uac`, `icon`, and lifecycle hooks (`onload`, `onclose`, `onunload`, `onresize`, `onkeydown`, `onfocus`, `onblur`, `ondrop`).', snippet: 'window title="${1:App}" width=${2:480} height=${3:320}>\n\t$0\n</window>' },
+  { name: 'dialog', detail: 'Native modal Win32 sub-window', doc: 'Declarative modal dialog (`id`, `title`, `width`, `height`). Open with `dlg.open()` and close with `dlg.close()`. Child controls support auto-layout, `{{state}}` bindings, and Tab navigation.', snippet: 'dialog id="${1:dlg}" title="${2:Dialog}" width=${3:360} height=${4:200}>\n\t$0\n</dialog>' },
   { name: 'console', detail: 'Console CLI subsystem root', doc: 'Emits a Windows Console (`PE_SUBSYS_CLI`) executable with UTF-8 output (`CP_UTF8`).', snippet: 'console />' },
   { name: 'daemon', detail: 'Headless background daemon', doc: 'Background Windows daemon with `name`, `interval`, `tray`, `onstart`, `ontick`, `onstop`.', snippet: 'daemon name="${1:MyDaemon}" interval=${2:5000} ontick="${3:tick()}" />' },
   { name: 'service', detail: 'Windows SCM service', doc: 'Windows Service Control Manager service with standalone fallback.', snippet: 'service name="${1:MyService}" interval=${2:5000} ontick="${3:tick()}" />' },
@@ -56,7 +57,10 @@ export const WAML_ATTRS: DocEntry[] = [
   { name: 'anchor', detail: 'Responsive WM_SIZE anchor', doc: 'Atomic `DeferWindowPos` reflow: `"fill"`, `"stretch"`, `"bottom,right"`, `"left,top,right,bottom"`.', snippet: 'anchor="${1|fill,stretch,bottom-right,left-top-right|}"' },
   { name: 'flex', detail: 'Auto-stretch control', doc: 'Shorthand `flex="1"` anchors control horizontally (or fills vertically for multiline/list controls).', snippet: 'flex="1"' },
   { name: 'shortcut', detail: 'Win32 menu accelerator', doc: 'Compiled into a native Win32 accelerator table (e.g. `"Ctrl+S"`, `"Ctrl+Shift+O"`, `"F5"`).', snippet: 'shortcut="${1:Ctrl+S}"' },
-  { name: 'src', detail: 'Image or module path', doc: 'File path for `<img src="...">` or `<import src="...">`.', snippet: 'src="${1:image.png}"' },
+  { name: 'src', detail: 'Image or module path', doc: 'File path for `<img src="...">` (supports `embed:file.png` to bundle inside PE `.rsrc`) or `<import src="...">`.', snippet: 'src="${1:image.png}"' },
+  { name: 'placeholder', detail: 'Input placeholder hint', doc: 'Native Win32 cue banner (`EM_SETCUEBANNER`) on `<input>` and `<password>`.', snippet: 'placeholder="${1:Enter text...}"' },
+  { name: 'disabled', detail: 'Disable control initially', doc: 'Disables interactive control at startup via `EnableWindow(hwnd, FALSE)`.', snippet: 'disabled' },
+  { name: 'readonly', detail: 'Read-only text input', doc: 'Applies `EM_SETREADONLY` to `<input>`, `<password>`, or `<textarea>`.', snippet: 'readonly' },
   { name: 'x', detail: 'Logical 96-DPI X position', doc: 'Optional explicit X coordinate (auto-laid out if omitted).', snippet: 'x=${1:16}' },
   { name: 'y', detail: 'Logical 96-DPI Y position', doc: 'Optional explicit Y coordinate (auto-laid out if omitted).', snippet: 'y=${1:16}' },
   { name: 'w', detail: 'Logical 96-DPI width', doc: 'Optional explicit control width.', snippet: 'w=${1:200}' },
@@ -253,7 +257,7 @@ export const CANVAS_METHODS: DocEntry[] = [
   { name: 'drawLine', detail: 'canvas.drawLine(x1, y1, x2, y2, rgb)', doc: 'Draws a 2 px line from `(x1, y1)` to `(x2, y2)`.', snippet: 'drawLine(${1:0}, ${2:0}, ${3:100}, ${4:100}, ${5:0xA6E3A1})' },
   { name: 'fillCircle', detail: 'canvas.fillCircle(cx, cy, r, rgb)', doc: 'Draws a filled circle centered at `(cx, cy)` with radius `r`.', snippet: 'fillCircle(${1:80}, ${2:80}, ${3:30}, ${4:0xF38BA8})' },
   { name: 'drawText', detail: 'canvas.drawText(x, y, text, rgb)', doc: 'Draws UTF-16LE text with transparent background using `DrawTextW`.', snippet: 'drawText(${1:16}, ${2:16}, "${3:Hello}", ${4:0xF9E2AF})' },
-  { name: 'drawImage', detail: 'canvas.drawImage(x, y, w, h, path)', doc: 'Loads and draws a PNG/JPG/BMP onto the canvas via `gdiplus.dll`.', snippet: 'drawImage(${1:0}, ${2:0}, ${3:64}, ${4:64}, "${5:img.png}")' }
+  { name: 'drawImage', detail: 'canvas.drawImage(x, y, w, h, path)', doc: 'Loads and draws a PNG/JPG/BMP onto the canvas via `gdiplus.dll` (supports `embed:asset.png` bundled in PE `.rsrc`).', snippet: 'drawImage(${1:0}, ${2:0}, ${3:64}, ${4:64}, "${5:img.png}")' }
 ];
 
 export const CTRL_COMMON_MEMBERS: DocEntry[] = [
@@ -341,3 +345,80 @@ export const WAML_TYPES: DocEntry[] = [
   { name: 'map', detail: 'O(1) FNV-1a hash map', doc: 'Auto-resizing open-addressed hash map with type-tagged values.' },
   { name: 'ptr', detail: 'Raw 64-bit pointer / handle', doc: 'Win32 `HWND`, `HMODULE`, `sqlite3_stmt*`, or `mem.alloc()` pointer.' }
 ];
+
+// Mirrors src/defs.inc 17-bit per-control attribute capability schema (Visser 2008 / WebDSL)
+export const ATTR_CAP_BIT: Record<string, number> = {
+  id: 0,
+  x: 1, y: 1, w: 1, h: 1, left: 1, top: 1, width: 1, height: 1,
+  anchor: 2, flex: 2,
+  tip: 3, tooltip: 3,
+  text: 4, title: 4, label: 4,
+  value: 5,
+  checked: 6,
+  shield: 7,
+  src: 8,
+  type: 9,
+  onclick: 10,
+  onchange: 11, onselect: 11,
+  oninput: 12,
+  ondblclick: 13,
+  placeholder: 14,
+  disabled: 15,
+  readonly: 16
+};
+
+const BASE_CAP = 0x000F; // ID | GEOM | LAYOUT | TIP
+export const TAG_CAP_MASKS: Record<string, number> = {
+  label: BASE_CAP | 0x0010, p: BASE_CAP | 0x0010, span: BASE_CAP | 0x0010, lbl: BASE_CAP | 0x0010,
+  button: BASE_CAP | 0x0010 | 0x0080 | 0x0400 | 0x8000, btn: BASE_CAP | 0x0010 | 0x0080 | 0x0400 | 0x8000,
+  input: BASE_CAP | 0x0010 | 0x0020 | 0x0200 | 0x0800 | 0x1000 | 0x4000 | 0x8000 | 0x10000,
+  password: BASE_CAP | 0x0010 | 0x0020 | 0x0800 | 0x1000 | 0x4000 | 0x8000 | 0x10000,
+  textarea: BASE_CAP | 0x0010 | 0x0020 | 0x0800 | 0x1000 | 0x8000 | 0x10000,
+  memo: BASE_CAP | 0x0010 | 0x0020 | 0x0800 | 0x1000 | 0x8000 | 0x10000,
+  checkbox: BASE_CAP | 0x0010 | 0x0040 | 0x0400 | 0x0800 | 0x8000,
+  radio: BASE_CAP | 0x0010 | 0x0040 | 0x0400 | 0x0800 | 0x8000,
+  progress: BASE_CAP | 0x0020,
+  slider: BASE_CAP | 0x0020 | 0x0800 | 0x8000, range: BASE_CAP | 0x0020 | 0x0800 | 0x8000,
+  listbox: BASE_CAP | 0x0020 | 0x0800 | 0x2000 | 0x8000,
+  select: BASE_CAP | 0x0020 | 0x0800 | 0x8000, dropdown: BASE_CAP | 0x0020 | 0x0800 | 0x8000,
+  group: BASE_CAP | 0x0010, fieldset: BASE_CAP | 0x0010,
+  hr: 0x0007, divider: 0x0007,
+  scrollbar: BASE_CAP | 0x0020 | 0x0800 | 0x8000,
+  statusbar: 0x0011,
+  tabs: BASE_CAP | 0x0020 | 0x0800 | 0x8000,
+  spinner: 0x8021,
+  datepicker: BASE_CAP | 0x0020 | 0x0800 | 0x8000,
+  calendar: BASE_CAP | 0x0800 | 0x8000,
+  tree: BASE_CAP | 0x0800 | 0x2000 | 0x8000,
+  table: BASE_CAP | 0x0800 | 0x2000 | 0x8000, listview: BASE_CAP | 0x0800 | 0x2000 | 0x8000,
+  a: BASE_CAP | 0x0010 | 0x0400 | 0x8000, link: BASE_CAP | 0x0010 | 0x0400 | 0x8000,
+  ip: BASE_CAP | 0x0020 | 0x8000,
+  hotkey: BASE_CAP | 0x0020 | 0x8000,
+  img: BASE_CAP | 0x0100, image: BASE_CAP | 0x0100,
+  canvas: BASE_CAP
+};
+
+const ROOT_TAG_ATTRS: Record<string, Set<string>> = {
+  window: new Set(['title', 'width', 'height', 'w', 'h', 'resizable', 'theme', 'uac', 'onload', 'onclose', 'onunload', 'onresize', 'onkeydown', 'onfocus', 'onblur', 'ondrop']),
+  dialog: new Set(['id', 'title', 'width', 'height', 'w', 'h']),
+  daemon: new Set(['title', 'uac', 'onstart', 'ontick', 'onstop']),
+  service: new Set(['title', 'uac', 'onstart', 'ontick', 'onstop']),
+  menu: new Set(['title']),
+  item: new Set(['title', 'text', 'shortcut', 'onclick']),
+  timer: new Set(['ontick']),
+  import: new Set(['src'])
+};
+
+export function filterAttrsForTag(tagName: string, compilerCaps?: number): DocEntry[] {
+  const tag = tagName.toLowerCase();
+  if (ROOT_TAG_ATTRS[tag]) {
+    const allowed = ROOT_TAG_ATTRS[tag];
+    return WAML_ATTRS.filter((a) => allowed.has(a.name));
+  }
+  const mask = compilerCaps !== undefined ? compilerCaps : TAG_CAP_MASKS[tag];
+  if (mask === undefined) return WAML_ATTRS;
+  return WAML_ATTRS.filter((a) => {
+    const bit = ATTR_CAP_BIT[a.name];
+    return bit !== undefined && ((mask & (1 << bit)) !== 0);
+  });
+}

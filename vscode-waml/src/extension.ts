@@ -14,12 +14,16 @@ import {
   STRING_METHODS,
   ARRAY_METHODS,
   MAP_METHODS,
+  filterAttrsForTag,
   DocEntry
 } from './wamlCatalog';
 import {
   parseWamlDiagnostics,
+  parseWamlJsonReport,
+  mergeCompilerIndex,
   indexWamlDocument,
   isInScriptContext,
+  CompilerJsonReport,
   ParsedDiagnostic
 } from './wamlAnalyzer';
 
@@ -28,6 +32,7 @@ let outputChannel: vscode.OutputChannel;
 let statusBarItem: vscode.StatusBarItem;
 const debounceTimers = new Map<string, NodeJS.Timeout>();
 const suggestionMap = new Map<string, ParsedDiagnostic[]>();
+const compilerReportMap = new Map<string, CompilerJsonReport>();
 
 export function activate(context: vscode.ExtensionContext): void {
   diagnosticCollection = vscode.languages.createDiagnosticCollection('waml');
@@ -84,6 +89,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.workspace.onDidCloseTextDocument((doc) => {
       diagnosticCollection.delete(doc.uri);
       suggestionMap.delete(doc.uri.toString());
+      compilerReportMap.delete(doc.uri.toString());
     }),
     vscode.window.onDidChangeActiveTextEditor((ed) => updateStatusBar(ed))
   );
@@ -228,14 +234,21 @@ async function checkDocument(doc: vscode.TextDocument, useTempFile: boolean): Pr
     }
   }
 
-  const args = ['--no-color', '--check', targetPath];
+  const args = ['--no-color', '--check', '--json', targetPath];
   await new Promise<void>((resolve) => {
     cp.execFile(compiler, args, { cwd, windowsHide: true, timeout: 8000 }, (_err, stdout, stderr) => {
       if (tempPath) {
         try { fs.unlinkSync(tempPath); } catch { /* ignore */ }
       }
       const combined = `${stdout || ''}\n${stderr || ''}`;
-      const parsed = parseWamlDiagnostics(combined);
+      const jsonParsed = parseWamlJsonReport(stdout || '');
+      let parsed: ParsedDiagnostic[];
+      if (jsonParsed) {
+        parsed = jsonParsed.diagnostics;
+        compilerReportMap.set(doc.uri.toString(), jsonParsed.report);
+      } else {
+        parsed = parseWamlDiagnostics(combined);
+      }
 
       const diags: vscode.Diagnostic[] = [];
       const docParsed: ParsedDiagnostic[] = [];
@@ -355,16 +368,20 @@ function provideWamlCompletions(doc: vscode.TextDocument, pos: vscode.Position):
   const text = doc.getText();
   const offset = doc.offsetAt(pos);
   const linePrefix = doc.lineAt(pos.line).text.slice(0, pos.character);
-  const idx = indexWamlDocument(text);
+  const report = compilerReportMap.get(doc.uri.toString());
+  const idx = mergeCompilerIndex(indexWamlDocument(text), report);
 
   if (!isInScriptContext(text, offset)) {
     // Tag completion right after `<`
     if (/<[A-Za-z0-9_-]*$/.test(linePrefix)) {
       return WAML_TAGS.map((t) => toCompletionItem(t, vscode.CompletionItemKind.Class));
     }
-    // Attribute completion inside open tag
-    if (/<[A-Za-z][A-Za-z0-9_-]*\s+[^>]*$/.test(linePrefix)) {
-      return WAML_ATTRS.map((a) => toCompletionItem(a, vscode.CompletionItemKind.Property));
+    // Per-control capability-filtered attribute completion inside open tag
+    const openTagMatch = /<([A-Za-z][A-Za-z0-9_-]*)\s+[^>]*$/.exec(linePrefix);
+    if (openTagMatch) {
+      const tagName = openTagMatch[1].toLowerCase();
+      const ctrlCaps = report?.controls.find((c) => c.line === pos.line + 1)?.caps;
+      return filterAttrsForTag(tagName, ctrlCaps).map((a) => toCompletionItem(a, vscode.CompletionItemKind.Property));
     }
     return [];
   }
@@ -374,6 +391,14 @@ function provideWamlCompletions(doc: vscode.TextDocument, pos: vscode.Position):
   const dotMatch = /([A-Za-z_][A-Za-z0-9_]*)\.[A-Za-z0-9_]*$/.exec(linePrefix);
   if (dotMatch) {
     const recv = dotMatch[1];
+
+    // Imported module namespace (`import "mod.waml" as ns;` -> `ns.fn()`)
+    const nsFns = idx.functions.filter((f) => f.ns === recv);
+    if (nsFns.length > 0) {
+      return nsFns.map((f) =>
+        toCompletionItem({ name: f.name, detail: `${recv}.${f.name}(${f.params}): ${f.retType}`, doc: `Imported function from module namespace \`${recv}\`.` }, vscode.CompletionItemKind.Function)
+      );
+    }
 
     // Built-in module (db., http., json., fs., env., clipboard., process., task., arena., Math., ...)
     if (WAML_MODULES[recv]) {

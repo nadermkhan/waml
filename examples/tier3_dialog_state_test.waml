@@ -1,0 +1,101 @@
+<window title="WamlTier3DlgState" width=400 height=240 onload="runTests()" onunload="onUnload()">
+    <label id="statusLbl">Count: {{count}} ({{label}})</label>
+    <progress id="bar" value={{count}} />
+    <button id="btnInc" onclick="incCount()">+10</button>
+    <timer ms=40 ontick="onTick()" />
+</window>
+
+<dialog id="editDlg" title="Edit Dialog" width=320 height=180>
+    <label id="dlgLbl">Inside: {{label}}</label>
+    <input id="dlgInput" value="hello" placeholder="Type..." />
+    <button id="dlgSave" onclick="onDlgSave()">Save</button>
+</dialog>
+
+<script>
+extern "user32.dll" function FindWindowA(cls: string, title: string): int;
+extern "user32.dll" function IsWindowEnabled(hwnd: int): int;
+extern "user32.dll" function PostMessageW(hwnd: int, msg: int, wp: int, lp: int): int;
+
+state count: int = 25;
+state label: string = "Init";
+
+let mainHwnd: int = 0;
+let stage: int = 0;
+let trace: string = "";
+
+function incCount() {
+    count = count + 10;
+}
+
+function onDlgSave() {
+    label = dlgInput.text;
+    editDlg.close();
+}
+
+function onTick() {
+    if (stage == 0) {
+        stage = 1;
+        // 3. Open native modal <dialog> (next timer tick drives & closes it from inside nested loop!)
+        editDlg.open();
+
+        // 4. Owner re-enabled & reactive state synced from dialog save!
+        if (IsWindowEnabled(mainHwnd) != 0) {
+            trace = trace + "|MODAL_RETURN_OK";
+        } else {
+            trace = trace + "|MODAL_RETURN_FAIL";
+        }
+        if (statusLbl.text == "Count: 40 (ModalOK)") {
+            trace = trace + "|FINAL_SYNC_OK";
+        } else {
+            trace = trace + "|FINAL_SYNC_FAIL:" + statusLbl.text;
+        }
+        PostMessageW(mainHwnd, 16, 0, 0);
+        return;
+    }
+    if (stage == 1) {
+        let dh: int = FindWindowA("WamlDlgClass", "Edit Dialog");
+        if (dh == 0) {
+            return;
+        }
+        stage = 2;
+        stopTimer(1);
+        trace = trace + "|MODAL_OPEN_OK";
+        if (IsWindowEnabled(mainHwnd) == 0) {
+            trace = trace + "|MODAL_DISABLED_OWNER";
+        } else {
+            trace = trace + "|MODAL_OWNER_NOT_DIS";
+        }
+        if (dlgLbl.text == "Inside: Updated") {
+            trace = trace + "|MODAL_REACTIVE_OK";
+        } else {
+            trace = trace + "|MODAL_REACTIVE_FAIL:" + dlgLbl.text;
+        }
+        dlgInput.text = "ModalOK";
+        onDlgSave();
+    }
+}
+
+function onUnload() {
+    writeFile("_waml_tier3_dlg_state_e2e.txt", trace);
+}
+
+function runTests() {
+    mainHwnd = FindWindowA("WamlWndClass", "WamlTier3DlgState");
+
+    // 1. Initial reactive sync happened automatically in RT_WIN_INIT
+    if (statusLbl.text == "Count: 25 (Init)" && bar.value == 25) {
+        trace = "INIT_SYNC_OK";
+    } else {
+        trace = "INIT_SYNC_FAIL:" + statusLbl.text;
+    }
+
+    // 2. Reactive state mutations update both <label> and <progress> automatically
+    count = count + 15;
+    label = "Updated";
+    if (statusLbl.text == "Count: 40 (Updated)" && bar.value == 40) {
+        trace = trace + "|MUT_SYNC_OK";
+    } else {
+        trace = trace + "|MUT_SYNC_FAIL:" + statusLbl.text;
+    }
+}
+</script>

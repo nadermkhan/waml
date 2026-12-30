@@ -208,6 +208,23 @@ diag_resolve_loc:
     jmp .scan_lp
 
 .found:
+    ; Strip leading UTF-8 BOM (EF BB BF) on line 1 so column & snippet align cleanly
+    cmp r8d, 1
+    jne .bom_done
+    lea rax, [r9 + 3]
+    cmp rax, r13
+    ja .bom_done
+    cmp byte [r9], 0xEF
+    jne .bom_done
+    cmp byte [r9 + 1], 0xBB
+    jne .bom_done
+    cmp byte [r9 + 2], 0xBF
+    jne .bom_done
+    add r9, 3
+    cmp rbx, r9
+    jae .bom_done
+    mov rbx, r9
+.bom_done:
     mov [diag_line], r8d
     mov rax, rbx
     sub rax, r9
@@ -351,6 +368,7 @@ diag_reset_req:
     mov dword [diag_req_off], 0
     mov dword [diag_req_span], 1
     mov qword [diag_req_label], 0
+    mov qword [diag_req_label_sfx], 0
     mov qword [diag_req_note], 0
     mov dword [diag_req_note_line], 0
     mov qword [diag_req_help], 0
@@ -381,6 +399,51 @@ diag_emit:
     ; Resolve line, col, context lines from diag_req_off
     mov ecx, [diag_req_off]
     call diag_resolve_loc
+
+    ; In --json mode, record structured diagnostic silently instead of printing text
+    cmp dword [flag_json], 0
+    je .render_text
+    mov eax, [jdiag_count]
+    cmp eax, JDIAG_CAP
+    jae .ret_silent
+    imul rbx, rax, JDIAG_SIZE
+    add rbx, [jdiag_buf]
+    mov eax, [diag_req_sev]
+    mov [rbx + 0], eax
+    mov eax, [diag_line]
+    mov [rbx + 4], eax
+    mov eax, [diag_col]
+    mov [rbx + 8], eax
+    mov eax, [diag_req_span]
+    test eax, eax
+    jnz .jd_sp_ok
+    mov eax, 1
+.jd_sp_ok:
+    mov [rbx + 12], eax
+    mov rax, [diag_req_code]
+    mov [rbx + 16], rax
+    mov rax, [diag_req_msg]
+    mov [rbx + 24], rax
+    mov rax, [diag_req_subj_ptr]
+    mov [rbx + 32], rax
+    mov rax, [diag_req_subj_len]
+    mov [rbx + 40], rax
+    mov rax, [in_path_ptr]
+    mov [rbx + 48], rax
+    mov rax, [diag_req_label]
+    mov [rbx + 56], rax
+    mov rax, [diag_req_label_sfx]
+    mov [rbx + 64], rax
+    mov rax, [diag_req_help]
+    mov [rbx + 72], rax
+    mov rax, [diag_req_sugg_ptr]
+    mov [rbx + 80], rax
+    mov rax, [diag_req_sugg_len]
+    mov [rbx + 88], rax
+    inc dword [jdiag_count]
+    jmp .ret_silent
+
+.render_text:
 
     ; Compute gutter width (min 3, or 4/5 for large files)
     mov r12d, 3
@@ -473,30 +536,7 @@ diag_emit:
     lea rcx, [ansi_reset]
     call print_ansi
 
-    ; === 3a. Context line (line - 1), dimmed ===
-    cmp qword [diag_prev_start], 0
-    je .cur_line
-    lea rcx, [ansi_bold_cyn]
-    call print_ansi
-    mov ecx, [diag_line]
-    dec ecx
-    mov edx, r12d
-    call print_u64_pad
-    lea rcx, [ds_bar_sp]
-    call print_zstr
-    lea rcx, [ansi_reset]
-    call print_ansi
-    lea rcx, [ansi_dim]
-    call print_ansi
-    mov rcx, [diag_prev_start]
-    mov rdx, [diag_prev_end]
-    call print_src_line
-    lea rcx, [ansi_reset]
-    call print_ansi
-    lea rcx, [msg_crlf]
-    call print_zstr
-
-    ; === 3b. Primary offending line ===
+    ; === 3. Focused offending source line (Denny et al. CHI 2021 / Barik et al. ICSE 2017) ===
 .cur_line:
     lea rcx, [ansi_bold_cyn]
     call print_ansi
@@ -515,7 +555,7 @@ diag_emit:
     lea rcx, [msg_crlf]
     call print_zstr
 
-    ; === 3c. Caret span line: "    |     ^^^^^^ label" ===
+    ; === 3b. Caret span line: "    |     ^^^^^^ label" ===
     mov cl, ' '
     lea edx, [r12d + 1]
     call print_repeat_ch
@@ -557,36 +597,23 @@ diag_emit:
     call print_zstr
     mov rcx, [diag_req_label]
     call print_zstr
+    cmp qword [diag_req_label_sfx], 0
+    je .caret_nl
+    mov rcx, [diag_req_label_sfx]
+    call print_zstr
 .caret_nl:
     lea rcx, [ansi_reset]
     call print_ansi
     lea rcx, [msg_crlf]
     call print_zstr
 
-    ; === 3d. Context line (line + 1), dimmed ===
-    cmp qword [diag_next_start], 0
-    je .end_gutter
-    lea rcx, [ansi_bold_cyn]
-    call print_ansi
-    mov ecx, [diag_line]
-    inc ecx
-    mov edx, r12d
-    call print_u64_pad
-    lea rcx, [ds_bar_sp]
-    call print_zstr
-    lea rcx, [ansi_reset]
-    call print_ansi
-    lea rcx, [ansi_dim]
-    call print_ansi
-    mov rcx, [diag_next_start]
-    mov rdx, [diag_next_end]
-    call print_src_line
-    lea rcx, [ansi_reset]
-    call print_ansi
-    lea rcx, [msg_crlf]
-    call print_zstr
-
 .end_gutter:
+    ; Only emit closing gutter separator if a note, help, or suggestion follows
+    mov rax, [diag_req_note]
+    or rax, [diag_req_help]
+    or rax, [diag_req_sugg_len]
+    test rax, rax
+    jz .finish_blank
     mov cl, ' '
     lea edx, [r12d + 1]
     call print_repeat_ch
@@ -855,12 +882,22 @@ sugg_scan_zlist:
     pop rbx
     ret
 
-; Helper: initialize suggestion threshold (max dist = 2, or 3 if len >= 6)
+; Helper: initialize suggestion threshold (Kohn 2019 / rustc signal-to-noise scaling)
+;   len <= 1 -> 0 (no bogus matches like 'z' -> 'ok')
+;   len 2..3 -> max dist 1 (< 2)
+;   len 4..6 -> max dist 2 (< 3)
+;   len >= 7 -> max dist 3 (< 4)
 sugg_init:
-    mov eax, 3
-    cmp rcx, 6
+    xor eax, eax
+    cmp rcx, 2
     jb .s_ok
-    mov eax, 4                  ; strictly < 4 means dist <= 3!
+    mov eax, 2
+    cmp rcx, 4
+    jb .s_ok
+    mov eax, 3
+    cmp rcx, 7
+    jb .s_ok
+    mov eax, 4
 .s_ok:
     mov [sugg_best_dist], eax
     mov qword [sugg_best_ptr], 0
@@ -996,6 +1033,47 @@ suggest_member:
     pop rbx
     ret
 
+; 7. Suggest closest field ONLY within a specific struct (ecx = struct_idx, rsi = ptr, rdx = len)
+suggest_struct_field:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push rdi
+    push rcx
+    cmp ecx, 0
+    jl .done
+    movsxd r12, ecx
+    cmp r12, [struct_count]
+    jae .done
+    mov rcx, rdx                ; rcx = len for sugg_init / sugg_try_cand
+    call sugg_init
+    imul rbx, r12, STRUCT_SIZE
+    add rbx, [struct_table]
+    mov r13d, [rbx + STRUCT.first_f]
+    mov r14d, [rbx + STRUCT.f_count]
+.lp:
+    test r14d, r14d
+    jz .apply
+    imul rbx, r13, FIELD_SIZE
+    add rbx, [field_table]
+    mov rdi, [rbx + FIELD.name_ptr]
+    mov rdx, [rbx + FIELD.name_len]
+    call sugg_try_cand
+    inc r13d
+    dec r14d
+    jmp .lp
+.apply:
+    call sugg_apply_to_req
+.done:
+    pop rcx
+    pop rdi
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
 ; ----------------------------------------------------------------------------
 ; Compile-Time Static Safety & Warning Pass: run_static_analysis()
 ; Checks:
@@ -1073,8 +1151,6 @@ run_static_analysis:
     mov [diag_req_span], eax
     lea rax, [el_never_called]
     mov [diag_req_label], rax
-    lea rax, [wh_unused_fn]
-    mov [diag_req_help], rax
     call diag_emit
 .fn_nx:
     inc r12
@@ -1115,8 +1191,6 @@ run_static_analysis:
     mov [diag_req_span], eax
     lea rax, [el_never_read]
     mov [diag_req_label], rax
-    lea rax, [wh_unused_var]
-    mov [diag_req_help], rax
     call diag_emit
 .sym_chk_shad:
     ; Check if variable name collides with an HTML control id
@@ -1196,6 +1270,9 @@ run_static_analysis:
     jmp .c_chk_btn
 
 .c_chk_bounds:
+    ; Skip main-window bounds check for controls owned by a <dialog> sub-window
+    cmp dword [rbx + CTRL.owner_dlg], 0
+    jne .c_chk_btn
     ; W0101: Negative x/y or x+w > win_w or (non-combo) y+h > win_h
     cmp dword [rbx + CTRL.x], 0
     jl .c_oob
@@ -1245,8 +1322,6 @@ run_static_analysis:
     mov [diag_req_span], eax
     lea rax, [el_no_onclick]
     mov [diag_req_label], rax
-    lea rax, [wh_btn_onclick]
-    mov [diag_req_help], rax
     call diag_emit
 
 .ctrl_nx:
@@ -1268,8 +1343,6 @@ run_static_analysis:
     mov dword [diag_req_span], 5
     lea rax, [el_uac_admin]
     mov [diag_req_label], rax
-    lea rax, [wn_uac_admin]
-    mov [diag_req_note], rax
     lea rax, [wh_uac_admin]
     mov [diag_req_help], rax
     call diag_emit
@@ -1295,6 +1368,11 @@ diag_check_abort:
 .chk_e:
     test eax, eax
     jz .ok
+    cmp dword [flag_json], 0
+    je .ab_text
+    call dump_json_report
+    invoke ExitProcess, 1
+.ab_text:
 
     lea rcx, [ansi_bold_red]
     call print_ansi
@@ -1304,11 +1382,30 @@ diag_check_abort:
     call print_ansi
     mov ecx, [diag_err_count]
     call print_u64
-    lea rcx, [ds_abort_err]
+    cmp dword [diag_err_count], 1
+    je .ab_e1
+    lea rcx, [ds_abort_errs]
+    jmp .ab_ep
+.ab_e1:
+    lea rcx, [ds_abort_err1]
+.ab_ep:
+    call print_zstr
+    cmp dword [diag_warn_count], 0
+    je .ab_nl
+    lea rcx, [ds_comma_sp]
     call print_zstr
     mov ecx, [diag_warn_count]
     call print_u64
-    lea rcx, [ds_abort_warn]
+    cmp dword [diag_warn_count], 1
+    je .ab_w1
+    lea rcx, [ds_abort_warns]
+    jmp .ab_wp
+.ab_w1:
+    lea rcx, [ds_abort_warn1]
+.ab_wp:
+    call print_zstr
+.ab_nl:
+    lea rcx, [msg_crlf]
     call print_zstr
     invoke ExitProcess, 1
 .ok:
@@ -1457,6 +1554,10 @@ dump_debug_report:
     je .ds_map
     cmp eax, VAL_PTR
     je .ds_ptr
+    cmp eax, VAL_FLOAT
+    je .ds_flt
+    cmp eax, VAL_STRUCT
+    je .ds_strct
     lea rcx, [dbg_t_int]
     jmp .ds_tp
 .ds_str:
@@ -1473,6 +1574,12 @@ dump_debug_report:
     jmp .ds_tp
 .ds_ptr:
     lea rcx, [dbg_t_ptr]
+    jmp .ds_tp
+.ds_flt:
+    lea rcx, [dbg_t_float]
+    jmp .ds_tp
+.ds_strct:
+    lea rcx, [dbg_t_struct]
 .ds_tp:
     call print_zstr
     cmp dword [rbx + SYM.is_nullable], 0
@@ -1620,6 +1727,561 @@ dump_debug_report:
     ret
 
 ; ----------------------------------------------------------------------------
+; Compiler-Backed IDE JSON Report (--check --json, Erdweg et al. SLE 2013)
+; Emits valid JSON with diagnostics, controls (+17-bit caps), structs, functions,
+; and symbols (including inferred struct names and element types).
+; ----------------------------------------------------------------------------
+
+; print_json_bytes(rcx = ptr, rdx = len) -> prints JSON-quoted escaped string
+print_json_bytes:
+    push rbx
+    push rsi
+    push rdi
+    push r12
+    push r13
+    mov rsi, rcx
+    mov r12, rdx
+    lea rcx, [jsn_q]
+    call print_zstr
+    test rsi, rsi
+    jz .pjb_end
+    test r12, r12
+    jz .pjb_end
+    xor r13, r13
+.pjb_lp:
+    cmp r13, r12
+    jae .pjb_end
+    movzx eax, byte [rsi + r13]
+    cmp al, '"'
+    je .esc_q
+    cmp al, '\'
+    je .esc_bs
+    cmp al, 10
+    je .esc_n
+    cmp al, 13
+    je .esc_r
+    cmp al, 9
+    je .esc_t
+    cmp al, 0x20
+    jb .pjb_nx
+    lea rcx, [rsi + r13]
+    mov rdx, 1
+    call print_bytes
+    jmp .pjb_nx
+.esc_q:
+    lea rcx, [jsn_esc_q]
+    call print_zstr
+    jmp .pjb_nx
+.esc_bs:
+    lea rcx, [jsn_esc_bs]
+    call print_zstr
+    jmp .pjb_nx
+.esc_n:
+    lea rcx, [jsn_esc_n]
+    call print_zstr
+    jmp .pjb_nx
+.esc_r:
+    lea rcx, [jsn_esc_r]
+    call print_zstr
+    jmp .pjb_nx
+.esc_t:
+    lea rcx, [jsn_esc_t]
+    call print_zstr
+.pjb_nx:
+    inc r13
+    jmp .pjb_lp
+.pjb_end:
+    lea rcx, [jsn_q]
+    call print_zstr
+    pop r13
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+
+; print_json_zstr(rcx = zstr)
+print_json_zstr:
+    push rdx
+    test rcx, rcx
+    jz .pjz_empty
+    xor rdx, rdx
+.pjz_ln:
+    cmp byte [rcx + rdx], 0
+    je .pjz_go
+    inc rdx
+    jmp .pjz_ln
+.pjz_empty:
+    xor edx, edx
+.pjz_go:
+    call print_json_bytes
+    pop rdx
+    ret
+
+; print_json_vtype(eax = VAL_*)
+print_json_vtype:
+    cmp eax, VAL_STR
+    je .v_str
+    cmp eax, VAL_BOOL
+    je .v_bool
+    cmp eax, VAL_ARRAY
+    je .v_arr
+    cmp eax, VAL_MAP
+    je .v_map
+    cmp eax, VAL_PTR
+    je .v_ptr
+    cmp eax, VAL_NULL
+    je .v_null
+    cmp eax, VAL_FLOAT
+    je .v_flt
+    cmp eax, VAL_STRUCT
+    je .v_st
+    cmp eax, VAL_ANY
+    je .v_any
+    lea rcx, [dbg_t_int]
+    jmp print_json_zstr
+.v_str:  lea rcx, [dbg_t_str]
+         jmp print_json_zstr
+.v_bool: lea rcx, [dbg_t_bool]
+         jmp print_json_zstr
+.v_arr:  lea rcx, [dbg_t_arr]
+         jmp print_json_zstr
+.v_map:  lea rcx, [dbg_t_map]
+         jmp print_json_zstr
+.v_ptr:  lea rcx, [dbg_t_ptr]
+         jmp print_json_zstr
+.v_null: lea rcx, [jsn_t_null]
+         jmp print_json_zstr
+.v_flt:  lea rcx, [dbg_t_float]
+         jmp print_json_zstr
+.v_st:   lea rcx, [dbg_t_struct]
+         jmp print_json_zstr
+.v_any:  lea rcx, [jsn_t_any]
+         jmp print_json_zstr
+
+dump_json_report:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    ; {"ok":true|false,"file":"...","diagnostics":[
+    lea rcx, [jsn_open]
+    call print_zstr
+    mov eax, [diag_err_count]
+    cmp dword [flag_werror], 0
+    je .jd_ok_chk
+    add eax, [diag_warn_count]
+.jd_ok_chk:
+    test eax, eax
+    jnz .jd_ok_f
+    lea rcx, [jsn_true]
+    jmp .jd_ok_p
+.jd_ok_f:
+    lea rcx, [jsn_false]
+.jd_ok_p:
+    call print_zstr
+    lea rcx, [jsn_file]
+    call print_zstr
+    mov rcx, [in_path_ptr]
+    call print_json_zstr
+    lea rcx, [jsn_diags]
+    call print_zstr
+
+    ; 1. Diagnostics array
+    xor r12d, r12d
+.dj_lp:
+    cmp r12d, [jdiag_count]
+    jae .dj_done
+    test r12d, r12d
+    jz .dj_nc
+    lea rcx, [jsn_comma]
+    call print_zstr
+.dj_nc:
+    imul rbx, r12, JDIAG_SIZE
+    add rbx, [jdiag_buf]
+    lea rcx, [jsn_d_sev]
+    call print_zstr
+    cmp dword [rbx + 0], 0
+    je .dj_w
+    lea rcx, [ds_error]
+    jmp .dj_sp
+.dj_w:
+    lea rcx, [ds_warning]
+.dj_sp:
+    call print_json_zstr
+    lea rcx, [jsn_d_code]
+    call print_zstr
+    mov rcx, [rbx + 16]
+    call print_json_zstr
+    lea rcx, [jsn_d_msg]
+    call print_zstr
+    mov rcx, [rbx + 24]
+    call print_json_zstr
+    lea rcx, [jsn_d_subj]
+    call print_zstr
+    mov rcx, [rbx + 32]
+    mov rdx, [rbx + 40]
+    call print_json_bytes
+    lea rcx, [jsn_d_file]
+    call print_zstr
+    mov rcx, [rbx + 48]
+    call print_json_zstr
+    lea rcx, [jsn_d_line]
+    call print_zstr
+    mov ecx, [rbx + 4]
+    call print_u64
+    lea rcx, [jsn_d_col]
+    call print_zstr
+    mov ecx, [rbx + 8]
+    call print_u64
+    lea rcx, [jsn_d_span]
+    call print_zstr
+    mov ecx, [rbx + 12]
+    call print_u64
+    lea rcx, [jsn_d_label]
+    call print_zstr
+    ; Combine label + label_sfx cleanly if both present
+    lea rcx, [jsn_q]
+    call print_zstr
+    mov rsi, [rbx + 56]
+    test rsi, rsi
+    jz .dj_lbl2
+.dj_l1:
+    mov al, [rsi]
+    test al, al
+    jz .dj_lbl2
+    cmp al, '"'
+    je .dj_l1_nx
+    cmp al, '\'
+    je .dj_l1_nx
+    mov rcx, rsi
+    mov rdx, 1
+    call print_bytes
+.dj_l1_nx:
+    inc rsi
+    jmp .dj_l1
+.dj_lbl2:
+    mov rsi, [rbx + 64]
+    test rsi, rsi
+    jz .dj_lbl_e
+.dj_l2:
+    mov al, [rsi]
+    test al, al
+    jz .dj_lbl_e
+    cmp al, '"'
+    je .dj_l2_nx
+    cmp al, '\'
+    je .dj_l2_nx
+    mov rcx, rsi
+    mov rdx, 1
+    call print_bytes
+.dj_l2_nx:
+    inc rsi
+    jmp .dj_l2
+.dj_lbl_e:
+    lea rcx, [jsn_q]
+    call print_zstr
+    lea rcx, [jsn_d_help]
+    call print_zstr
+    mov rcx, [rbx + 72]
+    call print_json_zstr
+    lea rcx, [jsn_d_sugg]
+    call print_zstr
+    mov rcx, [rbx + 80]
+    mov rdx, [rbx + 88]
+    call print_json_bytes
+    lea rcx, [jsn_rbrace]
+    call print_zstr
+    inc r12d
+    jmp .dj_lp
+.dj_done:
+
+    ; 2. Controls array (with compiler's exact 17-bit capability mask!)
+    lea rcx, [jsn_ctrls]
+    call print_zstr
+    xor r12, r12
+.cj_lp:
+    cmp r12, [ctrl_count]
+    jae .cj_done
+    test r12, r12
+    jz .cj_nc
+    lea rcx, [jsn_comma]
+    call print_zstr
+.cj_nc:
+    imul rbx, r12, CTRL_SIZE
+    add rbx, [ctrl_table]
+    lea rcx, [jsn_c_id]
+    call print_zstr
+    mov rcx, [rbx + CTRL.name_ptr]
+    mov rdx, [rbx + CTRL.name_len]
+    call print_json_bytes
+    lea rcx, [jsn_c_kind]
+    call print_zstr
+    mov ecx, [rbx + CTRL.kind]
+    call print_u64
+    lea rcx, [jsn_c_tag]
+    call print_zstr
+    mov eax, [rbx + CTRL.kind]
+    lea rdx, [ctrl_kind_names]
+    mov rcx, [rdx + rax*8]
+    call print_json_zstr
+    lea rcx, [jsn_c_caps]
+    call print_zstr
+    mov eax, [rbx + CTRL.kind]
+    lea rdx, [ctrl_attr_caps]
+    mov ecx, [rdx + rax*4]
+    call print_u64
+    lea rcx, [jsn_d_line]
+    call print_zstr
+    mov ecx, [rbx + CTRL.src_off]
+    call offset_to_line
+    mov ecx, eax
+    call print_u64
+    lea rcx, [jsn_rbrace]
+    call print_zstr
+    inc r12
+    jmp .cj_lp
+.cj_done:
+
+    ; 3. Structs array
+    lea rcx, [jsn_structs]
+    call print_zstr
+    xor r12, r12
+.sj_lp:
+    cmp r12, [struct_count]
+    jae .sj_done
+    test r12, r12
+    jz .sj_nc
+    lea rcx, [jsn_comma]
+    call print_zstr
+.sj_nc:
+    imul rbx, r12, STRUCT_SIZE
+    add rbx, [struct_table]
+    lea rcx, [jsn_s_name]
+    call print_zstr
+    mov rcx, [rbx + STRUCT.name_ptr]
+    mov rdx, [rbx + STRUCT.name_len]
+    call print_json_bytes
+    lea rcx, [jsn_d_line]
+    call print_zstr
+    mov ecx, [rbx + STRUCT.decl_off]
+    call offset_to_line
+    mov ecx, eax
+    call print_u64
+    lea rcx, [jsn_s_fields]
+    call print_zstr
+    mov r13d, [rbx + STRUCT.first_f]
+    mov r14d, [rbx + STRUCT.f_count]
+    xor r15d, r15d
+.sfj_lp:
+    cmp r15d, r14d
+    jae .sfj_done
+    test r15d, r15d
+    jz .sfj_nc
+    lea rcx, [jsn_comma]
+    call print_zstr
+.sfj_nc:
+    lea eax, [r13d + r15d]
+    imul rdx, rax, FIELD_SIZE
+    add rdx, [field_table]
+    push rdx
+    lea rcx, [jsn_s_name]
+    call print_zstr
+    pop rdx
+    push rdx
+    mov rcx, [rdx + FIELD.name_ptr]
+    mov rdx, [rdx + FIELD.name_len]
+    call print_json_bytes
+    lea rcx, [jsn_f_type]
+    call print_zstr
+    pop rdx
+    mov eax, [rdx + FIELD.vtype]
+    call print_json_vtype
+    lea rcx, [jsn_rbrace]
+    call print_zstr
+    inc r15d
+    jmp .sfj_lp
+.sfj_done:
+    lea rcx, [jsn_arr_rb]
+    call print_zstr
+    inc r12
+    jmp .sj_lp
+.sj_done:
+
+    ; 4. Functions array (including imported module namespace!)
+    lea rcx, [jsn_funcs]
+    call print_zstr
+    xor r12, r12
+.fj_lp:
+    cmp r12, [fn_count]
+    jae .fj_done
+    test r12, r12
+    jz .fj_nc
+    lea rcx, [jsn_comma]
+    call print_zstr
+.fj_nc:
+    imul rbx, r12, FN_SIZE
+    add rbx, [fn_table]
+    lea rcx, [jsn_s_name]
+    call print_zstr
+    mov rcx, [rbx + FN.name_ptr]
+    mov rdx, [rbx + FN.name_len]
+    call print_json_bytes
+    lea rcx, [jsn_fn_ns]
+    call print_zstr
+    mov rcx, [rbx + FN.ns_ptr]
+    mov rdx, [rbx + FN.ns_len]
+    call print_json_bytes
+    lea rcx, [jsn_fn_params]
+    call print_zstr
+    mov ecx, [rbx + FN.param_count]
+    call print_u64
+    lea rcx, [jsn_fn_ret]
+    call print_zstr
+    mov eax, [rbx + FN.ret_type]
+    call print_json_vtype
+    lea rcx, [jsn_d_line]
+    call print_zstr
+    ; Only resolve line against main file when FN.name_ptr is inside [src_buf..src_buf+src_len]
+    xor ecx, ecx
+    mov rax, [rbx + FN.name_ptr]
+    cmp rax, [src_buf]
+    jb .fj_p_ln
+    mov rdx, [src_buf]
+    add rdx, [src_len]
+    cmp rax, rdx
+    jae .fj_p_ln
+    mov ecx, [rbx + FN.decl_off]
+    call offset_to_line
+    mov ecx, eax
+.fj_p_ln:
+    call print_u64
+    lea rcx, [jsn_rbrace]
+    call print_zstr
+    inc r12
+    jmp .fj_lp
+.fj_done:
+
+    ; 5. Symbols array (with inferred types & resolved struct names!)
+    lea rcx, [jsn_syms]
+    call print_zstr
+    xor r12, r12
+.yj_lp:
+    cmp r12, [sym_count]
+    jae .yj_done
+    test r12, r12
+    jz .yj_nc
+    lea rcx, [jsn_comma]
+    call print_zstr
+.yj_nc:
+    imul rbx, r12, SYM_SIZE
+    add rbx, [sym_table]
+    lea rcx, [jsn_s_name]
+    call print_zstr
+    mov rcx, [rbx + SYM.name_ptr]
+    mov rdx, [rbx + SYM.name_len]
+    call print_json_bytes
+    lea rcx, [jsn_f_type]
+    call print_zstr
+    mov eax, [rbx + SYM.vtype]
+    call print_json_vtype
+    lea rcx, [jsn_y_elem]
+    call print_zstr
+    mov eax, [rbx + SYM.vtype]
+    cmp eax, VAL_ARRAY
+    jne .yj_elem_none
+    mov eax, [rbx + SYM.elem_type]
+    call print_json_vtype
+    jmp .yj_st
+.yj_elem_none:
+    lea rcx, [jsn_empty]
+    call print_zstr
+.yj_st:
+    lea rcx, [jsn_y_sname]
+    call print_zstr
+    ; Resolve struct name if VAL_STRUCT (elem_type) or Task[] (vtype==VAL_ARRAY && elem_type==VAL_STRUCT -> elem_sub)
+    mov eax, -1
+    cmp dword [rbx + SYM.vtype], VAL_STRUCT
+    jne .yj_chk_arrst
+    mov eax, [rbx + SYM.elem_type]
+    jmp .yj_emit_st
+.yj_chk_arrst:
+    cmp dword [rbx + SYM.vtype], VAL_ARRAY
+    jne .yj_emit_st
+    cmp dword [rbx + SYM.elem_type], VAL_STRUCT
+    jne .yj_emit_st
+    mov eax, [rbx + SYM.elem_sub]
+.yj_emit_st:
+    cmp eax, 0
+    jl .yj_no_st
+    movsxd rdx, eax
+    cmp rdx, [struct_count]
+    jae .yj_no_st
+    imul rdx, rdx, STRUCT_SIZE
+    add rdx, [struct_table]
+    mov rcx, [rdx + STRUCT.name_ptr]
+    mov rdx, [rdx + STRUCT.name_len]
+    call print_json_bytes
+    jmp .yj_null
+.yj_no_st:
+    lea rcx, [jsn_empty]
+    call print_zstr
+.yj_null:
+    lea rcx, [jsn_y_null]
+    call print_zstr
+    cmp dword [rbx + SYM.is_nullable], 0
+    je .yj_nf
+    lea rcx, [jsn_true]
+    jmp .yj_np
+.yj_nf:
+    lea rcx, [jsn_false]
+.yj_np:
+    call print_zstr
+    lea rcx, [jsn_y_scope]
+    call print_zstr
+    mov ecx, [rbx + SYM.scope]
+    call print_u64
+    lea rcx, [jsn_d_line]
+    call print_zstr
+    xor ecx, ecx
+    mov rax, [rbx + SYM.name_ptr]
+    cmp rax, [src_buf]
+    jb .yj_p_ln
+    mov rdx, [src_buf]
+    add rdx, [src_len]
+    cmp rax, rdx
+    jae .yj_p_ln
+    mov ecx, [rbx + SYM.decl_off]
+    call offset_to_line
+    mov ecx, eax
+.yj_p_ln:
+    call print_u64
+    lea rcx, [jsn_rbrace]
+    call print_zstr
+    inc r12
+    jmp .yj_lp
+.yj_done:
+
+    lea rcx, [jsn_stats]
+    call print_zstr
+    mov ecx, [opt_folds_count]
+    call print_u64
+    lea rcx, [jsn_str_red]
+    call print_zstr
+    mov ecx, [opt_strength_count]
+    call print_u64
+    lea rcx, [jsn_close2]
+    call print_zstr
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; ----------------------------------------------------------------------------
 ; Diagnostic Codes, Human Messages, Notes, Helps & Suggestion Dictionaries
 ; ----------------------------------------------------------------------------
 ds_error        db 'error', 0
@@ -1641,9 +2303,12 @@ ds_eq_help      db '= help: ', 0
 ds_did_you_mean db "did you mean '", 0
 ds_at_line      db ' (line ', 0
 ds_rparen       db ')', 0
-ds_abort_pre    db 'error: aborting compilation due to ', 0
-ds_abort_err    db ' error(s), ', 0
-ds_abort_warn   db ' warning(s); no binary emitted.', 13, 10, 0
+ds_abort_pre    db 'error: aborting due to ', 0
+ds_abort_err1   db ' error', 0
+ds_abort_errs   db ' errors', 0
+ds_comma_sp     db ', ', 0
+ds_abort_warn1  db ' warning', 0
+ds_abort_warns  db ' warnings', 0
 
 ; Error Codes
 ec_E0101        db 'E0101', 0
@@ -1655,6 +2320,7 @@ ec_E0203        db 'E0203', 0
 ec_E0204        db 'E0204', 0
 ec_E0205        db 'E0205', 0
 ec_E0206        db 'E0206', 0
+ec_E0207        db 'E0207', 0
 ec_E0301        db 'E0301', 0
 ec_E0302        db 'E0302', 0
 ec_E0303        db 'E0303', 0
@@ -1671,8 +2337,11 @@ ec_E0313        db 'E0313', 0
 ec_E0314        db 'E0314', 0
 ec_E0315        db 'E0315', 0
 ec_E0316        db 'E0316', 0
+ec_E0317        db 'E0317', 0
+ec_E0318        db 'E0318', 0
 ec_E0401        db 'E0401', 0
 ec_E0402        db 'E0402', 0
+ec_E0403        db 'E0403', 0
 
 ; Warning Codes
 wc_W0101        db 'W0101', 0
@@ -1685,160 +2354,176 @@ wc_W0108        db 'W0108', 0
 wc_W0109        db 'W0109', 0
 wc_W0110        db 'W0110', 0
 
-; Error Messages, Labels, Notes & Helps
-em_lex_char     db 'unexpected character in JavaScript', 0
-el_lex_char     db 'not a valid JavaScript token', 0
-eh_lex_char     db 'remove this character or place it inside a string literal "..."', 0
+; Concise, Non-Repetitive Error Messages (Denny et al. CHI 2021 / Becker et al. ITiCSE 2019)
+em_lex_char     db 'unexpected character', 0
+el_lex_char     db 'invalid token', 0
+eh_lex_char     db 'remove this character or quote it inside "..."', 0
 
 em_lex_str      db 'unterminated string literal', 0
-el_lex_str      db 'string starts here without a matching closing quote', 0
-eh_lex_str      db 'add a matching quote before the end of the line', 0
+el_lex_str      db 'missing closing quote', 0
+eh_lex_str      db 'close the string before end of line', 0
 
 em_lex_cmt      db 'unterminated block comment', 0
-el_lex_cmt      db 'comment begins here and reaches end of script', 0
-eh_lex_cmt      db 'close the block comment with */', 0
+el_lex_cmt      db 'opened here', 0
+eh_lex_cmt      db 'add closing */', 0
 
-em_html_tag     db 'unknown HTML component tag', 0
-el_html_tag     db 'unrecognized tag inside <window>', 0
-en_html_tag     db 'valid tags include <label>, <button>, <input>, <textarea>, <checkbox>, <radio>, <select>, <listbox>, <progress>, <slider>, <tabs>, <tree>, <table>, <statusbar>, <menu>, <timer>.', 0
+em_html_tag     db 'unknown tag', 0
+el_html_tag     db 'not a valid Waml element', 0
+en_html_tag     db 'see docs for supported UI tags (<label>, <button>, <input>, <canvas>, <img>, etc.)', 0
 
-em_html_attr    db 'unknown HTML attribute', 0
-el_html_attr    db 'not a recognized attribute for waml controls', 0
-en_html_attr    db 'supported attributes: id, type, x, y, w/width, h/height, text/title/label, value, checked, tip/tooltip, onclick/onchange/onselect.', 0
+em_html_attr    db 'unknown attribute', 0
+el_html_attr    db 'unrecognized attribute name', 0
 
-em_html_int     db 'invalid numeric attribute value', 0
-el_html_int     db 'expected an integer number here', 0
-eh_html_int     db 'use a whole number such as x=20 or width=400', 0
+em_unsup_attr   db 'unsupported attribute', 0
+el_not_on_ctrl  db 'not supported on ', 0
 
-em_dup_id       db 'duplicate HTML control id', 0
-el_dup_id       db 'this id is already used by another control', 0
-en_dup_id       db 'first control with this id was declared here', 0
-eh_dup_id       db 'give each UI element a unique id="..." so JavaScript references are unambiguous.', 0
+em_html_int     db 'invalid integer attribute', 0
+el_html_int     db 'expected whole number', 0
+eh_html_int     db 'use an integer such as x=20 or width=400', 0
 
-em_unclosed     db 'unclosed HTML tag', 0
-el_unclosed     db 'opened here without a matching closing tag before end of file', 0
-eh_unclosed     db 'add the matching closing tag (e.g. </window>, </menu>, or </script>).', 0
+em_dup_id       db 'duplicate control id', 0
+el_dup_id       db 'already used by another control', 0
+en_dup_id       db 'first declared here', 0
+eh_dup_id       db 'each control must have a unique id', 0
+
+em_unclosed     db 'unclosed tag', 0
+el_unclosed     db 'opened here without matching closing tag', 0
+eh_unclosed     db 'add matching closing tag (e.g. </window> or </script>)', 0
 
 em_bad_type     db 'unsupported <input> type', 0
-el_bad_type     db 'unknown input type attribute', 0
-en_bad_type     db 'supported <input> types: text, password, checkbox, radio, range, date, button.', 0
+el_bad_type     db 'invalid input type', 0
+en_bad_type     db 'valid types: text, password, checkbox, radio, range, date, button', 0
 
-em_undef_var    db 'undefined variable or control', 0
+em_undef_var    db 'undefined identifier', 0
 el_undef_var    db 'not found in this scope', 0
-en_undef_var    db 'declare variables with let/var/const, or give HTML elements an id="..." attribute.', 0
+en_undef_var    db 'declare with let/const or assign an element id="..."', 0
 
-em_const_assign db 'cannot reassign constant variable', 0
-el_const_assign db 'assignment to const variable is forbidden at compile time', 0
-en_const_decl   db 'variable was declared as const here', 0
-eh_const_assign db 'change `const` to `let` if this variable needs to be updated.', 0
+em_const_assign db 'cannot assign to const variable', 0
+el_const_assign db 'cannot reassign', 0
+en_const_decl   db 'declared const here', 0
+eh_const_assign db 'change `const` to `let` to allow reassignment', 0
 
-em_undef_fn     db 'call to undefined function', 0
-el_not_defined  db 'no function with this name was defined in <script>', 0
-en_fn_decl      db 'define it with `function name(...) { ... }` or check the spelling of a built-in function.', 0
+em_undef_fn     db 'undefined function', 0
+el_not_defined  db 'not defined in <script>', 0
+en_fn_decl      db 'define with `function name(...)` or check spelling', 0
 
-em_arg_count    db 'wrong number of arguments in function call', 0
-el_arg_count    db 'argument count does not match the function definition', 0
-en_fn_def_at    db 'function was defined here', 0
-eh_arg_count    db 'pass the exact number of arguments declared in the function signature.', 0
+em_arg_count    db 'wrong number of arguments', 0
+el_arg_count    db 'argument count mismatch', 0
+en_fn_def_at    db 'defined here', 0
+eh_arg_count    db 'match the parameter count in the declaration', 0
 
 em_bad_member   db 'unknown property or method', 0
-el_bad_member   db 'not a valid property or method on this element', 0
-en_bad_member   db 'controls support .text, .value, .checked, .index, .add(), .remove(), .clear(), .show(), .hide(), .enable(), .disable(), .focus(), .tip().', 0
+el_bad_member   db 'not found on receiver', 0
 
-em_bad_ctrl_op  db 'method not supported on this control type', 0
-el_bad_ctrl_op  db 'this control does not store a list of items', 0
-eh_bad_ctrl_op  db 'use .add()/.remove()/.clear() on <listbox>, <select>, <tabs>, <tree>, or <table>.', 0
+em_bad_field    db 'unknown struct field', 0
+el_bad_field    db 'no such field on this struct', 0
 
-em_ret_outside  db '`return` used outside of a function', 0
-el_ret_outside  db 'return is only valid inside a `function ...() { ... }` body', 0
-eh_ret_outside  db 'remove `return` here or move this code inside a function.', 0
+em_bad_ctrl_op  db 'unsupported control member', 0
+el_bad_ctrl_op  db 'not supported on this control', 0
+eh_bad_ctrl_op  db 'only valid on <listbox>, <select>, <tabs>, <tree>, or <table>', 0
+eh_ctrl_clear   db 'clear() is only valid on <canvas>, <listbox>, <select>, <tabs>, <tree>, or <table>', 0
+eh_ctrl_canvas  db '2D drawing methods are only valid on <canvas>', 0
+eh_ctrl_idx     db 'index/selected is only valid on <listbox>, <select>, <tabs>, or <table>', 0
+eh_ctrl_text    db '<img>, <canvas>, and <hr> do not have a .text or .value property', 0
+
+em_ret_outside  db '`return` outside of function', 0
+el_ret_outside  db 'only valid inside a function body', 0
+eh_ret_outside  db 'remove `return` or move inside a function', 0
 
 em_syntax       db 'syntax error', 0
-el_syntax       db 'unexpected token here', 0
-eh_syntax       db 'check for a missing semicolon, parenthesis, comma, or closing brace `}`.', 0
+el_syntax       db 'unexpected token', 0
+eh_syntax       db 'check for a missing `;`, `)`, `,`, or `}`', 0
 
-em_div_zero     db 'division or modulo by literal zero', 0
-el_div_zero     db 'dividing by 0 is disallowed at compile time', 0
-eh_div_zero     db 'use a non-zero divisor or guard the denominator with an `if (d != 0)` check.', 0
+em_div_zero     db 'division by zero', 0
+el_div_zero     db 'literal zero divisor', 0
+eh_div_zero     db 'use a non-zero divisor', 0
 
-em_type_arith   db 'invalid string operand in numeric arithmetic', 0
-el_type_arith   db 'cannot use `-`, `*`, `/`, or `%` on a string value', 0
-eh_type_arith   db 'convert the string first with `Number(value)` or use `+` for string concatenation.', 0
+em_type_arith   db 'invalid arithmetic on string', 0
+el_type_arith   db 'string operand not allowed here', 0
+eh_type_arith   db 'convert with Number(x) / Float(x), or use `+` to concatenate', 0
 
 em_dup_fn       db 'duplicate function definition', 0
-el_dup_fn       db 'function with this name is already defined', 0
-eh_dup_fn       db 'rename one of the functions so every function has a unique name.', 0
+el_dup_fn       db 'already defined', 0
+eh_dup_fn       db 'rename one of the definitions', 0
 
-em_type_mis     db 'type mismatch in declaration or assignment', 0
-el_type_mis     db 'expression type does not match the declared variable type', 0
-eh_type_mis     db 'convert the value (e.g. Number(x) / String(x)) or fix the type annotation (: int, : string, : bool, : array, : map, : ptr).', 0
+em_type_mis     db 'type mismatch', 0
+el_type_mis     db 'incompatible value for declared type', 0
+eh_type_mis     db 'convert with Number(x) / Float(x) / String(x) or update the type annotation', 0
 
-em_arg_type     db 'argument type mismatch in function call', 0
-el_arg_type     db 'argument type does not match the declared parameter type', 0
-eh_arg_type     db 'pass a value matching the parameter type in the function signature.', 0
+em_arg_type     db 'argument type mismatch', 0
+el_arg_type     db 'incompatible argument type', 0
+eh_arg_type     db 'pass a value matching the parameter type', 0
 
-em_ret_type     db 'return value type mismatch', 0
-el_ret_type     db 'returned expression does not match the declared return type', 0
-eh_ret_type     db 'return a value matching the function return type annotation.', 0
+em_ret_type     db 'return type mismatch', 0
+el_ret_type     db 'does not match function return type', 0
+eh_ret_type     db 'return a value matching the declared return type', 0
 
 em_null_nonnull db 'cannot assign `null` to non-nullable type', 0
-el_null_nonnull db 'null safety violation: target type is non-nullable', 0
-eh_null_nonnull db 'mark the type as nullable with `?` (e.g. `let x: string? = null;`) or provide a non-null value.', 0
+el_null_nonnull db 'target type is non-nullable', 0
+eh_null_nonnull db 'declare as nullable (`T?`) or provide a non-null value', 0
 
-em_null_deref   db 'unsafe use of nullable value without null check', 0
-el_null_deref   db 'this value may be `null` at runtime', 0
-eh_null_deref   db 'unwrap it safely with the null-coalescing operator (`x ?? fallback`) before using it.', 0
+em_null_deref   db 'nullable value used without null check', 0
+el_null_deref   db 'may be `null` at runtime', 0
+eh_null_deref   db 'unwrap with `??` (e.g. `x ?? fallback`) first', 0
 
-em_mod_not_found db 'cannot find imported module', 0
-el_mod_not_found db 'module file could not be opened', 0
-eh_mod_not_found db 'check the relative path in `import "..."` or `<import src="..." />`.', 0
+em_loop_ctrl    db '`break` or `continue` outside of loop', 0
+el_loop_ctrl    db 'not inside a `while` or `for` loop', 0
+eh_loop_ctrl    db 'move inside a `while` or `for` loop body', 0
 
-em_bad_icon     db 'cannot load or parse custom icon file', 0
-el_bad_icon     db 'invalid or missing Windows .ico file', 0
-eh_bad_icon     db 'provide a valid .ico file path in `<window icon="app.ico">` or `--icon app.ico`.', 0
+em_bad_defer    db 'invalid use of `defer`', 0
+el_bad_defer    db 'not allowed here', 0
+eh_bad_defer    db 'use `defer` inside a function or handler body (without `return` inside `defer`)', 0
 
-; Warning Messages
-wm_ctrl_oob     db 'UI control extends outside <window> bounds', 0
-el_ctrl_oob     db 'control rectangle exceeds window width/height or has negative coordinates', 0
-wh_ctrl_oob     db 'adjust x/y/w/h or enlarge <window width=... height=...> so the control is not clipped.', 0
+em_mod_not_found db 'module not found', 0
+el_mod_not_found db 'could not open file', 0
+eh_mod_not_found db 'check the path in `import`', 0
 
-wm_ctrl_size    db 'UI control has zero or negative width/height', 0
-el_zero_size    db 'control will be invisible with w <= 0 or h <= 0', 0
-wh_ctrl_size    db 'set positive w=... and h=... attributes (in 96-DPI logical pixels).', 0
+em_bad_icon     db 'invalid icon file', 0
+el_bad_icon     db 'could not load .ico', 0
+eh_bad_icon     db 'provide a valid Windows .ico file path', 0
+
+em_bad_embed    db 'embedded asset not found', 0
+el_bad_embed    db 'could not read file for embed:', 0
+eh_bad_embed    db 'check the file path after `embed:` (max 16 assets, 2 MB total)', 0
+
+; Concise Warning Messages
+wm_ctrl_oob     db 'control extends outside window bounds', 0
+el_ctrl_oob     db 'clipped by window geometry', 0
+wh_ctrl_oob     db 'adjust x/y/w/h or enlarge <window>', 0
+
+wm_ctrl_size    db 'control has non-positive size', 0
+el_zero_size    db 'w <= 0 or h <= 0', 0
+wh_ctrl_size    db 'set positive w and h values', 0
 
 wm_unused_var   db 'unused variable', 0
-el_never_read   db 'declared here but never read anywhere', 0
-wh_unused_var   db 'remove this variable if it is unnecessary, or read it in an expression.', 0
+el_never_read   db 'never read', 0
 
 wm_unused_fn    db 'unused function', 0
-el_never_called db 'defined here but never called from <script> or any HTML event', 0
-wh_unused_fn    db 'wire it to an HTML event (e.g. onclick="name()") or remove the dead function.', 0
+el_never_called db 'never called', 0
 
-wm_btn_no_click db 'button has no onclick event handler', 0
-el_no_onclick   db 'clicking this button will do nothing', 0
-wh_btn_onclick  db 'add an onclick="myFunction()" attribute to handle clicks.', 0
+wm_btn_no_click db 'button has no onclick handler', 0
+el_no_onclick   db 'add onclick="..."', 0
 
-wm_unreachable  db 'unreachable code after return or exit', 0
-el_unreachable  db 'this statement will never execute', 0
-wh_unreachable  db 'remove the dead statement or move it before `return` / `exit()`.', 0
+wm_unreachable  db 'unreachable code', 0
+el_unreachable  db 'follows return or exit', 0
+wh_unreachable  db 'remove dead code or move it before return', 0
 
-wm_shadow_ctrl  db 'variable shadows HTML control id', 0
-el_shadows_id   db 'same name as a UI control id', 0
-wn_ctrl_decl    db 'HTML control with this id was declared here', 0
-wh_rename_var   db 'rename the JS variable or the HTML id="..." to avoid confusion.', 0
+wm_shadow_ctrl  db 'variable shadows control id', 0
+el_shadows_id   db 'same name as control', 0
+wn_ctrl_decl    db 'control declared here', 0
+wh_rename_var   db 'rename the variable or control id', 0
 
-wm_dup_window   db 'multiple <window> tags declared', 0
-el_dup_window   db 'second <window> overrides the previous window geometry', 0
-wh_dup_window   db 'keep a single <window> root element per waml application.', 0
+wm_dup_window   db 'duplicate <window> element', 0
+el_dup_window   db 'overrides earlier <window>', 0
+wh_dup_window   db 'use one <window> per file', 0
 
-wm_uac_admin    db 'static UAC requireAdministrator violates Principle of Least Privilege', 0
-el_uac_admin    db 'forces full-process elevation on every launch', 0
-wn_uac_admin    db 'per Saltzer & Schroeder (1975) and Motiee et al. (SOUPS 2010), unnecessary static UAC prompts increase attack surface and user UAC fatigue.', 0
-wh_uac_admin    db 'prefer default `uac="asInvoker"` with `<button shield>` and on-demand `uac.elevate()` / `uac.runAs()` for admin-only tasks.', 0
+wm_uac_admin    db 'static uac="admin" elevates on every launch', 0
+el_uac_admin    db 'always prompts for UAC', 0
+wh_uac_admin    db 'use default uac="asInvoker" with <button shield> and uac.elevate()', 0
 
 ; Levenshtein Suggestion Dictionaries (consecutive zstrs terminated by empty byte 0)
 sugg_list_tags:
-    db 'window',0,'daemon',0,'service',0,'script',0,'console',0,'import',0,'row',0,'hstack',0,'col',0,'vstack',0
+    db 'window',0,'dialog',0,'daemon',0,'service',0,'script',0,'console',0,'import',0,'row',0,'hstack',0,'col',0,'vstack',0
     db 'div',0,'section',0,'form',0,'main',0,'header',0,'footer',0,'br',0
     db 'menu',0,'contextmenu',0,'item',0,'option',0,'timer',0
     db 'label',0,'button',0,'input',0,'password',0,'textarea',0,'checkbox',0,'radio',0
@@ -1857,6 +2542,7 @@ sugg_list_attrs:
     db 'resizable',0,'resizeable',0,'fixed',0
     db 'icon',0,'app',0,'name',0,'version',0,'ver',0,'author',0,'company',0,'description',0,'desc',0
     db 'uac',0,'shield',0,'tray',0,'theme',0,'dark',0,'src',0
+    db 'placeholder',0,'disabled',0,'readonly',0
     db 'ms',0,'interval',0,'ontick',0,0
 
 sugg_list_types:
@@ -1892,16 +2578,16 @@ sugg_list_members:
     db 'title',0,'log',0,'random',0,'now',0,0
 
 ; Debug Report Strings
-dbg_banner      db '=== waml Compile-Time Debug Report ===', 13, 10, 0
-dbg_src         db 'Source bytes: ', 0
-dbg_ctrls       db ' | Controls: ', 0
-dbg_syms        db ' | Symbols: ', 0
-dbg_fns         db ' | Functions: ', 0
-dbg_fixups      db ' | Fixups: ', 0
-dbg_h_ctrls     db '[Controls]', 13, 10, 0
-dbg_h_syms      db '[Symbols]', 13, 10, 0
-dbg_h_fns       db '[Functions]', 13, 10, 0
-dbg_h_pe        db '[PE64 Section Map]', 13, 10, 0
+dbg_banner      db 'waml debug report', 13, 10, 0
+dbg_src         db 'source: ', 0
+dbg_ctrls       db ' B | controls: ', 0
+dbg_syms        db ' | symbols: ', 0
+dbg_fns         db ' | functions: ', 0
+dbg_fixups      db ' | fixups: ', 0
+dbg_h_ctrls     db '[controls]', 13, 10, 0
+dbg_h_syms      db '[symbols]', 13, 10, 0
+dbg_h_fns       db '[functions]', 13, 10, 0
+dbg_h_pe        db '[pe64]', 13, 10, 0
 dbg_sp2         db '  ', 0
 dbg_tab_id      db ' id=', 0
 dbg_anon        db '(anon)', 0
@@ -1916,6 +2602,8 @@ dbg_t_bool      db 'bool', 0
 dbg_t_arr       db 'array', 0
 dbg_t_map       db 'map', 0
 dbg_t_ptr       db 'ptr', 0
+dbg_t_float     db 'float', 0
+dbg_t_struct    db 'struct', 0
 dbg_qmark       db '?', 0
 dbg_const       db ' const', 0
 dbg_loc_rbp     db ' [rbp-', 0
@@ -1930,3 +2618,55 @@ dbg_s_data      db '  .data  RVA=', 0
 dbg_s_rsrc      db '  .rsrc  RVA=', 0
 dbg_s_entry     db '  Entry  RVA=', 0
 dbg_sz          db ' size=', 0
+
+; --json Emitter Fragments
+jsn_q           db '"', 0
+jsn_empty       db '""', 0
+jsn_esc_q       db '\"', 0
+jsn_esc_bs      db '\\', 0
+jsn_esc_n       db '\n', 0
+jsn_esc_r       db '\r', 0
+jsn_esc_t       db '\t', 0
+jsn_true        db 'true', 0
+jsn_false       db 'false', 0
+jsn_comma       db ',', 0
+jsn_rbrace      db '}', 0
+jsn_arr_rb      db ']}', 0
+jsn_t_null      db 'null', 0
+jsn_t_any       db 'any', 0
+jsn_open        db '{"ok":', 0
+jsn_file        db ',"file":', 0
+jsn_diags       db ',"diagnostics":[', 0
+jsn_d_sev       db '{"severity":', 0
+jsn_d_code      db ',"code":', 0
+jsn_d_msg       db ',"message":', 0
+jsn_d_subj      db ',"subject":', 0
+jsn_d_file      db ',"file":', 0
+jsn_d_line      db ',"line":', 0
+jsn_d_col       db ',"col":', 0
+jsn_d_span      db ',"span":', 0
+jsn_d_label     db ',"label":', 0
+jsn_d_help      db ',"help":', 0
+jsn_d_sugg      db ',"suggestion":', 0
+jsn_ctrls       db '],"controls":[', 0
+jsn_c_id        db '{"id":', 0
+jsn_c_kind      db ',"kind":', 0
+jsn_c_tag       db ',"tag":', 0
+jsn_c_caps      db ',"caps":', 0
+jsn_structs     db '],"structs":[', 0
+jsn_s_name      db '{"name":', 0
+jsn_s_fields    db ',"fields":[', 0
+jsn_f_type      db ',"type":', 0
+jsn_funcs       db '],"functions":[', 0
+jsn_fn_ns       db ',"ns":', 0
+jsn_fn_params   db ',"params":', 0
+jsn_fn_ret      db ',"returnType":', 0
+jsn_syms        db '],"symbols":[', 0
+jsn_y_elem      db ',"elemType":', 0
+jsn_y_sname     db ',"structName":', 0
+jsn_y_null      db ',"nullable":', 0
+jsn_y_scope     db ',"scope":', 0
+jsn_stats       db '],"stats":{"folds":', 0
+jsn_str_red     db ',"strengthReductions":', 0
+jsn_close2      db '}}', 13, 10, 0
+jsn_close       db ']}', 13, 10, 0

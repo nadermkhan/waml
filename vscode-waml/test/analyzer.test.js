@@ -3,7 +3,7 @@ const cp = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-const { parseWamlDiagnostics, indexWamlDocument, isInScriptContext } = require('../out/wamlAnalyzer');
+const { parseWamlDiagnostics, parseWamlJsonReport, mergeCompilerIndex, indexWamlDocument, isInScriptContext } = require('../out/wamlAnalyzer');
 const catalog = require('../out/wamlCatalog');
 
 let passed = 0;
@@ -97,15 +97,17 @@ test('Diagnostic parser accurately parses live waml.exe errors, warnings, spans 
   const tmpFile = path.join(__dirname, '_live_diag_test.waml');
   const badSrc = [
     '<window title="Diag">',
-    '  <label id="status">Ok</label>',
+    '  <label id="status" shield>Ok</label>',
     '  <button id="btn" x=10 y=10 w=80 h=30>Hi</button>',
     '</window>',
     '<script>',
-    'struct Pt { x: float; }',
+    'struct Pt { score: float; }',
     'let p: Pt = new Pt(1.0);',
     'let bad: int = "wrong";',
     'statuz.text = "typo";',
     'console.log(String(p.z));',
+    'console.log(String(p.scor));',
+    'status.fillRect(0, 0, 10, 10, 0);',
     '</script>'
   ].join('\n');
 
@@ -120,14 +122,20 @@ test('Diagnostic parser accurately parses live waml.exe errors, warnings, spans 
   }
 
   const diags = parseWamlDiagnostics(out);
+  const e207 = diags.find((d) => d.code === 'E0207');
   const e312 = diags.find((d) => d.code === 'E0312');
   const e301 = diags.find((d) => d.code === 'E0301');
-  const e305 = diags.find((d) => d.code === 'E0305');
+  const e305z = diags.find((d) => d.code === 'E0305' && d.line === 10);
+  const e305s = diags.find((d) => d.code === 'E0305' && d.line === 11);
+  const e306 = diags.find((d) => d.code === 'E0306');
   const w106 = diags.find((d) => d.code === 'W0106');
 
+  assert.ok(e207 && e207.line === 2 && e207.spanLen === 6, 'E0207 unsupported attribute shield on <label>');
   assert.ok(e312 && e312.severity === 'error' && e312.line === 8 && e312.col === 5 && e312.spanLen === 3, 'E0312 exact location');
   assert.ok(e301 && e301.line === 9 && e301.suggestion === 'status', 'E0301 captures Levenshtein Quick Fix suggestion "status"');
-  assert.ok(e305 && e305.line === 10 && e305.spanLen === 1, 'E0305 unknown struct field p.z');
+  assert.ok(e305z && !e305z.suggestion, 'E0305 on 1-char p.z emits no bogus suggestion');
+  assert.ok(e305s && e305s.suggestion === 'score', 'E0305 on p.scor suggests exact struct field "score"');
+  assert.ok(e306 && e306.line === 12, 'E0306 unsupported canvas method on <label>');
   assert.ok(w106 && w106.severity === 'warning' && w106.line === 3, 'W0106 button without onclick');
 });
 
@@ -138,6 +146,27 @@ test('Clean example (examples/float_struct_test.waml) produces zero diagnostics'
   const out = cp.execFileSync(wamlExe, ['--no-color', '--check', '--Werror', cleanFile], { encoding: 'utf8' });
   const diags = parseWamlDiagnostics(out);
   assert.strictEqual(diags.length, 0);
+});
+
+// 6. Compiler-backed --check --json semantic metadata & capability-filtered completion
+test('Compiler-backed --check --json feeds exact diagnostics, inferred Task[] types, and capability masks', () => {
+  const wamlExe = path.resolve(__dirname, '..', '..', 'waml.exe');
+  const langFile = path.resolve(__dirname, '..', '..', 'examples', 'tier1_lang_test.waml');
+  const raw = cp.execFileSync(wamlExe, ['--no-color', '--check', '--json', langFile], { encoding: 'utf8' });
+  const parsed = parseWamlJsonReport(raw);
+  assert.ok(parsed && parsed.report.ok === true && parsed.diagnostics.length === 0);
+  assert.strictEqual(parsed.report.structs[0].name, 'Task');
+
+  // Verify mergeCompilerIndex resolves inferred `item` (from `for (let item of batch)`) to `Task`!
+  const merged = mergeCompilerIndex(indexWamlDocument(fs.readFileSync(langFile, 'utf8')), parsed.report);
+  assert.strictEqual(merged.variables.find((v) => v.name === 'item').type, 'Task');
+  assert.strictEqual(merged.variables.find((v) => v.name === 'batch').type, 'Task[]');
+
+  // Verify per-control capability attribute filtering matches compiler schema
+  const lblAttrs = catalog.filterAttrsForTag('label').map((a) => a.name);
+  assert.ok(!lblAttrs.includes('placeholder') && !lblAttrs.includes('shield') && !lblAttrs.includes('readonly') && !lblAttrs.includes('disabled'));
+  const inAttrs = catalog.filterAttrsForTag('input').map((a) => a.name);
+  assert.ok(inAttrs.includes('placeholder') && inAttrs.includes('readonly') && inAttrs.includes('disabled') && !inAttrs.includes('shield'));
 });
 
 console.log(`--- VS Code Extension Test Summary: ${passed} passed, 0 failed ---`);

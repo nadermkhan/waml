@@ -1,6 +1,6 @@
 # Waml
 
-Waml (v3.0) is a compiled Windows programming language that uses HTML-inspired tags for native Win32 controls and JavaScript/TypeScript-style logic in `.waml` files. Its compiler (`waml.exe`, 219,136 bytes) is written in FASM x86-64 assembly and emits standalone 24,064–46,080 byte Windows x86-64 PE64 executables, console tools, background daemons, and Windows SCM services. It does not bundle Electron, WebView2, a CSS engine, or runtime DLLs.
+Waml (v3.0) is a compiled Windows programming language that uses HTML-inspired tags for native Win32 controls and JavaScript/TypeScript-style logic in `.waml` files. Its compiler (`waml.exe`, 242,176 bytes) is written in FASM x86-64 assembly and emits standalone 25,088–47,616 byte Windows x86-64 PE64 executables, console tools, background daemons, and Windows SCM services. It does not bundle Electron, WebView2, a CSS engine, or runtime DLLs.
 
 - Documentation: https://nadermkhan.github.io/waml/
 - Source and issues: https://github.com/nadermkhan/waml
@@ -12,14 +12,14 @@ Waml (v3.0) is a compiled Windows programming language that uses HTML-inspired t
 
 | Metric | Value |
 |---|---|
-| Compiler binary (`waml.exe`) | `219,136 bytes` (~214.0 KB, FASM x86-64) |
-| Emitted PE64 binary size | `24,064 – 46,080 bytes` across 29 built-in examples |
-| UI stack | Native Win32 + Common Controls v6 (`ICC_*` `0xFFFF`), Windows 11 Dark Mode, GDI+ `<img>` & 2D `<canvas>` |
+| Compiler binary (`waml.exe`) | `242,176 bytes` (~236.5 KB, FASM x86-64) |
+| Emitted PE64 binary size | `25,088 – 47,616 bytes` across 35 built-in examples |
+| UI stack | Native Win32 + Common Controls v6 (`ICC_*` `0xFFFF`), modal `<dialog>`, reactive `state`/`{{...}}`, `IsDialogMessageW` Tab navigation, Windows 11 Dark Mode, GDI+ `<img>` (`embed:` in `.rsrc`) & 2D `<canvas>` |
 | Encoding | UTF-16LE (`*W`) Win32 GUI + UTF-8 console (`65001`) + dynamic `HeapAlloc` buffers |
 | DPI scaling | Per-Monitor DPI Awareness v2 + live `WM_DPICHANGED` rescaling |
 | PE64 hardening | `DYNAMIC_BASE`, `HIGH_ENTROPY_VA`, `NX_COMPAT`, read-only `.rdata`, `.reloc`, PE32+ CheckSum |
-| Runtime safety | Vectored Exception Handler (`AddVectoredExceptionHandler`) crash reporter |
-| Static analysis | 27 error codes (`E0101`–`E0402`), 9 warning codes (`W0101`–`W0110`), Levenshtein typo suggestions |
+| Runtime safety | Vectored Exception Handler (`AddVectoredExceptionHandler`) with ASLR-safe PC-to-line crash stack traces |
+| Static analysis | 31 error codes (`E0101`–`E0403`), 9 warning codes (`W0101`–`W0110`), 17-bit per-control attribute schema (`E0207`), scoped Levenshtein suggestions, `--check --json` IDE metadata |
 | Embedded database | Built-in `winsqlite3.dll` (SQLite 3.x, WAL mode, foreign keys, `PRAGMA user_version`) |
 | External dependencies | FASM to assemble `waml.exe`; none at runtime |
 
@@ -47,7 +47,7 @@ Waml (v3.0) is a compiled Windows programming language that uses HTML-inspired t
 ### 2. Build the compiler and run all checks
 
 ```powershell
-# Assembles waml.exe, compiles all 29 examples (--Werror), and runs ASM, CLI, GUI, HTTP, and compiler checks
+# Assembles waml.exe, compiles all 35 examples (--Werror), and runs ASM, CLI, GUI, HTTP, and compiler checks
 powershell -ExecutionPolicy Bypass -File build.ps1
 
 # Or pass a custom FASM path (also reads FASM_EXE, FASM_DIR, or PATH)
@@ -83,6 +83,7 @@ Unrecognized `-` / `--` flags and extra positional arguments exit with an error 
 | `--uac <level>` | UAC manifest level: `asInvoker` (default), `highest`, or `admin` |
 | `--daemon` | Emit headless background daemon (GUI subsystem, no console window) |
 | `--check`, `-c` | Run compile-time type, null, and safety analysis without emitting a binary |
+| `--json` | Emit structured JSON diagnostics, controls (+17-bit capability masks), structs, functions, and symbols for IDEs |
 | `--debug`, `-d` | Dump control tree, symbol table, function table, and PE64 section map |
 | `--Werror` | Promote all warnings to errors and abort without writing `.exe` |
 | `--no-warn` | Suppress warnings (errors are still reported) |
@@ -97,10 +98,11 @@ Unrecognized `-` / `--` flags and extra positional arguments exit with an error 
 
 Coordinates (`x`, `y`, `w`/`width`, `h`/`height`) are optional. Omit them to stack controls with `<row>`, `<col>`, `<div>`, `<section>`, `<form>`, `<main>`, `<header>`, `<footer>`, and `<br />`, or mix in explicit 96-DPI pixel coordinates where you want exact placement. Windows default to non-resizable; opt in with `resizable="true"`, and add `anchor="fill"` / `anchor="bottom,right"` / `flex="1"` on child controls for flicker-free atomic `DeferWindowPos` reflow on `WM_SIZE`.
 
-- Roots and chrome: `<window>` (optional `theme="dark"` for Windows 11 `DWMWA_USE_IMMERSIVE_DARK_MODE`, `DarkMode_Explorer`, and dark `WM_ERASEBKGND`/`WM_CTLCOLOR*` brushes), `<daemon>`, `<service>`, `<menu>`, `<contextmenu>` (right-click `WM_CONTEXTMENU` and tray popup via `TrackPopupMenuEx`), `<item>`, `<timer>`
+- Roots and chrome: `<window>` (optional `theme="dark"` for Windows 11 `DWMWA_USE_IMMERSIVE_DARK_MODE`, `DarkMode_Explorer`, and dark `WM_ERASEBKGND`/`WM_CTLCOLOR*` brushes), modal `<dialog id="..." title="..." width=... height=...>` sub-windows (`dlg.open()` / `dlg.close()` with true owner disabling, nested `IsDialogMessageW` Tab loop, and full auto-layout), `<daemon>`, `<service>`, `<menu>`, `<contextmenu>` (right-click `WM_CONTEXTMENU` and tray popup via `TrackPopupMenuEx`), `<item>`, `<timer>`
+- Reactive state bindings: declare reactive globals with `state count: int = 25;` and bind them directly in markup with `<label>Count: {{count}}</label>` or `<progress value={{count}} />`. Compiled straight to native Win32 `SetWindowTextW` / `SendMessageW` updates with zero virtual DOM (`RT_SYNC_BINDINGS`). See [examples/tier3_dialog_state_test.waml](examples/tier3_dialog_state_test.waml).
 - Standard controls: `<label>` (`<p>`, `<span>`), `<button>` (`<btn>`, optional `shield` flag for UAC), `<input>`, `<password>`, `<textarea>` (`<memo>`), `<checkbox>`, `<radio>`, `<group>` (`<fieldset>`), `<hr>`, `<select>` (`<dropdown>`), `<listbox>` (`<list>`), `<scrollbar>`
-- Common Controls v6 & 2D graphics: `<progress>`, `<slider>` (`<range>`), `<statusbar>`, `<tabs>`, `<spinner>`, `<datepicker>`, `<calendar>`, `<tree>`, `<table>` (`<listview>`), `<a>` (`<link>`), `<ip>`, `<hotkey>`, `<img>` (`gdiplus.dll` PNG/JPG/BMP loader + runtime `img.src = ...`), and double-buffered `<canvas>` (`.clear`, `.fillRect`, `.drawRect`, `.drawLine`, `.fillCircle`, `.drawText`, `.drawImage`). See [examples/dark_gfx_test.waml](examples/dark_gfx_test.waml).
-- Tooltips and options: `tip="..."` on any control; `<option>` children inside `<select>`, `<listbox>`, `<tabs>`, `<tree>`, and `<table>`
+- Common Controls v6 & 2D graphics: `<progress>`, `<slider>` (`<range>`), `<statusbar>`, `<tabs>`, `<spinner>`, `<datepicker>`, `<calendar>`, `<tree>`, `<table>` (`<listview>`), `<a>` (`<link>`), `<ip>`, `<hotkey>`, `<img>` (`gdiplus.dll` PNG/JPG/BMP loader + runtime `img.src = ...`), and double-buffered `<canvas>` (`.clear`, `.fillRect`, `.drawRect`, `.drawLine`, `.fillCircle`, `.drawText`, `.drawImage`). Both `<img src="embed:logo.png">` and `canvas.drawImage(..., "embed:logo.png")` bundle raw asset bytes into the PE64 `.rsrc` `RT_RCDATA` section and load via `CreateStreamOnHGlobal` + `GdipLoadImageFromStream` with zero external files (`E0403` if missing). See [examples/dark_gfx_test.waml](examples/dark_gfx_test.waml) and [examples/tier1_ui_embed_test.waml](examples/tier1_ui_embed_test.waml).
+- Standard form attributes & keyboard navigation: `placeholder="..."` (`EM_SETCUEBANNER` on `<input>`/`<password>`), `disabled` (`EnableWindow(hwnd, FALSE)` on interactive controls), `readonly` (`EM_SETREADONLY` on `<input>`/`<password>`/`<textarea>`), `tip="..."` tooltips, `<option>` children, and native `WS_TABSTOP` + `IsDialogMessageW` Tab/Shift+Tab focus cycling.
 
 ### Window and daemon lifecycle hooks and events
 
@@ -150,7 +152,9 @@ mem.free(p);
 - Assigning `null` to a non-nullable binding fails at compile time (`E0315`).
 - Using a nullable `T?` value without `??` or a null guard fails at compile time (`E0316`).
 - 64-bit IEEE-754 SSE2 `float` (`float`/`f64`/`double`): automatic `int`→`float` widening, unary negation, `Float(x)`/`parseFloat(x)`, `Math.sqrt`/`abs`/`floor`/`ceil`/`round`/`sin`/`cos`, JSON float round-tripping (`json.getFloat` + tag `8` serialization), and Debray tree-shaken `src/float_runtime.inc`.
-- Typed arrays (`string[]`, `int[]`, `float[]`, `bool[]`) propagate element types to `arr[i]` and `.split()`, so `names[0] == "alice"` and `names[1].toUpperCase()` work without `.getStr()`.
+- Typed arrays (`string[]`, `int[]`, `float[]`, `bool[]`, and struct arrays `Task[]`) propagate element types to `arr[i]`, `.split()`, and `for (let item of arr)`, so `names[0].toUpperCase()` and `tasks[0].title` work without casts.
+- Compile-time optimizer: folds integer constant expressions (`+`, `-`, `*`, `/`, `%`, unary `-`, `!`) at compile time and performs algebraic strength reduction (`x + 0`, `x - 0`, `x * 1`, `x * 0`, power-of-2 `shl rax, k`, and spill-free `add`/`sub rax, imm32`), reported via `--check --json` `stats`. See [examples/tier3_opt_test.waml](examples/tier3_opt_test.waml).
+- Loop control & scoped cleanup: `break` and `continue` inside `while`, `for (init; cond; step)` (with `continue` executing `step`), and `for (let|const|var x of arr)` across up to 32 nested loops (`E0317` outside a loop), plus lexical LIFO `defer stmt;` / `defer { ... }` cleanups executed before every early `return` and function/handler exit while preserving the pre-defer return value (`E0318` at top-level or `return` inside `defer`). See [examples/tier1_lang_test.waml](examples/tier1_lang_test.waml) and [examples/tier2_defer_test.waml](examples/tier2_defer_test.waml).
 - Compile-time nominal `struct Name { field: T; ... }` records with `new Name(...)` constructor arity/type checking (`E0304`/`E0313`), compile-time field lookup (`E0305` on unknown fields), O(1) `[reg + offset]` loads/stores, typed field mutations with string freeing, and struct function parameters/returns. See [examples/float_struct_test.waml](examples/float_struct_test.waml).
 - Maps use an O(1) open-addressed FNV-1a hash table (`src/map_runtime.inc`) with tombstone deletion, type-tagged values, heap-copied keys and string values, and 2x resizing at 70% load.
 - Namespaced imports (`import "mod.waml" as ns;`) check types and argument counts at compile time, deduplicate cycles, resolve relative paths (`E0401`), and report errors against the module's own filename and line number.
@@ -176,22 +180,19 @@ mem.free(p);
 
 ## Compile-time diagnostics
 
-The diagnostic engine in [src/diag.inc](src/diag.inc) formats messages with a Toulmin structure, multi-line context, caret spans, ANSI color output, and an x86-64 Levenshtein edit-distance helper for typo suggestions:
+The diagnostic engine in [src/diag.inc](src/diag.inc) emits concise, single-line-focused diagnostics with caret spans, ANSI color output, per-control attribute schema checking (`E0207`) & member checking (`E0306`), and length-scaled, scope-aware Levenshtein suggestions:
 
 ```text
-error[E0301]: undefined variable or control 'statuz'
-   --> app.waml:9:3
+error[E0207]: unsupported attribute 'shield'
+   --> app.waml:2:19
     |
-  8 |   LIMIT = 200;
-  9 |   statuz.text = "Oops";
-    |   ^^^^^^ not found in this scope
- 10 |   p.innerText = "Bad prop";
+  2 |   <label id="lbl" shield>Ready</label>
+    |                   ^^^^^^ not supported on <label>
     |
-    = note: declare variables with let/var/const, or give HTML elements an id="..." attribute.
-    = help: did you mean 'status'?
+    = help: shield is only valid on <button>
 ```
 
-- 27 error codes: `E0101`–`E0103` (lexer), `E0201`–`E0206` (HTML), `E0301`–`E0316` (JS, DOM, types, null safety), `E0401`–`E0402` (modules and `.ico` files).
+- 31 error codes: `E0101`–`E0103` (lexer), `E0201`–`E0207` (HTML & 17-bit per-control attribute capability schema), `E0301`–`E0318` (JS, per-control DOM members, structs, types, null safety, loop control, `defer`), `E0401`–`E0403` (modules, `.ico` icons, and `embed:` assets).
 - 9 warning codes: `W0101`–`W0104`, `W0106`–`W0110` (bounds, zero-size controls, unused variables/functions, buttons without `onclick`, unreachable code, shadowing, duplicate `<window>`, static `uac="admin"`).
 
 The searchable diagnostic table lives at https://nadermkhan.github.io/waml/#diagnostics.
@@ -222,6 +223,13 @@ The searchable diagnostic table lives at https://nadermkhan.github.io/waml/#diag
 20. Porter and Duff (1984), *"Compositing Digital Images"* (SIGGRAPH 1984): off-screen double-buffered `<canvas>` compositing (`CreateCompatibleDC` + `BitBlt` on `WM_PAINT`) and GDI+ `<img>` rendering.
 21. Goldberg (1991), *"What Every Computer Scientist Should Know About Floating-Point Arithmetic"* (*ACM Computing Surveys*, 23(1), 5–48): native x86-64 SSE2 binary64 `float` arithmetic, `ucomisd` comparisons, and range-reduced `Math.*` kernels.
 22. Cardelli (1997), *"Type Systems"* (*Handbook of Computer Science and Engineering*), and Pierce (2002), *Types and Programming Languages* (MIT Press): compile-time nominal `struct` records (`O(1)` field offset lowering) and typed `T[]` element propagation.
+23. Visser (GTTSE 2008 / *IEEE Software* 2009), *"WebDSL: A Case Study in Domain-Specific Language Engineering"* & *"Separation of Concerns and Linguistic Integration in the WebDSL Web Programming Language"*: compile-time 17-bit per-control attribute capability schema (`E0207`) and script-side member validation (`E0306`) across all 26 Win32 controls.
+24. Denny, Becker, Prather et al. (CHI 2021), *"On Designing Programming Error Messages for Novices: Readability and its Constituent Factors"*, Prather et al. (ICER 2017), *"On Novices' Interaction with Compiler Error Messages"*, and Kohn (SIGCSE 2019), *"The Error Behind The Message"*: concise non-repetitive single-line diagnostics, length-scaled Levenshtein thresholds, and struct-scoped field suggestions.
+25. Tofte and Talpin (1997), *"Region-Based Memory Management"* (*Information and Computation*, 132(2), 109–176): escaping worker-arena strings are promoted to the process heap before worker TLS slab teardown (`RT_ARENA_THREAD_CLEANUP`).
+26. Weimer and Necula (2004), *"Finding and Preventing Run-Time Error Handling Mistakes"* (OOPSLA 2004): lexical LIFO `defer` compensations running before every early return and function/handler exit.
+27. Erdweg et al. (2013), *"The State of the Art in Language Workbenches"* (SLE 2013): single compiler frontend (`waml --check --json`) serving structured diagnostics, capability masks, inferred struct/array types, and imported symbols directly to `vscode-waml`.
+28. Muchnick (1997), *Advanced Compiler Design and Implementation* (Morgan Kaufmann): compile-time constant folding, algebraic identity elimination, power-of-2 shift strength reduction, and spill-free immediate ALU lowering.
+29. Czaplicki and Chong (2013), *"Asynchronous Functional Reactive Programming for GUIs"* (PLDI 2013, Elm): declarative `state` variables and `{{...}}` UI bindings lowered directly to static Win32 control sync calls (`RT_SYNC_BINDINGS`).
 
 ---
 
@@ -255,7 +263,7 @@ waml/
     parser.inc          # JS parser, type/null/DOM checks, Perceus drops & Win32 glue
     pe_emit.inc         # Standalone PE64 emitter (.text, .rdata, .data, .rsrc, .reloc)
   examples/             # 30 .waml files (29 apps/tests + math_mod.waml) & waml.ico
-  tests/                # Pure FASM x86-64 assembly unit tests (unit_lifecycle_test.asm, 34 tests)
+  tests/                # Pure FASM x86-64 assembly unit tests (unit_lifecycle_test.asm, 35 tests)
   vscode-waml/          # VS Code extension (TextMate grammar, live waml.exe diagnostics, IntelliSense, Quick Fixes, F5 run)
   docs/                 # React + Vite SWC static documentation site (GitHub Pages)
   build.ps1             # Assembles waml.exe, compiles 29 examples (--Werror), runs ASM/CLI/GUI/HTTP/compiler checks

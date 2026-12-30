@@ -165,12 +165,17 @@ emit_arena_runtime:
     call emit_epilogue
 
     ; ========================================================================
-    ; 160. RT_ARENA_THREAD_CLEANUP() -> frees ALL slabs + TLS ArenaCtx for exiting worker
+    ; 160. RT_ARENA_THREAD_CLEANUP(rcx = ret_val) -> rax = promoted ret_val
+    ; Promotes any pointer inside the worker's TLS arena slabs via RT_STR_DUP
+    ; before freeing all slabs & ArenaCtx (prevents cross-thread UAF!).
     ; ========================================================================
     mov rcx, RT_ARENA_THREAD_CLEANUP
     call set_rt_entry
-    mov ecx, 0x40
+    mov ecx, 0x60
     call emit_prologue
+    mov ecx, 40
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg       ; [rbp-40] = ret_val (default return unchanged)
     mov cl, REG_RAX
     mov rdx, G_ARENA_TLS_IDX
     call emit_mov_reg_data
@@ -197,7 +202,82 @@ emit_arena_runtime:
     mov ecx, 16
     mov dl, REG_RAX
     call emit_mov_rbp_reg       ; ctx
-    ; Free all slabs starting at [ctx + 0]
+
+    ; Pass 1: check if [rbp-40] lies inside any slab [p+24 .. p+24+p->cap) -> promote via RT_STR_DUP
+    mov al, 0x48
+    call emit_b
+    mov ax, 0x008B              ; p = ctx->head
+    call emit_w
+    mov ecx, 24
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov r14, [text_len]         ; esc_lp
+    mov cl, REG_RAX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r15, rax                ; -> esc_done
+    mov cl, REG_RCX
+    mov edx, 40
+    call emit_mov_reg_rbp       ; rcx = ret_val
+    ; rdx = p + 24; cmp rcx, rdx; jb .esc_next
+    mov eax, 0x18508D48         ; lea rdx, [rax+24]
+    call emit_d
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xD139              ; cmp rcx, rdx
+    call emit_w
+    mov cl, CC_B
+    call emit_jcc_placeholder
+    push rax                    ; -> esc_next1
+    ; rdx += [rax + 16] (cap); cmp rcx, rdx; jae .esc_next
+    mov eax, 0x10500348         ; add rdx, [rax+16]
+    call emit_d
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xD139              ; cmp rcx, rdx
+    call emit_w
+    mov cl, CC_AE
+    call emit_jcc_placeholder
+    push rax                    ; -> esc_next2
+    ; Escaping arena string! Promote to G_HEAP via RT_STR_DUP(rcx)
+    mov rcx, RT_STR_DUP
+    call emit_call_rt
+    mov ecx, 40
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    call emit_jmp_placeholder
+    push rax                    ; -> esc_promoted
+    pop rbx                     ; esc_promoted
+    pop rcx                     ; esc_next2
+    call patch_rel32_here
+    pop rcx                     ; esc_next1
+    call patch_rel32_here
+    push rbx                    ; keep esc_promoted
+    ; p = [p]
+    mov cl, REG_RAX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov al, 0x48
+    call emit_b
+    mov ax, 0x008B
+    call emit_w
+    mov ecx, 24
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov rcx, r14
+    call emit_jmp_to
+    pop rcx                     ; esc_promoted
+    call patch_rel32_here
+    mov rcx, r15                ; esc_done
+    call patch_rel32_here
+
+    ; Pass 2: Free all slabs starting at [ctx + 0]
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
     mov al, 0x48
     call emit_b
     mov ax, 0x008B              ; head
@@ -252,6 +332,9 @@ emit_arena_runtime:
     call patch_rel32_here
     mov rcx, r12
     call patch_rel32_here
+    mov cl, REG_RAX
+    mov edx, 40
+    call emit_mov_reg_rbp       ; return promoted (or original) ret_val
     call emit_epilogue
 
     ; ========================================================================

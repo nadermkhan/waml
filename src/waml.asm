@@ -306,8 +306,20 @@ main:
     mov dword [flag_no_color], 0
     mov dword [flag_force_color], 0
     mov dword [flag_no_warn], 0
+    mov dword [flag_json], 0
     mov dword [diag_err_count], 0
     mov dword [diag_warn_count], 0
+    mov dword [jdiag_count], 0
+    mov dword [linetab_count], 0
+    mov dword [linetab_last_line], 0
+    mov dword [fn_defer_cnt], 0
+    mov dword [in_defer], 0
+    mov dword [opt_folds_count], 0
+    mov dword [opt_strength_count], 0
+    mov qword [dlg_count], 0
+    mov qword [bind_count], 0
+    mov dword [cur_dlg_owner], 0
+    mov dword [cur_decl_state], 0
     mov qword [cli_icon_ptr], 0
     mov qword [cli_app_ptr], 0
     mov qword [cli_ver_ptr], 0
@@ -424,8 +436,18 @@ main:
     lea rdi, [flag_s_nowarn]
     call cstr_eq
     test eax, eax
-    jz .chk_icon
+    jz .chk_json
     mov dword [flag_no_warn], 1
+    inc ebx
+    jmp .arg_loop
+
+.chk_json:
+    lea rdi, [flag_s_json]
+    call cstr_eq
+    test eax, eax
+    jz .chk_icon
+    mov dword [flag_json], 1
+    mov dword [flag_no_color], 1
     inc ebx
     jmp .arg_loop
 
@@ -661,6 +683,29 @@ main:
     call alloc_mem
     mov [ico_buf], rax
 
+    mov rcx, EMBED_BUF_CAP
+    call alloc_mem
+    mov [embed_buf], rax
+    mov qword [embed_buf_len], 0
+    mov dword [embed_count], 0
+    mov dword [loop_depth], 0
+
+    mov rcx, LINETAB_CAP * 8
+    call alloc_mem
+    mov [linetab_buf], rax
+
+    mov rcx, JDIAG_CAP * JDIAG_SIZE
+    call alloc_mem
+    mov [jdiag_buf], rax
+
+    mov rcx, DLG_CAP * DLG_SIZE
+    call alloc_mem
+    mov [dlg_table], rax
+
+    mov rcx, BIND_CAP * BIND_SIZE
+    call alloc_mem
+    mov [bind_table], rax
+
     ; Read input .waml source file (detect truncation if file >= SRC_CAP!)
     invoke CreateFileA, [in_path_ptr], GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0
     cmp rax, INVALID_HANDLE_VALUE
@@ -676,6 +721,7 @@ main:
     mov [src_len], rax
     mov rdi, [src_buf]
     mov byte [rdi + rax], 0
+    mov [main_src_buf], rdi
 
     ; Initialize section lengths
     mov qword [text_len], 0
@@ -702,6 +748,21 @@ main:
     call compile_js_and_glue
     ; 4. Run compile-time static safety & warning analysis (E0303, W0101..W0108)
     call run_static_analysis
+    ; 4b. If --json mode, emit structured compiler metadata + diagnostics JSON and exit!
+    cmp dword [flag_json], 0
+    je .not_json_mode
+    call dump_json_report
+    cmp dword [diag_err_count], 0
+    jne .json_fail
+    cmp dword [flag_werror], 0
+    je .json_ok
+    cmp dword [diag_warn_count], 0
+    jne .json_fail
+.json_ok:
+    invoke ExitProcess, 0
+.json_fail:
+    invoke ExitProcess, 1
+.not_json_mode:
     ; 5. Abort cleanly if any errors (or --Werror with warnings) -> NEVER emit broken binary!
     call diag_check_abort
 
@@ -714,21 +775,36 @@ main:
 .check_banner:
     lea rcx, [ansi_bold_grn]
     call print_ansi
-    lea rcx, [msg_ok_1]
+    lea rcx, [msg_chk_pre]
     call print_zstr
     lea rcx, [ansi_reset]
     call print_ansi
     mov rcx, [in_path_ptr]
     call print_zstr
-    lea rcx, [msg_chk_ok]
+    mov ecx, [diag_warn_count]
+    test ecx, ecx
+    jz .chk_no_w
+    lea rcx, [msg_ok_3]
     call print_zstr
     mov ecx, [diag_warn_count]
     call print_u64
-    lea rcx, [msg_chk_end]
+    cmp dword [diag_warn_count], 1
+    je .chk_w1
+    lea rcx, [msg_chk_ws]
+    jmp .chk_wend
+.chk_w1:
+    lea rcx, [msg_chk_w1]
+.chk_wend:
+    call print_zstr
+.chk_no_w:
+    lea rcx, [msg_crlf]
     call print_zstr
     invoke ExitProcess, 0
 
 .emit_binary:
+    ; Save end of user .text before runtime helpers (for PC-to-line crash stack traces)
+    mov eax, dword [text_len]
+    mov [linetab_end_off], eax
     ; 6. Emit target Win32 runtime (_start, WndProc, ComCtl v6, DPI v2, helpers)
     call emit_runtime_code
     ; 7. Build PE64 headers, imports, .rsrc manifest, and patch all fixups
@@ -750,12 +826,8 @@ main:
     call dump_debug_report
 
 .print_ok:
-    ; Print success banner
+    ; Concise build summary (Raymond 2003: Rule of Economy)
     lea rcx, [msg_ok_1]
-    call print_zstr
-    mov rcx, [in_path_ptr]
-    call print_zstr
-    lea rcx, [msg_ok_2]
     call print_zstr
     mov rcx, [out_path_ptr]
     call print_zstr
@@ -921,6 +993,7 @@ flag_s_werror       db '--Werror', 0
 flag_s_nocolor      db '--no-color', 0
 flag_s_color        db '--color', 0
 flag_s_nowarn       db '--no-warn', 0
+flag_s_json         db '--json', 0
 flag_s_icon         db '--icon', 0
 flag_s_app          db '--app', 0
 flag_s_ver          db '--ver', 0
@@ -932,48 +1005,43 @@ flag_s_daemon       db '--daemon', 0
 def_app_name        db 'WamlApp', 0
 def_app_ver         db '1.0.0.0', 0
 def_app_author      db '', 0
-def_app_desc        db 'waml Native Win32 Application', 0
+def_app_desc        db 'Waml Win32 Application', 0
 
-msg_about           db 'waml Compiler v3.0 (Production Unicode x86-64 PE64 Native Emitter)', 13, 10
-                    db 'Created by Nader Mahbub Khan', 13, 10
-                    db 'Written in pure FASM x86-64 Assembly (zero external linker or runtime DLLs).', 13, 10
-                    db 'Features: Coordinate-Free HTML+JS Syntax, Full UTF-16LE Unicode (*W) Win32 GUI/CLI,', 13, 10
-                    db '          Static Types & Null Safety (T?, ??), Namespaced Modules, Native C FFI,', 13, 10
-                    db '          Full Win32 Dialog Suite, Daemons & SCM Services, Least-Privilege UAC,', 13, 10
-                    db '          Custom Icons, Version Info, Crash Handler, ASLR+NX+CheckSum, DPI v2.', 13, 10, 0
+msg_about           db 'waml 3.0.0 (x86-64 PE64, Windows)', 13, 10
+                    db 'Author: Nader Mahbub Khan', 13, 10, 0
 
-msg_usage           db 'waml 3.0 - Unicode HTML+JS Native Win32 Compiler by Nader Mahbub Khan', 13, 10
-                    db 'Usage: waml.exe [options] <source.waml> [-o <output.exe>]', 13, 10
+msg_usage           db 'Usage: waml [options] <source.waml> [-o <output.exe>]', 13, 10, 13, 10
                     db 'Options:', 13, 10
-                    db '  -o <file>       Output PE64 executable path', 13, 10
+                    db '  -o <file>       Output executable path', 13, 10
                     db '  --cli           Emit Console subsystem executable (default: GUI)', 13, 10
-                    db '  --icon <file>   Embed custom Windows .ico application icon', 13, 10
-                    db '  --app <name>    Set PE ProductName / InternalName / Manifest name', 13, 10
-                    db '  --ver <a.b.c.d> Set PE FileVersion & ProductVersion (e.g. 2.5.0.0)', 13, 10
-                    db '  --author <name> Set PE CompanyName & LegalCopyright', 13, 10
-                    db '  --desc <text>   Set PE FileDescription & Manifest description', 13, 10
-                    db '  --uac <level>   Set UAC manifest level: asInvoker (default), highest, or admin', 13, 10
-                    db '  --daemon        Build headless background daemon (zero console window)', 13, 10
-                    db '  --check, -c     Run compile-time type, null & safety checks without emitting .exe', 13, 10
-                    db '  --debug, -d     Dump control tree, symbol table, function table & PE64 section map', 13, 10
-                    db '  --Werror        Treat all compile-time warnings as errors', 13, 10
-                    db '  --no-warn       Suppress warnings (errors still reported)', 13, 10
-                    db '  --color         Force ANSI color output even when piped', 13, 10
+                    db '  --daemon        Build background daemon (no console window)', 13, 10
+                    db '  --icon <file>   Embed Windows .ico icon', 13, 10
+                    db '  --app <name>    Set PE product/internal name', 13, 10
+                    db '  --ver <a.b.c.d> Set PE file/product version', 13, 10
+                    db '  --author <name> Set PE company and copyright', 13, 10
+                    db '  --desc <text>   Set PE file description', 13, 10
+                    db '  --uac <level>   UAC level: asInvoker (default), highest, or admin', 13, 10
+                    db '  --check, -c     Type-check and validate without emitting .exe', 13, 10
+                    db '  --json          Emit machine-readable JSON diagnostics & symbol metadata', 13, 10
+                    db '  --debug, -d     Dump controls, symbols, functions, and PE64 map', 13, 10
+                    db '  --Werror        Treat warnings as errors', 13, 10
+                    db '  --no-warn       Suppress warnings', 13, 10
+                    db '  --color         Force ANSI color output', 13, 10
                     db '  --no-color      Disable ANSI color output', 13, 10
-                    db '  --about, -v     Display compiler version, features, and author credits', 13, 10
-                    db 'Emits production x86-64 PE64 binaries (ASLR + NX + CheckSum + ComCtl v6 + DPI v2).', 13, 10, 0
+                    db '  --version, -v   Show compiler version', 13, 10
+                    db '  --help, -h      Show this help', 13, 10, 0
 
-msg_chk_ok          db ': check passed (0 errors, ', 0
-msg_chk_end         db ' warning(s))', 13, 10, 0
+msg_chk_pre         db 'ok: ', 0
+msg_chk_w1          db ' warning)', 0
+msg_chk_ws          db ' warnings)', 0
 
-msg_ok_1            db '[waml] ', 0
-msg_ok_2            db ' -> ', 0
+msg_ok_1            db 'built ', 0
 msg_ok_3            db ' (', 0
-msg_ok_gui          db ' bytes, PE64 GUI, ComCtl v6 + DPI v2)', 13, 10, 0
-msg_ok_cli          db ' bytes, PE64 CLI, ComCtl v6 + DPI v2)', 13, 10, 0
+msg_ok_gui          db ' bytes, gui)', 13, 10, 0
+msg_ok_cli          db ' bytes, cli)', 13, 10, 0
 
-msg_err_prefix      db '[waml error] ', 0
-msg_err_line_pre    db '[waml error] line ', 0
+msg_err_prefix      db 'error: ', 0
+msg_err_line_pre    db 'error: line ', 0
 msg_err_line_sep    db ': ', 0
 msg_crlf            db 13, 10, 0
 
@@ -1101,8 +1169,44 @@ struct_count        dq 0
 field_table         dq 0
 field_count         dq 0
 cur_decl_elem_type  dd VAL_ANY
+cur_decl_elem_sub   dd VAL_ANY
 last_expr_elem_type dd VAL_ANY
+last_expr_elem_sub  dd VAL_ANY
 cur_fn_ret_sub      dd VAL_ANY
+loop_depth          dd 0
+loop_brk_cnt        rd 32
+loop_brk_offs       rd 512      ; 32 nested loops * 16 break patch offsets each
+loop_cnt_cnt        rd 32
+loop_cnt_offs       rd 512      ; 32 nested loops * 16 continue patch offsets each
+fn_defer_cnt        dd 0
+in_defer            dd 0
+fn_defer_starts     rq DEFER_CAP
+linetab_buf         dq 0
+linetab_count       dd 0
+linetab_last_line   dd 0
+linetab_end_off     dd 0
+main_src_buf        dq 0
+off_linetab         dq 0
+off_s_srcfile       dq 0
+off_s_crash_at      dq 0
+off_s_crash_colon   dq 0
+off_s_crash_rip     dq 0
+flag_json           dd 0
+jdiag_count         dd 0
+jdiag_buf           dq 0
+dlg_table           dq 0
+dlg_count           dq 0
+bind_table          dq 0
+bind_count          dq 0
+cur_dlg_owner       dd 0
+cur_decl_state      dd 0
+last_expr_is_const  dd 0
+opt_folds_count     dd 0
+opt_strength_count  dd 0
+                    dd 0
+last_expr_cval      dq 0
+last_expr_cstart    dq 0
+off_s_dlg_cls       dq 0
 float_off_ftoa      dd 0
 float_off_atof      dd 0
 float_off_sin       dd 0
@@ -1119,6 +1223,8 @@ off_s_gdip_fromhdc  dq 0
 off_s_gdip_draw     dq 0
 off_s_gdip_delg     dq 0
 off_s_gdip_disp     dq 0
+off_s_gdip_loadstream dq 0
+off_s_embed_pfx     dq 0
 off_s_cls_gfx       dq 0
 off_s_fs_wild       dq 0
 off_s_dot           dq 0
@@ -1141,6 +1247,10 @@ hp_val_ptr          dq 0
 hp_val_len          dq 0
 hp_tip_ptr          dq 0
 hp_tip_len          dq 0
+hp_placeholder_ptr  dq 0
+hp_placeholder_len  dq 0
+hp_disabled         dd 0
+hp_readonly         dd 0
 hp_checked          dd 0
 hp_has_text         dd 0
 hp_val_src_off      dd 0
@@ -1149,6 +1259,12 @@ hp_win_open_off     dd 0
 win_onload_off      dd 0
 hp_tag_ptr          dq 0
 hp_tag_len          dq 0
+hp_tag_is_input     dd 0
+hp_seen_attrs       dd 0
+hp_attr_ptrs        rq ATTR_CAP_COUNT
+hp_attr_lens        rq ATTR_CAP_COUNT
+hp_attr_offs        rd ATTR_CAP_COUNT
+hp_attr_spans       rd ATTR_CAP_COUNT
 lex_slice_base      dq 0
 lex_base_off        dd 0
 cur_decl_const      dd 0
@@ -1216,6 +1332,12 @@ ver_pat             dw 0
 ver_bld             dw 0
 ico_buf             dq 0
 ico_count           dd 0
+embed_buf           dq 0
+embed_buf_len       dq 0
+embed_count         dd 0
+                    dd 0
+embed_ptrs          rq EMBED_CAP
+embed_sizes         rd EMBED_CAP
 grp_icon_len        dd 0
 ico_img_ptrs        rq 32
 ico_img_sizes       rd 32
@@ -1224,9 +1346,9 @@ ver_info_buf        rb 4096
 ver_info_len        dd 0
 manifest_len        dd 0
 manifest_buf        rb 2048
-rsrc_leaf_doff      rd 40
-rsrc_leaf_ptr       rq 40
-rsrc_leaf_sz        rd 40
+rsrc_leaf_doff      rd 64
+rsrc_leaf_ptr       rq 64
+rsrc_leaf_sz        rd 64
 
 ; Diagnostic & CLI Flags State
 flag_debug          dd 0
@@ -1256,6 +1378,7 @@ diag_req_msg        dq 0
 diag_req_subj_ptr   dq 0
 diag_req_subj_len   dq 0
 diag_req_label      dq 0
+diag_req_label_sfx  dq 0
 diag_req_note       dq 0
 diag_req_help       dq 0
 diag_req_sugg_ptr   dq 0

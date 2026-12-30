@@ -36,7 +36,7 @@
       "patterns": [
         {
           "name": "meta.tag.close.waml",
-          "match": "(</)(window|daemon|service|console|import|menu|contextmenu|item|option|timer|row|hstack|col|vstack|div|section|form|main|header|footer|br|label|p|span|lbl|button|btn|input|password|pass|textarea|memo|checkbox|chk|radio|progress|bar|slider|range|listbox|list|select|dropdown|combo|group|fieldset|box|hr|divider|sep|scrollbar|scroll|statusbar|status|tabs|tab|spinner|spin|datepicker|date|calendar|cal|tree|treeview|table|listview|grid|lview|a|link|ip|ipinput|hotkey|shortcut|img|image|canvas)\\b\\s*(>)",
+          "match": "(</)(window|dialog|daemon|service|console|import|menu|contextmenu|item|option|timer|row|hstack|col|vstack|div|section|form|main|header|footer|br|label|p|span|lbl|button|btn|input|password|pass|textarea|memo|checkbox|chk|radio|progress|bar|slider|range|listbox|list|select|dropdown|combo|group|fieldset|box|hr|divider|sep|scrollbar|scroll|statusbar|status|tabs|tab|spinner|spin|datepicker|date|calendar|cal|tree|treeview|table|listview|grid|lview|a|link|ip|ipinput|hotkey|shortcut|img|image|canvas)\\b\\s*(>)",
           "captures": {
             "1": { "name": "punctuation.definition.tag.begin.waml" },
             "2": { "name": "entity.name.tag.waml" },
@@ -45,7 +45,7 @@
         },
         {
           "name": "meta.tag.open.waml",
-          "begin": "(<)(window|daemon|service|console|import|menu|contextmenu|item|option|timer|row|hstack|col|vstack|div|section|form|main|header|footer|br|label|p|span|lbl|button|btn|input|password|pass|textarea|memo|checkbox|chk|radio|progress|bar|slider|range|listbox|list|select|dropdown|combo|group|fieldset|box|hr|divider|sep|scrollbar|scroll|statusbar|status|tabs|tab|spinner|spin|datepicker|date|calendar|cal|tree|treeview|table|listview|grid|lview|a|link|ip|ipinput|hotkey|shortcut|img|image|canvas)\\b",
+          "begin": "(<)(window|dialog|daemon|service|console|import|menu|contextmenu|item|option|timer|row|hstack|col|vstack|div|section|form|main|header|footer|br|label|p|span|lbl|button|btn|input|password|pass|textarea|memo|checkbox|chk|radio|progress|bar|slider|range|listbox|list|select|dropdown|combo|group|fieldset|box|hr|divider|sep|scrollbar|scroll|statusbar|status|tabs|tab|spinner|spin|datepicker|date|calendar|cal|tree|treeview|table|listview|grid|lview|a|link|ip|ipinput|hotkey|shortcut|img|image|canvas)\\b",
           "beginCaptures": {
             "1": { "name": "punctuation.definition.tag.begin.waml" },
             "2": { "name": "entity.name.tag.waml" }
@@ -76,7 +76,7 @@
         },
         {
           "name": "entity.other.attribute-name.waml",
-          "match": "\\b(id|type|x|y|w|h|left|top|width|height|text|title|label|value|checked|tip|tooltip|shortcut|anchor|flex|resizable|resizeable|fixed|theme|dark|src|from|as|icon|app|name|version|ver|author|company|description|desc|uac|shield|tray|ms|interval)\\b"
+          "match": "\\b(id|type|x|y|w|h|left|top|width|height|text|title|label|value|checked|placeholder|disabled|readonly|tip|tooltip|shortcut|anchor|flex|resizable|resizeable|fixed|theme|dark|src|from|as|icon|app|name|version|ver|author|company|description|desc|uac|shield|tray|ms|interval)\\b"
         },
         {
           "name": "string.quoted.double.html.waml",
@@ -121,11 +121,11 @@
         },
         {
           "name": "keyword.control.waml",
-          "match": "\\b(if|else|while|for|return|ret|import|extern|as|new)\\b"
+          "match": "\\b(if|else|while|for|of|break|continue|defer|return|ret|import|extern|as|new)\\b"
         },
         {
           "name": "storage.type.waml",
-          "match": "\\b(let|var|const|function|fn|struct)\\b"
+          "match": "\\b(let|var|const|state|function|fn|struct)\\b"
         },
         {
           "name": "support.type.primitive.waml",

@@ -1,0 +1,61 @@
+<console />
+<script>
+let passed: int = 0;
+let failed: int = 0;
+let sideHits: int = 0;
+
+function check(cond: bool, name: string) {
+    if (cond) {
+        console.log("[PASS] " + name);
+        passed++;
+    } else {
+        console.log("[FAIL] " + name);
+        failed++;
+    }
+}
+
+function bump(): int {
+    sideHits++;
+    return 123;
+}
+
+// 1. Compile-time constant folding (+, -, *, /, %, unary -, !)
+let a: int = 2 + 3 * 4;
+let b: int = (100 - 20) / 4;
+let c: int = (10 + 5) * (8 - 2);
+let d: int = 100 % 7;
+let e: int = -(-42);
+let f: int = !0;
+let g: int = !5;
+
+check(a == 14, "constant fold 2 + 3 * 4 == 14");
+check(b == 20, "constant fold (100 - 20) / 4 == 20");
+check(c == 90, "constant fold (10 + 5) * (8 - 2) == 90");
+check(d == 2, "constant fold 100 % 7 == 2");
+check(e == 42, "constant fold -(-42) == 42");
+check(f == 1 && g == 0, "constant fold !0 == 1 and !5 == 0");
+
+// 2. Algebraic identities & strength reduction on runtime variables
+let x: int = 7;
+check((x + 0) == 7, "identity x + 0 == 7");
+check((x - 0) == 7, "identity x - 0 == 7");
+check((x * 1) == 7, "identity x * 1 == 7");
+check((x * 0) == 0, "zero multiply x * 0 == 0");
+check((x * 2) == 14, "strength reduction x * 2 (shl 1) == 14");
+check((x * 4) == 28, "strength reduction x * 4 (shl 2) == 28");
+check((x * 8) == 56, "strength reduction x * 8 (shl 3) == 56");
+check((x * 16) == 112, "strength reduction x * 16 (shl 4) == 112");
+check((x * 32) == 224, "strength reduction x * 32 (shl 5) == 224");
+check((x * 64) == 448, "strength reduction x * 64 (shl 6) == 448");
+check((x + 123) == 130, "immediate add x + 123 == 130");
+check((x - 17) == -10, "immediate sub x - 17 == -10");
+
+// 3. Side-effect preservation on x * 0
+let z: int = bump() * 0;
+check(z == 0 && sideHits == 1, "bump() * 0 evaluates side effect once and yields 0");
+
+console.log("--- Tier 3 Optimizer Test Summary: " + String(passed) + " passed, " + String(failed) + " failed ---");
+if (failed > 0) {
+    exit(1);
+}
+</script>

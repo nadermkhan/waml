@@ -1,0 +1,111 @@
+<console />
+<script>
+let passed: int = 0;
+let failed: int = 0;
+let trace: string = "";
+
+function check(cond: bool, name: string) {
+    if (cond) {
+        console.log("[PASS] " + name);
+        passed++;
+    } else {
+        console.log("[FAIL] " + name);
+        failed++;
+    }
+}
+
+function addTrace(tag: string) {
+    if (trace.length > 0) {
+        trace = trace + ",";
+    }
+    trace = trace + tag;
+}
+
+// 1. Strict LIFO order on normal function fallthrough
+function testLifoFallthrough() {
+    defer addTrace("A");
+    defer addTrace("B");
+    defer {
+        addTrace("C1");
+        addTrace("C2");
+    }
+    addTrace("BODY");
+}
+
+trace = "";
+testLifoFallthrough();
+check(trace == "BODY,C1,C2,B,A", "defer runs in strict LIFO order on fallthrough");
+
+// 2. Early return runs ONLY previously registered defers and preserves pre-defer return value!
+let sideVal: int = 0;
+function testEarlyReturn(early: bool): int {
+    let p: ptr = mem.alloc(64);
+    defer {
+        mem.free(p);
+        addTrace("FREE1");
+    }
+    let result: int = 42;
+    if (early) {
+        defer addTrace("EARLY_DEF");
+        return result;
+    }
+    let q: ptr = mem.alloc(128);
+    defer {
+        mem.free(q);
+        addTrace("FREE2");
+        sideVal = 777;
+    }
+    result = 100;
+    return result;
+}
+
+let allocsBefore: int = mem.allocs();
+trace = "";
+let r1: int = testEarlyReturn(true);
+check(r1 == 42, "early return preserves pre-defer return value (42)");
+check(trace == "EARLY_DEF,FREE1", "early return runs only defers registered before it in LIFO");
+check(mem.allocs() == allocsBefore, "early return defer freed mem.alloc cleanly (zero leak)");
+
+trace = "";
+let r2: int = testEarlyReturn(false);
+check(r2 == 100, "normal return preserves return value (100)");
+check(sideVal == 777, "block defer executes side-effects before return");
+check(trace == "FREE2,EARLY_DEF,FREE1", "defer runs all registered cleanups in LIFO order");
+check(mem.allocs() == allocsBefore, "normal return defers freed both allocations cleanly");
+
+// 3. Return value snapshot: mutating local var inside defer must NOT overwrite returned value
+function testReturnSnapshot(): int {
+    let v: int = 123;
+    defer {
+        v = 999;
+        addTrace("MUT:" + String(v));
+    }
+    return v;
+}
+trace = "";
+let snap: int = testReturnSnapshot();
+check(snap == 123, "return snapshot evaluates before defer mutates local (123)");
+check(trace == "MUT:999", "defer body sees and updates local before epilogue");
+
+// 4. SQLite prepared statement cleanup via defer + returning local string cleanly
+function queryWithDefer(): string {
+    db.open(":memory:");
+    defer db.close();
+    db.table("items", "id INTEGER PRIMARY KEY, name TEXT");
+    let row: map = {};
+    row.set("name", "DeferOK");
+    db.insert("items", row);
+    let stmt: int = db.prepare("SELECT name FROM items WHERE id = 1");
+    defer db.finalize(stmt);
+    db.step(stmt);
+    let out: string = db.colText(stmt, 0);
+    return out;
+}
+let dbRes: string = queryWithDefer();
+check(dbRes == "DeferOK", "defer db.finalize + db.close cleans up while returning local string");
+
+console.log("--- Tier 2 Defer Test Summary: " + String(passed) + " passed, " + String(failed) + " failed ---");
+if (failed > 0) {
+    exit(1);
+}
+</script>

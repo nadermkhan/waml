@@ -42,7 +42,14 @@ emit_task_runtime:
     mov ax, 0xD0FF              ; call rax
     call emit_w
 
-    ; Store result into [task + 16]
+    ; Promote any worker-arena string result to G_HEAP & tear down worker TLS arena BEFORE publishing result!
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, RT_ARENA_THREAD_CLEANUP
+    call emit_call_rt
+
+    ; Store promoted result into [task + 16]
     mov cl, REG_RCX
     mov edx, 8
     call emit_mov_reg_rbp
@@ -114,18 +121,12 @@ emit_task_runtime:
     call patch_rel32_here
     mov rcx, r12
     call patch_rel32_here
-    ; Clean up this worker thread's TLS Hanson arena if allocated (zero thread-exit leak!)
-    mov cl, REG_RAX
-    mov rdx, G_ARENA_TLS_IDX
-    call emit_mov_reg_data
-    call emit_test_rax_rax
-    mov cl, CC_E
-    call emit_jcc_placeholder
-    push rax
+    ; Clean up any arena slabs created if cli_cb ran done_fn on this thread
+    mov cl, REG_RCX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
     mov rcx, RT_ARENA_THREAD_CLEANUP
     call emit_call_rt
-    pop rcx
-    call patch_rel32_here
     mov cl, REG_RAX
     xor rdx, rdx
     call emit_mov_reg_imm64

@@ -1,0 +1,166 @@
+<console />
+<script>
+struct Task {
+    title: string;
+    priority: int;
+    weight: float;
+}
+
+let passed: int = 0;
+let failed: int = 0;
+
+function check(cond: bool, name: string) {
+    if (cond) {
+        console.log("[PASS] " + name);
+        passed++;
+    } else {
+        console.log("[FAIL] " + name);
+        failed++;
+    }
+}
+
+// 1. break and continue in while loop
+let wIdx: int = 0;
+let wOddSum: int = 0;
+while (wIdx < 20) {
+    wIdx++;
+    if (wIdx == 10) {
+        break;
+    }
+    if ((wIdx % 2) == 0) {
+        continue;
+    }
+    wOddSum = wOddSum + wIdx;
+}
+check(wIdx == 10, "while break exits at wIdx == 10");
+check(wOddSum == 25, "while continue sums odd 1+3+5+7+9 == 25");
+
+// 2. break and continue in C-style for (init; cond; step) — step MUST run on continue!
+let fSum: int = 0;
+let fCount: int = 0;
+for (let i: int = 0; i < 10; i++) {
+    if (i == 7) {
+        break;
+    }
+    if ((i % 2) == 0) {
+        continue;
+    }
+    fSum = fSum + i;
+    fCount++;
+}
+check(fCount == 3, "for continue executes step and visits 3 odd items before break");
+check(fSum == 9, "for continue+break sum 1+3+5 == 9");
+
+// 3. Nested loops: inner break/continue must not terminate outer loop
+let outerHits: int = 0;
+let innerHits: int = 0;
+for (let r: int = 0; r < 4; r++) {
+    outerHits++;
+    for (let c: int = 0; c < 5; c++) {
+        if (c == 1) {
+            continue;
+        }
+        if (c == 3) {
+            break;
+        }
+        innerHits++;
+    }
+}
+check(outerHits == 4, "nested inner break preserves outer loop (4 rows)");
+check(innerHits == 8, "nested inner continue+break visits c=0,2 per row (8 total)");
+
+// 4. for (let s of string[]) with string methods, continue, break, and zero leak
+function testForOfStrings(): string {
+    let words: string[] = ["alpha", "skip", "beta", "stop", "gamma"];
+    let acc: string = "";
+    for (let w of words) {
+        if (w == "skip") {
+            continue;
+        }
+        if (w == "stop") {
+            break;
+        }
+        if (acc.length > 0) {
+            acc = acc + "-";
+        }
+        acc = acc + w.toUpperCase();
+    }
+    return acc;
+}
+let liveBefore: int = mem.liveStrings();
+let joined: string = testForOfStrings();
+let liveAfter: int = mem.liveStrings();
+check(joined == "ALPHA-BETA", "for..of string[] with continue/break + toUpperCase()");
+check(liveAfter == liveBefore + 1, "for..of local string loop var drops cleanly (Perceus)");
+
+// 5. for (const x of literal) & .split() iterable
+let constSum: int = 0;
+for (const n of [10, 20, 30, 40]) {
+    constSum = constSum + n;
+}
+check(constSum == 100, "for (const n of [10,20,30,40]) == 100");
+
+let splitCsv: string = "";
+for (let part of "one,two,three".split(",")) {
+    splitCsv = splitCsv + "[" + part + "]";
+}
+check(splitCsv == "[one][two][three]", "for..of over str.split() produces typed strings");
+
+// 6. Typed Arrays of Structs (Task[]) — indexing, field mutation, and for..of!
+let tasks: Task[] = [];
+tasks.push(new Task("Build", 1, 1.5));
+tasks.push(new Task("Test", 2, 2.5));
+tasks.push(new Task("Ship", 3, 3.0));
+
+check(tasks.length == 3, "Task[] length == 3");
+check(tasks[0].title == "Build", "Task[] direct index tasks[0].title == Build");
+check(tasks[1].priority == 2, "Task[] direct index tasks[1].priority == 2");
+check(tasks[2].weight == 3.0, "Task[] direct index tasks[2].weight == 3.0");
+
+let pSum: int = 0;
+let wSum: float = 0.0;
+let tNames: string = "";
+for (let t of tasks) {
+    pSum = pSum + t.priority;
+    wSum = wSum + t.weight;
+    if (tNames.length > 0) {
+        tNames = tNames + ",";
+    }
+    tNames = tNames + t.title;
+}
+check(pSum == 6, "for (let t of tasks) sums t.priority == 6");
+check(wSum == 7.0, "for (let t of tasks) sums t.weight == 7.0");
+check(tNames == "Build,Test,Ship", "for (let t of tasks) collects t.title == Build,Test,Ship");
+
+// Mutate via indexed reference
+let first: Task = tasks[0];
+first.priority = 99;
+check(tasks[0].priority == 99, "mutating tasks[0] via struct ref updates element");
+
+// Inferred struct array literal without explicit : Task[] annotation
+let batch = [new Task("Alpha", 5, 0.5), new Task("Omega", 7, 1.5)];
+let bSum: int = 0;
+for (let item of batch) {
+    if (item.title == "Alpha") {
+        continue;
+    }
+    bSum = bSum + item.priority;
+}
+check(batch[1].title == "Omega", "inferred [new Task(...)] array literal preserves struct type");
+check(bSum == 7, "for..of over inferred struct array literal with continue");
+
+// Empty array for..of executes 0 iterations safely
+let emptyArr: string[] = [];
+let emptyHits: int = 0;
+for (let e of emptyArr) {
+    if (e.length >= 0) {
+        emptyHits++;
+    }
+}
+check(emptyHits == 0, "for..of over empty array executes 0 iterations");
+
+console.log("--- Tier 1 Language Test Summary: " + String(passed) + " passed, " + String(failed) + " failed ---");
+if (failed > 0) {
+    exit(1);
+}
+</script>

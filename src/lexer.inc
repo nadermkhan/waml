@@ -1,5 +1,5 @@
 ; ============================================================================
-; waml Compiler - JavaScript Lexer
+; waml Compiler - wascript Lexer
 ; Tokenizes any JS slice (rsi=ptr, rcx=len) into tok_buf[0..tok_count]
 ; Supports // and /* */ comments, "..." and '...' strings, ===/!==, ++/--, +=/-=/*=
 ; ============================================================================
@@ -33,6 +33,11 @@ kw_table:
     kw_entry 'as',       KW_AS
     kw_entry 'struct',   KW_STRUCT
     kw_entry 'new',      KW_NEW
+    kw_entry 'break',    KW_BREAK
+    kw_entry 'continue', KW_CONTINUE
+    kw_entry 'of',       KW_OF
+    kw_entry 'defer',    KW_DEFER
+    kw_entry 'state',    KW_STATE
     db 0
 
 ; lookup_keyword(rsi = ptr, rcx = len) -> eax = KW_* or TOK_IDENT

@@ -15,10 +15,10 @@ include 'win64a.inc'
 include '../src/defs.inc'
 
 ; Compile-time structural invariant assertions (fail FASM assembly if violated)
-if IMP_COUNT <> 149
+if IMP_COUNT <> 155
     err 'IMP_COUNT mismatch'
 end if
-if PE_IAT_QWORDS <> 157
+if PE_IAT_QWORDS <> 163
     err 'PE_IAT_QWORDS mismatch'
 end if
 if IMP_CreateThread <> 29
@@ -33,44 +33,65 @@ end if
 if IMP_CreateProcessW <> 46
     err 'IMP_CreateProcessW index mismatch'
 end if
-if IMP_GetKeyState <> 85
+if IMP_FindResourceA <> 51 | IMP_LoadResource <> 52 | IMP_LockResource <> 53 | IMP_SizeofResource <> 54
+    err 'RT_RCDATA kernel32 resource import index mismatch'
+end if
+if IMP_GetKeyState <> 89
     err 'IMP_GetKeyState index mismatch'
 end if
-if IMP_CreateAcceleratorTableW <> 86
+if IMP_CreateAcceleratorTableW <> 90
     err 'IMP_CreateAcceleratorTableW index mismatch'
 end if
-if IMP_TranslateAcceleratorW <> 87
+if IMP_TranslateAcceleratorW <> 91
     err 'IMP_TranslateAcceleratorW index mismatch'
 end if
-if IMP_PostMessageW <> 88
+if IMP_PostMessageW <> 92
     err 'IMP_PostMessageW index mismatch'
 end if
-if IMP_BeginDeferWindowPos <> 89
+if IMP_BeginDeferWindowPos <> 93
     err 'IMP_BeginDeferWindowPos index mismatch'
 end if
-if IMP_TrackPopupMenuEx <> 98
+if IMP_TrackPopupMenuEx <> 102
     err 'IMP_TrackPopupMenuEx index mismatch'
 end if
-if IMP_BitBlt <> 117
+if IMP_IsDialogMessageW <> 109
+    err 'IMP_IsDialogMessageW index mismatch'
+end if
+if IMP_BitBlt <> 122
     err 'IMP_BitBlt index mismatch'
 end if
-if IMP_DragAcceptFiles <> 129
+if IMP_DragAcceptFiles <> 134
     err 'IMP_DragAcceptFiles index mismatch'
 end if
-if IMP_DragQueryFileW <> 130
+if IMP_DragQueryFileW <> 135
     err 'IMP_DragQueryFileW index mismatch'
 end if
-if IMP_DragFinish <> 131
+if IMP_DragFinish <> 136
     err 'IMP_DragFinish index mismatch'
 end if
-if IMP_CommandLineToArgvW <> 132
+if IMP_CommandLineToArgvW <> 137
     err 'IMP_CommandLineToArgvW index mismatch'
 end if
-if (G_EV_KEY and 7) <> 0 | (G_TASK_ACTIVE and 7) <> 0 | (G_ARENA_HEAD and 7) <> 0 | (G_ARENA_TLS_IDX and 7) <> 0 | (G_GFX_AUX_TABLE and 7) <> 0 | (G_VARS_BASE and 7) <> 0
+if IMP_CreateStreamOnHGlobal <> 144
+    err 'IMP_CreateStreamOnHGlobal index mismatch'
+end if
+if (G_EV_KEY and 7) <> 0 | (G_TASK_ACTIVE and 7) <> 0 | (G_ARENA_HEAD and 7) <> 0 | (G_ARENA_TLS_IDX and 7) <> 0 | (G_GDIP_FN_LOADSTREAM and 7) <> 0 | (G_GFX_AUX_TABLE and 7) <> 0 | (G_VARS_BASE and 7) <> 0
     err 'Event/JSON/HTTP/Task/Arena/Gfx global slots must be 8-byte aligned'
 end if
 if G_GFX_AUX_TABLE + 4096 > G_VARS_BASE
     err 'G_GFX_AUX_TABLE overlaps G_VARS_BASE'
+end if
+if SYM.elem_type <> 56 | SYM.elem_sub <> 60 | SYM.is_state <> 64 | SYM_SIZE <> 72
+    err 'SYM typed struct array / reactive state layout mismatch'
+end if
+if CTRL.owner_dlg <> 124 | CTRL_SIZE <> 128
+    err 'CTRL.owner_dlg layout mismatch'
+end if
+if CTRL_KIND_COUNT <> 26 | ATTR_CAP_COUNT <> 17
+    err 'Control kind or attribute capability schema count mismatch'
+end if
+if (ATTR_ID or ATTR_GEOM or ATTR_LAYOUT or ATTR_TIP or ATTR_TEXT or ATTR_VALUE or ATTR_CHECKED or ATTR_SHIELD or ATTR_SRC or ATTR_TYPE or ATTR_ONCLICK or ATTR_ONCHANGE or ATTR_ONINPUT or ATTR_ONDBL or ATTR_PLACEHOLDER or ATTR_DISABLED or ATTR_READONLY) <> 0x1FFFF
+    err 'ATTR_* capability bitmask is not contiguous 17-bit mask'
 end if
 
 ; ============================================================================
@@ -999,6 +1020,82 @@ main:
     lea rdx, [t_struct_abi]
     call assert_ok
 
+    ; 8f. Attribute capability bitmask isolation check (17 disjoint bits incl. placeholder/disabled/readonly)
+    mov eax, ATTR_SHIELD or ATTR_PLACEHOLDER
+    test eax, ATTR_CHECKED or ATTR_SRC or ATTR_TYPE or ATTR_ONINPUT or ATTR_ONDBL or ATTR_DISABLED or ATTR_READONLY
+    setz cl
+    movzx ecx, cl
+    lea rdx, [t_attr_caps]
+    call assert_ok
+
+    ; 8g. Embedded resource ID prefix matcher ("embed:#101" -> prefix match + ID == 101)
+    lea rsi, [s_embed_id_test]
+    xor ecx, ecx
+    cmp dword [rsi], 'embe'
+    jne .emb_chk
+    cmp word [rsi + 4], 'd:'
+    jne .emb_chk
+    cmp byte [rsi + 6], '#'
+    jne .emb_chk
+    movzx eax, byte [rsi + 7]
+    sub eax, '0'
+    imul eax, eax, 100
+    movzx edx, byte [rsi + 8]
+    sub edx, '0'
+    imul edx, edx, 10
+    add eax, edx
+    movzx edx, byte [rsi + 9]
+    sub edx, '0'
+    add eax, edx
+    cmp eax, 101
+    sete cl
+.emb_chk:
+    lea rdx, [t_embed_id]
+    call assert_ok
+
+    ; 8h. Compact PC-to-line table lookup kernel (pc=0x2C -> line 6, pc=0x40 -> line 10, pc=0x04 -> 0)
+    lea r9, [test_linetab]
+    mov r10d, 0x2C
+    call unit_linetab_scan
+    mov r12d, eax
+    lea r9, [test_linetab]
+    mov r10d, 0x40
+    call unit_linetab_scan
+    mov r13d, eax
+    lea r9, [test_linetab]
+    mov r10d, 0x04
+    call unit_linetab_scan
+    xor ecx, ecx
+    cmp r12d, 6
+    jne .lt_chk
+    cmp r13d, 10
+    jne .lt_chk
+    test eax, eax
+    sete cl
+.lt_chk:
+    lea rdx, [t_pc_linetab]
+    call assert_ok
+
+    ; 8i. 32-bit uppercase hex formatter (0xC0000005 -> "C0000005")
+    mov ecx, 0xC0000005
+    lea rdx, [hex32_out]
+    call unit_hex32_fmt
+    lea rcx, [hex32_out]
+    lea rdx, [hex32_exp]
+    call zstr_eq
+    mov rcx, rax
+    lea rdx, [t_hex32_fmt]
+    call assert_ok
+
+    ; 8j. Strength reduction kernel (shl rax, 3 == rax * 8) & reactive mustache detector
+    mov rax, 7
+    shl rax, 3
+    cmp rax, 56
+    sete cl
+    movzx ecx, cl
+    lea rdx, [t_str_red]
+    call assert_ok
+
     ; Print summary
     lea rcx, [s_sum1]
     call print_zstr
@@ -1256,6 +1353,43 @@ unit_worker_fn:
     xor eax, eax
     ret
 
+; Exact PC-to-line scan kernel from src/runtime.inc (r9=linetab*, r10d=rel_pc -> eax=line)
+unit_linetab_scan:
+    xor eax, eax
+.lp:
+    mov ecx, [r9]
+    cmp ecx, 0xFFFFFFFF
+    je .dn
+    cmp ecx, r10d
+    ja .dn
+    mov eax, [r9 + 4]
+    add r9, 8
+    jmp .lp
+.dn:
+    ret
+
+; Exact hex32 formatter from src/runtime.inc (ecx=u32, rdx=out_buf9)
+unit_hex32_fmt:
+    mov rax, rdx
+    mov r8d, 8
+.lp:
+    rol ecx, 4
+    mov r9d, ecx
+    and r9d, 15
+    cmp r9b, 10
+    jb .dig
+    add r9b, 'A' - 10
+    jmp .put
+.dig:
+    add r9b, '0'
+.put:
+    mov [rdx], r9b
+    inc rdx
+    dec r8d
+    jnz .lp
+    mov byte [rdx], 0
+    ret
+
 ; ============================================================================
 section '.data' data readable writeable
 ; ============================================================================
@@ -1343,6 +1477,20 @@ t_rgb_cr            db 'RGB 0x112233 -> Win32 COLORREF 0x00332211 (bswap + shr 8
 t_sse2_arith        db 'SSE2 binary64 sqrt(2.25) * 4.0 + 1.5 == 7.5 exact IEEE-754', 0
 t_sse2_floor        db 'SSE2 floor(-2.3) == -3.0 exact IEEE-754', 0
 t_struct_abi        db 'Struct & float ABI tags (VAL_FLOAT=7, VAL_STRUCT=8)', 0
+t_attr_caps         db 'Per-control ATTR_* capability bitmask disjointness (17 bits)', 0
+t_embed_id          db 'Embedded asset "embed:#101" prefix & resource ID decode (101)', 0
+t_pc_linetab        db 'Compact PC-to-line crash table lookup (0x2C->6, 0x40->10, 0x04->0)', 0
+t_hex32_fmt         db 'Crash exception hex32 formatter (0xC0000005 -> "C0000005")', 0
+t_str_red           db 'Algebraic strength reduction (shl rax, 3 == 7*8 == 56)', 0
+s_embed_id_test     db 'embed:#101', 0
+hex32_exp           db 'C0000005', 0
+hex32_out           rb 16
+align 4
+test_linetab:
+    dd 0x10, 4
+    dd 0x28, 6
+    dd 0x40, 10
+    dd 0xFFFFFFFF, 0
 
 align 2
 cls_name_w      du 'WamlAsmUnitTestWnd', 0

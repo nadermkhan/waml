@@ -1,0 +1,12 @@
+<console />
+<script>
+function triggerCrash(): int {
+    let x: int = 42;
+    if (x == 42) {
+        return mem.read64(1, 0);
+    }
+    return 0;
+}
+let v: int = triggerCrash();
+console.log(String(v));
+</script>

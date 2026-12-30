@@ -250,6 +250,11 @@ emit_gfx_runtime:
     call rdata_add_cstr
     mov [off_s_gdip_disp], rax
 
+    lea rsi, [gfx_s_gdip_loadstream]
+    mov rcx, 23
+    call rdata_add_cstr
+    mov [off_s_gdip_loadstream], rax
+
     cmp qword [off_s_cls_gfx], 0
     jne .cls_already_added
     lea rsi, [gfx_s_cls]
@@ -387,11 +392,12 @@ emit_gfx_runtime:
         mov dl, REG_RAX
         call emit_mov_data_reg
     }
-    gdip_resolve off_s_gdip_load,    G_GDIP_FN_LOAD
-    gdip_resolve off_s_gdip_fromhdc, G_GDIP_FN_FROMHDC
-    gdip_resolve off_s_gdip_draw,    G_GDIP_FN_DRAW
-    gdip_resolve off_s_gdip_delg,    G_GDIP_FN_DELG
-    gdip_resolve off_s_gdip_disp,    G_GDIP_FN_DISPOSE
+    gdip_resolve off_s_gdip_load,       G_GDIP_FN_LOAD
+    gdip_resolve off_s_gdip_loadstream, G_GDIP_FN_LOADSTREAM
+    gdip_resolve off_s_gdip_fromhdc,    G_GDIP_FN_FROMHDC
+    gdip_resolve off_s_gdip_draw,       G_GDIP_FN_DRAW
+    gdip_resolve off_s_gdip_delg,       G_GDIP_FN_DELG
+    gdip_resolve off_s_gdip_disp,       G_GDIP_FN_DISPOSE
 
     ; GdiplusStartup(&G_GDIP_TOKEN, &input, 0)
     mov cl, REG_RCX
@@ -800,6 +806,345 @@ emit_gfx_runtime:
     call emit_epilogue
 
     ; ========================================================================
+    ; 191. RT_GDIP_LOAD_IMG(rcx = utf8_path) -> rax = GpImage* (0 on failure)
+    ; Loads from PE .rsrc RT_RCDATA when path starts with "embed:#<id>",
+    ; otherwise loads from disk via GdipLoadImageFromFile.
+    ; ========================================================================
+    mov rcx, RT_GDIP_LOAD_IMG
+    call set_rt_entry
+    mov ecx, 0xA0
+    call emit_prologue
+    mov ecx, 8
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg       ; [rbp-8] = utf8_path
+    ; [rbp-16] = gpImg = 0
+    mov cl, REG_RAX
+    call emit_xor_reg_reg
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+
+    ; Validate path != 0 && *path != 0
+    mov cl, REG_RCX
+    call emit_test_reg_reg
+    call emit_jz_rel32
+    push rax                    ; jz_ret_zero_1
+    ; cmp byte [rcx], 0 -> 80 39 00
+    mov ax, 0x3980
+    call emit_w
+    mov al, 0
+    call emit_b
+    call emit_je_rel32
+    push rax                    ; jz_ret_zero_2
+
+    ; Check "embed:#" prefix (bytes 0..3 == 'embe', 4..5 == 'd:', 6 == '#')
+    ; cmp dword [rcx], 0x65626D65 -> 81 39 65 6D 62 65
+    mov ax, 0x3981
+    call emit_w
+    mov eax, 'embe'
+    call emit_d
+    call emit_jne_rel32
+    push rax                    ; jne_file_1
+    ; cmp word [rcx+4], 'd:' -> 66 81 79 04 64 3A
+    mov eax, 0x04798166
+    call emit_d
+    mov ax, 'd:'
+    call emit_w
+    call emit_jne_rel32
+    push rax                    ; jne_file_2
+    ; cmp byte [rcx+6], '#' -> 80 79 06 23
+    mov eax, 0x23067980
+    call emit_d
+    call emit_jne_rel32
+    push rax                    ; jne_file_3
+
+    ; --- Embedded RT_RCDATA path ("embed:#<id>") ---
+    mov cl, REG_RAX
+    mov rdx, G_GDIP_FN_LOADSTREAM
+    call emit_mov_reg_data
+    mov cl, REG_RAX
+    call emit_test_reg_reg
+    call emit_jz_rel32
+    push rax                    ; jz_emb_fail_1
+
+    ; id = RT_ATOI(path + 7)
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov eax, 0x07C18348         ; add rcx, 7
+    call emit_d
+    mov rcx, RT_ATOI
+    call emit_call_rt
+    mov cl, REG_RAX
+    call emit_test_reg_reg
+    call emit_jz_rel32
+    push rax                    ; jz_emb_fail_2
+
+    ; hRes = FindResourceA(G_HINST, id, 10 /* RT_RCDATA */)
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_rr
+    mov cl, REG_RCX
+    mov rdx, G_HINST
+    call emit_mov_reg_data
+    mov cl, REG_R8
+    mov edx, 10
+    call emit_mov_reg_imm32
+    mov rcx, IMP_FindResourceA
+    call emit_call_imp
+    mov cl, REG_RAX
+    call emit_test_reg_reg
+    call emit_jz_rel32
+    push rax                    ; jz_emb_fail_3
+    mov ecx, 24
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-24] = hRes
+
+    ; resSize = SizeofResource(G_HINST, hRes)
+    mov cl, REG_RCX
+    mov rdx, G_HINST
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov rcx, IMP_SizeofResource
+    call emit_call_imp
+    mov ax, 0xC089              ; zero-extend eax -> rax
+    call emit_w
+    mov cl, REG_RAX
+    call emit_test_reg_reg
+    call emit_jz_rel32
+    push rax                    ; jz_emb_fail_4
+    mov ecx, 40
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-40] = resSize
+
+    ; hLoaded = LoadResource(G_HINST, hRes)
+    mov cl, REG_RCX
+    mov rdx, G_HINST
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov rcx, IMP_LoadResource
+    call emit_call_imp
+    mov cl, REG_RAX
+    call emit_test_reg_reg
+    call emit_jz_rel32
+    push rax                    ; jz_emb_fail_5
+
+    ; resPtr = LockResource(hLoaded)
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_rr
+    mov rcx, IMP_LockResource
+    call emit_call_imp
+    mov cl, REG_RAX
+    call emit_test_reg_reg
+    call emit_jz_rel32
+    push rax                    ; jz_emb_fail_6
+    mov ecx, 32
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-32] = resPtr
+
+    ; hGlobal = GlobalAlloc(GMEM_MOVEABLE=2, resSize)
+    mov cl, REG_RCX
+    mov edx, 2
+    call emit_mov_reg_imm32
+    mov cl, REG_RDX
+    mov edx, 40
+    call emit_mov_reg_rbp
+    mov rcx, IMP_GlobalAlloc
+    call emit_call_imp
+    mov cl, REG_RAX
+    call emit_test_reg_reg
+    call emit_jz_rel32
+    push rax                    ; jz_emb_fail_7
+    mov ecx, 48
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-48] = hGlobal
+
+    ; pDst = GlobalLock(hGlobal)
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_rr
+    mov rcx, IMP_GlobalLock
+    call emit_call_imp
+    mov cl, REG_RAX
+    call emit_test_reg_reg
+    call emit_jz_rel32
+    push rax                    ; jz_emb_fail_8
+
+    ; RT_MEM_COPY(pDst, resPtr, resSize)
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_rr
+    mov cl, REG_RDX
+    mov edx, 32
+    call emit_mov_reg_rbp
+    mov cl, REG_R8
+    mov edx, 40
+    call emit_mov_reg_rbp
+    mov rcx, RT_MEM_COPY
+    call emit_call_rt
+
+    ; GlobalUnlock(hGlobal)
+    mov cl, REG_RCX
+    mov edx, 48
+    call emit_mov_reg_rbp
+    mov rcx, IMP_GlobalUnlock
+    call emit_call_imp
+
+    ; pStream = 0; CreateStreamOnHGlobal(hGlobal, 1, &[rbp-56])
+    mov cl, REG_RAX
+    call emit_xor_reg_reg
+    mov ecx, 56
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov cl, REG_RCX
+    mov edx, 48
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov edx, 1
+    call emit_mov_reg_imm32
+    mov eax, 0xC8458D4C         ; lea r8, [rbp-56]
+    call emit_d
+    mov rcx, IMP_CreateStreamOnHGlobal
+    call emit_call_imp
+    ; Check HRESULT == 0 (S_OK) and pStream != 0
+    mov ax, 0xC085              ; test eax, eax
+    call emit_w
+    call emit_jnz_rel32
+    push rax                    ; jnz_emb_fail_9
+    mov cl, REG_RAX
+    mov edx, 56
+    call emit_mov_reg_rbp
+    mov cl, REG_RAX
+    call emit_test_reg_reg
+    call emit_jz_rel32
+    push rax                    ; jz_emb_fail_10
+
+    ; GdipLoadImageFromStream(pStream, &[rbp-16])
+    mov cl, REG_RCX
+    mov edx, 56
+    call emit_mov_reg_rbp
+    mov eax, 0xF0558D48         ; lea rdx, [rbp-16]
+    call emit_d
+    mov cl, REG_RAX
+    mov rdx, G_GDIP_FN_LOADSTREAM
+    call emit_mov_reg_data
+    mov ax, 0xD0FF
+    call emit_w
+    mov cl, REG_RAX
+    call emit_test_reg_reg
+    call emit_jz_rel32
+    push rax                    ; jz_stream_ok
+    mov cl, REG_RAX
+    call emit_xor_reg_reg
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    pop rcx
+    call patch_rel32_here
+
+    ; pStream->Release() (IUnknown vtable slot 2 = offset 16)
+    mov cl, REG_RCX
+    mov edx, 56
+    call emit_mov_reg_rbp
+    mov al, 0x48
+    call emit_b
+    mov ax, 0x018B              ; mov rax, [rcx]
+    call emit_w
+    mov ax, 0x50FF              ; call qword [rax + 16]
+    call emit_w
+    mov al, 0x10
+    call emit_b
+
+    ; Patch all 10 embedded failure jumps -> return [rbp-16]
+    mov ecx, 10
+.patch_emb_fails:
+    pop rdx
+    push rcx
+    mov rcx, rdx
+    call patch_rel32_here
+    pop rcx
+    dec ecx
+    jnz .patch_emb_fails
+
+    call emit_jmp_rel32
+    push rax                    ; jmp_done_emb
+
+    ; --- Disk file path (GdipLoadImageFromFile) ---
+    pop rbx                     ; save jmp_done_emb
+    pop rcx                     ; jne_file_3
+    call patch_rel32_here
+    pop rcx                     ; jne_file_2
+    call patch_rel32_here
+    pop rcx                     ; jne_file_1
+    call patch_rel32_here
+    push rbx                    ; restore jmp_done_emb
+
+    mov cl, REG_RAX
+    mov rdx, G_GDIP_FN_LOAD
+    call emit_mov_reg_data
+    mov cl, REG_RAX
+    call emit_test_reg_reg
+    call emit_jz_rel32
+    push rax                    ; jz_no_gdip_load
+
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov ecx, 24
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-24] = wpath
+
+    ; GdipLoadImageFromFile(wpath, &[rbp-16])
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov eax, 0xF0558D48         ; lea rdx, [rbp-16]
+    call emit_d
+    mov cl, REG_RAX
+    mov rdx, G_GDIP_FN_LOAD
+    call emit_mov_reg_data
+    mov ax, 0xD0FF
+    call emit_w
+    mov cl, REG_RAX
+    call emit_test_reg_reg
+    call emit_jz_rel32
+    push rax
+    mov cl, REG_RAX
+    call emit_xor_reg_reg
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    pop rcx
+    call patch_rel32_here
+
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov rcx, RT_WIDE_FREE_IF_HEAP
+    call emit_call_rt
+
+    pop rcx                     ; jz_no_gdip_load
+    call patch_rel32_here
+    pop rcx                     ; jmp_done_emb
+    call patch_rel32_here
+    pop rcx                     ; jz_ret_zero_2
+    call patch_rel32_here
+    pop rcx                     ; jz_ret_zero_1
+    call patch_rel32_here
+
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    call emit_epilogue
+
+    ; ========================================================================
     ; 175. RT_IMG_SET_SRC(rcx = ctrl_idx, rdx = utf8_path)
     ; ========================================================================
     mov rcx, RT_IMG_SET_SRC
@@ -865,85 +1210,25 @@ emit_gfx_runtime:
     mov rcx, r12
     call patch_rel32_here
 
-    ; Check path != 0 && *path != 0 && G_GDIP_FN_LOAD != 0
+    ; Load image from file OR embedded PE .rsrc RT_RCDATA via RT_GDIP_LOAD_IMG
     mov cl, REG_RCX
     mov edx, 16
     call emit_mov_reg_rbp
-    mov cl, REG_RCX
+    mov rcx, RT_GDIP_LOAD_IMG
+    call emit_call_rt
+    mov cl, REG_RAX
     call emit_test_reg_reg
     call emit_jz_rel32
     mov r12, rax
-    ; cmp byte [rcx], 0 -> 80 39 00
-    mov ax, 0x3980
-    call emit_w
-    mov al, 0
-    call emit_b
-    call emit_je_rel32
-    mov r13, rax
-    mov cl, REG_RAX
-    mov rdx, G_GDIP_FN_LOAD
-    call emit_mov_reg_data
-    mov cl, REG_RAX
-    call emit_test_reg_reg
-    call emit_jz_rel32
-    mov r14, rax
 
-    ; wpath = RT_UTF8_TO_WIDE(path)
-    mov rcx, RT_UTF8_TO_WIDE
-    call emit_call_rt
-    mov ecx, 32
-    mov dl, REG_RAX
-    call emit_mov_rbp_reg       ; [rbp-32] = wpath
-
-    ; [rbp-40] = 0 (GpImage* out)
-    mov cl, REG_RAX
-    call emit_xor_reg_reg
-    mov ecx, 40
-    mov dl, REG_RAX
-    call emit_mov_rbp_reg
-
-    ; GdipLoadImageFromFile(wpath, &[rbp-40])
-    mov cl, REG_RCX
-    mov edx, 32
-    call emit_mov_reg_rbp
-    mov eax, 0xD8558D48         ; lea rdx, [rbp-40]
-    call emit_d
-    mov cl, REG_RAX
-    mov rdx, G_GDIP_FN_LOAD
-    call emit_mov_reg_data
-    mov ax, 0xD0FF
-    call emit_w
-    mov cl, REG_RAX
-    call emit_test_reg_reg
-    call emit_jnz_rel32
-    mov r15, rax
-
-    ; Store [rbp-40] into *[rbp-24]
+    ; Store GpImage* into *[rbp-24]
     mov cl, REG_R9
     mov edx, 24
-    call emit_mov_reg_rbp
-    mov cl, REG_RAX
-    mov edx, 40
     call emit_mov_reg_rbp
     mov al, 0x49
     call emit_b
     mov ax, 0x0189              ; mov [r9], rax
     call emit_w
-
-    mov rcx, r15
-    call patch_rel32_here
-
-    ; Free wide path if heap
-    mov cl, REG_RCX
-    mov edx, 32
-    call emit_mov_reg_rbp
-    mov rcx, RT_WIDE_FREE_IF_HEAP
-    call emit_call_rt
-
-    mov rcx, r14
-    call patch_rel32_here
-    mov rcx, r13
-    call patch_rel32_here
     mov rcx, r12
     call patch_rel32_here
 
@@ -1872,52 +2157,24 @@ emit_gfx_runtime:
 
     canvas_load_dc r12
 
-    mov cl, REG_RAX
-    mov rdx, G_GDIP_FN_LOAD
-    call emit_mov_reg_data
+    mov eax, 0x384D8B48         ; rcx = [rbp+56] (path)
+    call emit_d
+    mov rcx, RT_GDIP_LOAD_IMG
+    call emit_call_rt
     mov cl, REG_RAX
     call emit_test_reg_reg
     call emit_jz_rel32
     mov r13, rax
-
-    mov eax, 0x384D8B48         ; rcx = [rbp+56] (path)
-    call emit_d
-    mov cl, REG_RCX
-    call emit_test_reg_reg
-    call emit_jz_rel32
-    mov r14, rax
-
-    mov rcx, RT_UTF8_TO_WIDE
-    call emit_call_rt
-    mov ecx, 40
-    mov dl, REG_RAX
-    call emit_mov_rbp_reg       ; [rbp-40] = wpath
-
-    ; [rbp-48] = img = 0, [rbp-72] = gfx = 0
-    mov cl, REG_RAX
-    call emit_xor_reg_reg
     mov ecx, 48
     mov dl, REG_RAX
-    call emit_mov_rbp_reg
+    call emit_mov_rbp_reg       ; [rbp-48] = img
+
+    ; [rbp-72] = gfx = 0
+    mov cl, REG_RAX
+    call emit_xor_reg_reg
     mov ecx, 72
     mov dl, REG_RAX
     call emit_mov_rbp_reg
-
-    ; GdipLoadImageFromFile(wpath, &[rbp-48])
-    mov cl, REG_RCX
-    mov edx, 40
-    call emit_mov_reg_rbp
-    mov eax, 0xD0558D48         ; lea rdx, [rbp-48]
-    call emit_d
-    mov cl, REG_RAX
-    mov rdx, G_GDIP_FN_LOAD
-    call emit_mov_reg_data
-    mov ax, 0xD0FF
-    call emit_w
-    mov cl, REG_RAX
-    call emit_test_reg_reg
-    call emit_jnz_rel32
-    mov r15, rax
 
     ; GdipCreateFromHDC(memDC, &[rbp-72])
     mov cl, REG_RCX
@@ -1980,16 +2237,6 @@ emit_gfx_runtime:
 
     canvas_invalidate
 
-    mov rcx, r15
-    call patch_rel32_here
-    mov cl, REG_RCX
-    mov edx, 40
-    call emit_mov_reg_rbp
-    mov rcx, RT_WIDE_FREE_IF_HEAP
-    call emit_call_rt
-
-    mov rcx, r14
-    call patch_rel32_here
     mov rcx, r13
     call patch_rel32_here
     mov rcx, r12
@@ -2013,6 +2260,7 @@ drk_s_dark_expl     db 'DarkMode_Explorer', 0
 gfx_s_gdip_dll      db 'gdiplus.dll', 0
 gfx_s_gdip_start    db 'GdiplusStartup', 0
 gfx_s_gdip_load     db 'GdipLoadImageFromFile', 0
+gfx_s_gdip_loadstream db 'GdipLoadImageFromStream', 0
 gfx_s_gdip_fromhdc  db 'GdipCreateFromHDC', 0
 gfx_s_gdip_draw     db 'GdipDrawImageRectI', 0
 gfx_s_gdip_delg     db 'GdipDeleteGraphics', 0

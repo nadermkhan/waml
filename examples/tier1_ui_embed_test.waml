@@ -1,0 +1,99 @@
+<window title="WamlTier1UIEmbedTest" width=420 height=260 onload="runTests()" onunload="onUnload()">
+    <input id="in1" x=16 y=16 w=180 h=26 placeholder="Type here..." />
+    <input id="inRo" x=16 y=50 w=180 h=26 value="locked" readonly />
+    <button id="btnDis" x=16 y=84 w=120 h=28 disabled onclick="noop()">Disabled</button>
+    <button id="btnEn" x=144 y=84 w=120 h=28 onclick="noop()">Enabled</button>
+    <img id="pic" x=16 y=124 w=64 h=64 src="embed:logo_embed.bmp" />
+    <canvas id="cv" x=96 y=124 w=64 h=64 />
+</window>
+
+<script>
+extern "kernel32.dll" function GetModuleHandleA(name: int): int;
+extern "kernel32.dll" function FindResourceA(hMod: int, id: int, rtype: int): int;
+extern "kernel32.dll" function SizeofResource(hMod: int, hRes: int): int;
+extern "user32.dll" function FindWindowA(cls: string, title: string): int;
+extern "user32.dll" function GetDlgItem(hwnd: int, id: int): int;
+extern "user32.dll" function IsWindowEnabled(hwnd: int): int;
+extern "user32.dll" function GetWindowLongW(hwnd: int, idx: int): int;
+extern "user32.dll" function GetNextDlgTabItem(hDlg: int, hCtl: int, bPrev: int): int;
+extern "user32.dll" function SendMessageBuf(hwnd: int, msg: int, wp: ptr, lp: int): int as "SendMessageW";
+extern "user32.dll" function UpdateWindow(hwnd: int): int;
+extern "user32.dll" function PostMessageW(hwnd: int, msg: int, wp: int, lp: int): int;
+
+let trace: string = "";
+
+function noop() {
+    beep();
+}
+
+function onUnload() {
+    writeFile("_waml_tier1_ui_e2e.txt", trace);
+}
+
+function runTests() {
+    let hwnd: int = FindWindowA("WamlWndClass", "WamlTier1UIEmbedTest");
+    let hIn1: int = GetDlgItem(hwnd, 1000);
+    let hInRo: int = GetDlgItem(hwnd, 1001);
+    let hDis: int = GetDlgItem(hwnd, 1002);
+    let hEn: int = GetDlgItem(hwnd, 1003);
+
+    // 1. disabled attribute -> IsWindowEnabled == 0 on btnDis, != 0 on btnEn
+    let disOk: int = IsWindowEnabled(hDis);
+    let enOk: int = IsWindowEnabled(hEn);
+    if (disOk == 0 && enOk != 0) {
+        trace = "DISABLED_OK";
+    } else {
+        trace = "DISABLED_FAIL";
+    }
+
+    // 2. readonly attribute -> ES_READONLY (0x0800 = 2048) in GWL_STYLE (-16)
+    let stRo: int = GetWindowLongW(hInRo, -16);
+    if ((stRo & 2048) != 0) {
+        trace = trace + "|READONLY_OK";
+    } else {
+        trace = trace + "|READONLY_FAIL";
+    }
+
+    // 3. placeholder attribute -> EM_GETCUEBANNER (0x1502 = 5378) reads UTF-16LE "Type here..."
+    let cueBuf: ptr = mem.alloc(128);
+    let cueOk: int = SendMessageBuf(hIn1, 5378, cueBuf, 64);
+    let ch0: int = mem.read8(cueBuf, 0);
+    let ch1: int = mem.read8(cueBuf, 2);
+    mem.free(cueBuf);
+    if (cueOk != 0 && ch0 == 84 && ch1 == 121) {
+        trace = trace + "|PLACEHOLDER_OK";
+    } else {
+        trace = trace + "|PLACEHOLDER_FAIL";
+    }
+
+    // 4. Win32 Tab navigation order (WS_TABSTOP + GetNextDlgTabItem skips disabled btnDis!)
+    let next1: int = GetNextDlgTabItem(hwnd, hIn1, 0);
+    let next2: int = GetNextDlgTabItem(hwnd, hInRo, 0);
+    if (next1 == hInRo && next2 == hEn) {
+        trace = trace + "|TABSTOP_OK";
+    } else {
+        trace = trace + "|TABSTOP_FAIL";
+    }
+
+    // 5. Embedded PE .rsrc RT_RCDATA (type 10, id 101 == 70 bytes) + standalone GDI+ drawImage
+    let hMod: int = GetModuleHandleA(0);
+    let hRes: int = FindResourceA(hMod, 101, 10);
+    let sz: int = 0;
+    if (hRes != 0) {
+        sz = SizeofResource(hMod, hRes);
+    }
+    if (sz == 70) {
+        trace = trace + "|RSRC_70B";
+    } else {
+        trace = trace + "|RSRC_FAIL:" + String(sz);
+    }
+
+    // Draw embedded asset onto <canvas> (no external file present in standalone temp dir!)
+    cv.clear(0x202020);
+    cv.drawImage(0, 0, 64, 64, "embed:logo_embed.bmp");
+    UpdateWindow(hwnd);
+    trace = trace + "|EMBED_DRAW_OK";
+
+    PostMessageW(hwnd, 16, 0, 0);
+}
+</script>

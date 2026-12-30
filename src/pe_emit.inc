@@ -11,11 +11,11 @@
 ;   - Valid PE32+ CheckSum & real Unix TimeDateStamp
 ; ============================================================================
 
-; Import table descriptor data for 8 system DLLs (90 total Win32 APIs, Unicode *W GUI)
+; Import table descriptor data for 8 system DLLs (155 total Win32 APIs, Unicode *W GUI)
 pe_import_spec:
-    ; DLL 0: kernel32.dll (51 APIs: 0..50)
+    ; DLL 0: kernel32.dll (55 APIs: 0..54)
     db 'kernel32.dll', 0
-    dd 51
+    dd 55
     db 'ExitProcess', 0
     db 'GetModuleHandleA', 0
     db 'GetProcAddress', 0
@@ -67,10 +67,14 @@ pe_import_spec:
     db 'GlobalAlloc', 0
     db 'GlobalLock', 0
     db 'GlobalUnlock', 0
+    db 'FindResourceA', 0
+    db 'LoadResource', 0
+    db 'LockResource', 0
+    db 'SizeofResource', 0
 
-    ; DLL 1: user32.dll (54 APIs: 51..104 — Unicode *W!)
+    ; DLL 1: user32.dll (55 APIs: 55..109 — Unicode *W!)
     db 'user32.dll', 0
-    dd 54
+    dd 55
     db 'RegisterClassExW', 0
     db 'CreateWindowExW', 0
     db 'ShowWindow', 0
@@ -125,8 +129,9 @@ pe_import_spec:
     db 'GetClientRect', 0
     db 'FillRect', 0
     db 'DrawTextW', 0
+    db 'IsDialogMessageW', 0
 
-    ; DLL 2: gdi32.dll (18 APIs: 105..122)
+    ; DLL 2: gdi32.dll (18 APIs: 110..127)
     db 'gdi32.dll', 0
     dd 18
     db 'CreateFontA', 0
@@ -175,12 +180,13 @@ pe_import_spec:
     db 'ChooseFontA', 0
     db 'PrintDlgA', 0
 
-    ; DLL 6: ole32.dll (1 API: 74)
+    ; DLL 6: ole32.dll (2 APIs: 143..144)
     db 'ole32.dll', 0
-    dd 1
+    dd 2
     db 'CoTaskMemFree', 0
+    db 'CreateStreamOnHGlobal', 0
 
-    ; DLL 7: advapi32.dll (10 APIs: 75..84) - UAC + Windows Service Control Manager (SCM)
+    ; DLL 7: advapi32.dll (10 APIs: 145..154) - UAC + Windows Service Control Manager (SCM)
     db 'advapi32.dll', 0
     dd 10
     db 'OpenProcessToken', 0
@@ -426,6 +432,184 @@ load_icon_file:
     imul eax, eax, 14
     add eax, 6
     mov [grp_icon_len], eax
+
+.done:
+    lea rsp, [rbp - 56]
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbx
+    mov rsp, rbp
+    pop rbp
+    ret
+
+; ----------------------------------------------------------------------------
+; embed_maybe_transform(rsi = str_ptr, rcx = str_len, edx = src_off) -> rax = rdata_off
+; If string starts with "embed:", reads the asset file into embed_buf, registers
+; an RT_RCDATA resource (ID 101..116), and emits "embed:#<id>" into .rdata.
+; Otherwise behaves identically to rdata_add_cstr(rsi, rcx).
+; ----------------------------------------------------------------------------
+embed_maybe_transform:
+    cmp rcx, 7
+    jb rdata_add_cstr
+    cmp dword [rsi], 'embe'
+    jne rdata_add_cstr
+    cmp word [rsi + 4], 'd:'
+    jne rdata_add_cstr
+
+    push rbp
+    mov rbp, rsp
+    push rbx
+    push rsi
+    push rdi
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 32                 ; [rbp-64]=hFile, [rbp-80..rbp-65]=id_str_buf
+    and rsp, -16
+    sub rsp, 0x50
+
+    lea r12, [rsi + 6]          ; asset path ptr (after "embed:")
+    lea r13, [rcx - 6]          ; asset path len
+    mov r14d, edx               ; src_off
+
+    cmp dword [embed_count], EMBED_CAP
+    jae .err_embed
+    test r13, r13
+    jz .err_embed
+    cmp r13, 240
+    jae .err_embed
+
+    ; Resolve relative to input .waml file directory first
+    lea rdi, [mod_path_tmp]
+    mov rsi, [in_path_ptr]
+    test rsi, rsi
+    jz .try_raw
+    xor rbx, rbx
+.cp_dir:
+    mov al, [rsi]
+    test al, al
+    jz .got_dir
+    mov [rdi], al
+    cmp al, '\'
+    je .mk_sl
+    cmp al, '/'
+    je .mk_sl
+    jmp .nx_dir
+.mk_sl:
+    lea rbx, [rdi + 1]
+.nx_dir:
+    inc rsi
+    inc rdi
+    jmp .cp_dir
+.got_dir:
+    test rbx, rbx
+    jnz .have_dir
+    lea rbx, [mod_path_tmp]
+.have_dir:
+    mov rdi, rbx
+    mov rsi, r12
+    mov rcx, r13
+    rep movsb
+    mov byte [rdi], 0
+
+    invoke CreateFileA, mod_path_tmp, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0
+    cmp rax, INVALID_HANDLE_VALUE
+    jne .opened
+
+.try_raw:
+    lea rdi, [mod_path_tmp]
+    mov rsi, r12
+    mov rcx, r13
+    rep movsb
+    mov byte [rdi], 0
+    invoke CreateFileA, mod_path_tmp, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0
+    cmp rax, INVALID_HANDLE_VALUE
+    jne .opened
+
+.err_embed:
+    call diag_reset_req
+    mov dword [diag_req_sev], 1
+    lea rax, [ec_E0403]
+    mov [diag_req_code], rax
+    lea rax, [em_bad_embed]
+    mov [diag_req_msg], rax
+    mov [diag_req_subj_ptr], r12
+    mov [diag_req_subj_len], r13
+    mov [diag_req_off], r14d
+    lea eax, [r13d + 6]
+    mov [diag_req_span], eax
+    lea rax, [el_bad_embed]
+    mov [diag_req_label], rax
+    lea rax, [eh_bad_embed]
+    mov [diag_req_help], rax
+    call diag_emit
+    mov rax, [off_s_empty]
+    jmp .done
+
+.opened:
+    mov [rbp - 64], rax
+    mov r15, [embed_buf_len]
+    mov rbx, EMBED_BUF_CAP
+    sub rbx, r15
+    cmp rbx, 16
+    jb .close_err
+
+    mov rdi, [embed_buf]
+    add rdi, r15
+    mov qword [io_bytes], 0
+    invoke ReadFile, qword [rbp - 64], rdi, ebx, io_bytes, 0
+    invoke CloseHandle, qword [rbp - 64]
+
+    mov rcx, [io_bytes]
+    test rcx, rcx
+    jz .err_embed
+    cmp rcx, rbx
+    jae .err_embed
+
+    ; Register embedded asset entry
+    mov eax, [embed_count]
+    lea rdx, [embed_ptrs]
+    mov [rdx + rax*8], rdi
+    lea rdx, [embed_sizes]
+    mov [rdx + rax*4], ecx
+    add [embed_buf_len], rcx
+    inc dword [embed_count]
+
+    ; Format "embed:#<101+idx>" into [rbp-80] (IDs 101..116 -> 3 digits!)
+    add eax, 101
+    lea rdi, [rbp - 80]
+    mov dword [rdi], 'embe'
+    mov word [rdi + 4], 'd:'
+    mov byte [rdi + 6], '#'
+    ; Convert 3-digit integer eax (101..116) to ASCII
+    xor edx, edx
+    mov ecx, 100
+    div ecx
+    add al, '0'
+    mov [rdi + 7], al
+    mov eax, edx
+    xor edx, edx
+    mov ecx, 10
+    div ecx
+    add al, '0'
+    mov [rdi + 8], al
+    add dl, '0'
+    mov [rdi + 9], dl
+    mov byte [rdi + 10], 0
+
+    mov rsi, rdi
+    mov rcx, 10
+    call rdata_add_cstr
+    jmp .done
+
+.close_err:
+    invoke CloseHandle, qword [rbp - 64]
+    jmp .err_embed
 
 .done:
     lea rsp, [rbp - 56]
@@ -811,8 +995,9 @@ build_manifest_xml:
 
 ; ----------------------------------------------------------------------------
 ; build_rsrc_section(rcx = rva_rsrc) -> builds complete 3-level .rsrc tree:
-;   RT_ICON (3) [if ico_count > 0], RT_GROUP_ICON (14) [if ico_count > 0],
-;   RT_VERSION (16), RT_MANIFEST (24)
+;   RT_ICON (3) [if ico_count > 0], RT_RCDATA (10) [if embed_count > 0],
+;   RT_GROUP_ICON (14) [if ico_count > 0], RT_VERSION (16), RT_MANIFEST (24)
+;   (Strictly ascending ID order as required by Windows resource loader!)
 ; ----------------------------------------------------------------------------
 build_rsrc_section:
     push rbx
@@ -828,18 +1013,22 @@ build_rsrc_section:
     call build_ver_info
     call build_manifest_xml
 
-    ; Zero initial header space (16 KB is more than enough for up to 36 resource leaves)
+    ; Zero initial header space (8 KB covers up to 64 resource leaves)
     mov rdi, [rsrc_buf]
     xor eax, eax
-    mov ecx, 4096 / 4
+    mov ecx, 8192 / 4
     rep stosd
 
     mov rbx, [rsrc_buf]
-    ; Number of top-level resource types: 4 if ico_count > 0 else 2
+    ; Count top-level resource types: 2 (ver+manifest) + 2 if ico + 1 if embed
     mov r13d, 2
     cmp dword [ico_count], 0
+    je .t_chk_emb
+    add r13d, 2
+.t_chk_emb:
+    cmp dword [embed_count], 0
     je .t_cnt_ok
-    mov r13d, 4
+    inc r13d
 .t_cnt_ok:
     mov word [rbx + 0x0E], r13w ; Dir1 NumberOfIdEntries
     mov r14d, 0x10              ; Dir1 entry write cursor
@@ -847,12 +1036,12 @@ build_rsrc_section:
     shl r15d, 3
     add r15d, 16                ; r15d = next free offset in rsrc_buf (after Dir1)
 
-    ; Zero leaf tracking table (up to 40 leaves: entry_off[i], payload_ptr[i], payload_size[i])
+    ; Zero leaf tracking table (up to 64 leaves: entry_off[i], payload_ptr[i], payload_size[i])
     xor ebp, ebp                ; ebp = leaf_count
 
     ; --- Optional Type 3: RT_ICON (IDs 1..ico_count) ---
     cmp dword [ico_count], 0
-    je .do_ver
+    je .do_rcdata
 
     mov dword [rbx + r14 + 0], 3        ; RT_ICON
     mov eax, r15d
@@ -871,7 +1060,7 @@ build_rsrc_section:
     xor r9d, r9d                        ; i = 0..ico_count-1
 .rt_ico_lp:
     cmp r9d, [ico_count]
-    jae .do_grp_ico
+    jae .do_rcdata
     lea eax, [r9d + 1]
     mov dword [rbx + r8 + 0], eax       ; ID = 1..ico_count
     mov eax, r15d
@@ -902,8 +1091,61 @@ build_rsrc_section:
     inc r9d
     jmp .rt_ico_lp
 
+    ; --- Optional Type 10: RT_RCDATA (embedded assets, IDs 101..100+embed_count) ---
+.do_rcdata:
+    cmp dword [embed_count], 0
+    je .do_grp_ico
+
+    mov dword [rbx + r14 + 0], 10       ; RT_RCDATA
+    mov eax, r15d
+    or eax, 0x80000000
+    mov dword [rbx + r14 + 4], eax
+    add r14d, 8
+
+    mov ecx, [embed_count]
+    mov word [rbx + r15 + 0x0E], cx     ; Dir2(RT_RCDATA) NumberOfIdEntries
+    lea r8d, [r15d + 16]                ; Dir2 entry cursor
+    mov eax, ecx
+    shl eax, 3
+    add r15d, 16
+    add r15d, eax                       ; after Dir2(RT_RCDATA)
+
+    xor r9d, r9d
+.rt_emb_lp:
+    cmp r9d, [embed_count]
+    jae .do_grp_ico
+    lea eax, [r9d + 101]                ; Resource ID = 101, 102, ...
+    mov dword [rbx + r8 + 0], eax
+    mov eax, r15d
+    or eax, 0x80000000
+    mov dword [rbx + r8 + 4], eax       ; -> Dir3
+    add r8d, 8
+
+    mov word [rbx + r15 + 0x0E], 1
+    mov dword [rbx + r15 + 0x10], 1033  ; en-US
+    lea eax, [r15d + 24]
+    mov dword [rbx + r15 + 0x14], eax   ; -> DataEntry
+
+    lea r10, [rsrc_leaf_doff]
+    mov [r10 + rbp*4], eax
+    lea r10, [embed_ptrs]
+    mov rax, [r10 + r9*8]
+    lea r10, [rsrc_leaf_ptr]
+    mov [r10 + rbp*8], rax
+    lea r10, [embed_sizes]
+    mov eax, [r10 + r9*4]
+    lea r10, [rsrc_leaf_sz]
+    mov [r10 + rbp*4], eax
+    inc ebp
+
+    add r15d, 40
+    inc r9d
+    jmp .rt_emb_lp
+
     ; --- Optional Type 14: RT_GROUP_ICON (ID 1) ---
 .do_grp_ico:
+    cmp dword [ico_count], 0
+    je .do_ver
     mov dword [rbx + r14 + 0], 14       ; RT_GROUP_ICON
     mov eax, r15d
     or eax, 0x80000000

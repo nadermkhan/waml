@@ -503,6 +503,83 @@ rt_write64_blob:
     ret
 rt_write64_blob_end:
 
+; Pure PIC blob: crash_lookup_line(rcx=CONTEXT*, rdx=text_base, r8d=user_end, r9=linetab*) -> eax=line (0 if none)
+rt_crash_lookup_blob:
+    mov r10, [rcx + 0xF8]       ; CONTEXT.Rip
+    sub r10, rdx
+    cmp r10, r8
+    jb .got_pc
+    ; Check leaf return address at [CONTEXT.Rsp]
+    mov r11, [rcx + 0x98]       ; CONTEXT.Rsp
+    cmp r11, 0x10000
+    jb .try_rbp
+    mov r10, [r11]
+    sub r10, rdx
+    test r10, r10
+    jz .try_rbp
+    cmp r10, r8
+    jae .try_rbp
+    dec r10
+    jmp .got_pc
+.try_rbp:
+    mov r11, [rcx + 0xA0]       ; CONTEXT.Rbp
+    mov eax, 4                  ; walk up to 4 frames
+.walk:
+    cmp r11, 0x10000
+    jb .not_found
+    mov r10, [r11 + 8]
+    sub r10, rdx
+    test r10, r10
+    jz .walk_nx
+    cmp r10, r8
+    jae .walk_nx
+    dec r10
+    jmp .got_pc
+.walk_nx:
+    mov r11, [r11]
+    dec eax
+    jnz .walk
+.not_found:
+    xor eax, eax
+    ret
+.got_pc:
+    xor eax, eax                ; best line = 0
+.scan:
+    mov ecx, [r9]               ; entry.text_off
+    cmp ecx, 0xFFFFFFFF
+    je .done
+    cmp ecx, r10d
+    ja .done
+    mov eax, [r9 + 4]           ; entry.line_num
+    add r9, 8
+    jmp .scan
+.done:
+    ret
+rt_crash_lookup_blob_end:
+
+; Pure PIC blob: hex32_fmt(ecx=u32, rdx=out_buf9) -> rax=out_buf9
+rt_hex32_blob:
+    mov rax, rdx
+    mov r8d, 8
+.lp:
+    rol ecx, 4
+    mov r9d, ecx
+    and r9d, 15
+    cmp r9b, 10
+    jb .dig
+    add r9b, 'A' - 10
+    jmp .put
+.dig:
+    add r9b, '0'
+.put:
+    mov [rdx], r9b
+    inc rdx
+    dec r8d
+    jnz .lp
+    mov byte [rdx], 0
+    ret
+rt_hex32_blob_end:
+
 ; ----------------------------------------------------------------------------
 ; emit_runtime_strings() : populate rdata with all Win32 & ComCtl v6 strings
 ; ----------------------------------------------------------------------------
@@ -1361,6 +1438,9 @@ emit_runtime_code:
     mov rcx, G_HWND
     mov dl, REG_RAX
     call emit_mov_data_reg
+    mov rcx, G_CUR_PARENT
+    mov dl, REG_RAX
+    call emit_mov_data_reg
 
     ; Refresh DPI via GetDpiForWindow(hwnd)
     mov cl, REG_RAX
@@ -1470,7 +1550,7 @@ emit_runtime_code:
     mov cl, CC_LE
     call emit_jcc_placeholder
     mov r13, rax
-    ; Keyboard accelerators (Ctrl+S, etc.) — emitted ONLY when <item shortcut="..."> is used
+    ; Keyboard accelerators (Ctrl+S, etc.) â€” emitted ONLY when <item shortcut="..."> is used
     cmp dword [accel_count], 0
     je .ml_no_accel
     mov cl, REG_RAX
@@ -1503,6 +1583,25 @@ emit_runtime_code:
     mov rcx, r14
     call patch_rel32_here
 .ml_no_accel:
+    ; Win32 keyboard Tab / Shift+Tab / Enter / Esc navigation across WS_TABSTOP controls
+    mov cl, REG_RCX
+    mov rdx, G_HWND
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    mov edx, 0x30
+    call emit_lea_rbp
+    mov rcx, IMP_IsDialogMessageW
+    call emit_call_iat
+    mov ax, 0xC085
+    call emit_w
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    push rax
+    mov rcx, r12
+    call emit_jmp_to
+    pop rcx
+    call patch_rel32_here
+
     mov cl, REG_RCX
     mov edx, 0x30
     call emit_lea_rbp
@@ -1701,7 +1800,7 @@ emit_runtime_code:
     call emit_mov_rsp_reg
 
     mov cl, REG_RAX
-    mov rdx, G_HWND
+    mov rdx, G_CUR_PARENT
     call emit_mov_reg_data
     mov ecx, 0x40
     mov dl, REG_RAX
@@ -2175,7 +2274,7 @@ emit_runtime_code:
     call emit_call_iat
     mov rcx, r13
     call patch_rel32_here
-    ; Responsive anchor/flex layout reflow (atomic DeferWindowPos — emitted ONLY if anchors used!)
+    ; Responsive anchor/flex layout reflow (atomic DeferWindowPos â€” emitted ONLY if anchors used!)
     cmp dword [has_anchors], 0
     je .wp_skip_anchor_layout
     mov cl, REG_RAX
@@ -3854,7 +3953,7 @@ emit_runtime_code:
     ; ========================================================================
     ; 17..30. Core String, Conversion, File, UI & Utility Runtime Helpers
     ; ========================================================================
-    ; RT_ALLOC_SCRATCH() — lock-free atomic ring slot for thread-safe background tasks!
+    ; RT_ALLOC_SCRATCH() â€” lock-free atomic ring slot for thread-safe background tasks!
     mov rcx, RT_ALLOC_SCRATCH
     call set_rt_entry
     mov cl, REG_RDX
@@ -3916,7 +4015,7 @@ emit_runtime_code:
     call emit_epilogue
     call emit_bytes
 
-    ; RT_STRCAT(rcx=s1, rdx=s2) -> rax (dynamic HeapAlloc — unlimited string length!)
+    ; RT_STRCAT(rcx=s1, rdx=s2) -> rax (dynamic HeapAlloc â€” unlimited string length!)
     mov rcx, RT_STRCAT
     call set_rt_entry
     mov ecx, 0x60
@@ -7714,12 +7813,82 @@ emit_runtime_code:
     call emit_epilogue
 
     ; ========================================================================
-    ; 84. RT_CRASH_HANDLER(rcx = EXCEPTION_POINTERS*) -> production crash reporter!
+    ; 84. RT_CRASH_HANDLER(rcx = EXCEPTION_POINTERS*) -> PC-to-line crash reporter!
     ; ========================================================================
+    ; First emit compact PC-to-line table + source basename + format fragments into .rdata
+    ; Align rdata to 4 bytes
+    mov rax, [rdata_len]
+    add rax, 3
+    and rax, -4
+    mov [rdata_len], rax
+    mov [off_linetab], rax
+    mov ecx, [linetab_count]
+    test ecx, ecx
+    jz .lt_term
+    mov rsi, [linetab_buf]
+    shl rcx, 3                  ; count * 8 bytes
+    mov rdi, [rdata_buf]
+    add rdi, [rdata_len]
+    add [rdata_len], rcx
+    rep movsb
+.lt_term:
+    ; Append 8-byte sentinel (0xFFFFFFFF, 0)
+    mov rdi, [rdata_buf]
+    add rdi, [rdata_len]
+    mov dword [rdi + 0], 0xFFFFFFFF
+    mov dword [rdi + 4], 0
+    add qword [rdata_len], 8
+
+    ; Basename of [in_path_ptr] -> off_s_srcfile
+    mov rsi, [in_path_ptr]
+    mov rdx, rsi
+.bn_lp:
+    mov al, [rsi]
+    test al, al
+    jz .bn_done
+    cmp al, '\'
+    je .bn_sl
+    cmp al, '/'
+    jne .bn_nx
+.bn_sl:
+    lea rdx, [rsi + 1]
+.bn_nx:
+    inc rsi
+    jmp .bn_lp
+.bn_done:
+    mov rsi, rdx
+    call rdata_add_zstr
+    mov [off_s_srcfile], rax
+
+    lea rsi, [rt_s_crash_at]
+    call rdata_add_zstr
+    mov [off_s_crash_at], rax
+    lea rsi, [rt_s_crash_colon]
+    call rdata_add_zstr
+    mov [off_s_crash_colon], rax
+
+    ; Emit tiny local PIC helpers (skipped by jmp)
+    call emit_jmp_placeholder
+    push rax
+    mov r14, [text_len]         ; off_crash_lookup
+    lea rsi, [rt_crash_lookup_blob]
+    mov rcx, rt_crash_lookup_blob_end - rt_crash_lookup_blob
+    call emit_bytes
+    mov r15, [text_len]         ; off_hex32_fmt
+    lea rsi, [rt_hex32_blob]
+    mov rcx, rt_hex32_blob_end - rt_hex32_blob
+    call emit_bytes
+    pop rcx
+    call patch_rel32_here
+
     mov rcx, RT_CRASH_HANDLER
     call set_rt_entry
-    mov ecx, 0x50
+    mov ecx, 0x70
     call emit_prologue
+    mov ecx, 24
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg       ; [rbp-24] = EXCEPTION_POINTERS*
+
     ; ExceptionRecord = [rcx + 0]; ExceptionCode = dword [ExceptionRecord + 0]
     mov al, 0x48
     call emit_b
@@ -7747,12 +7916,19 @@ emit_runtime_code:
     call patch_rel32_here
     mov ecx, 8
     mov dl, REG_RAX
-    call emit_mov_rbp_reg       ; save ExceptionCode
+    call emit_mov_rbp_reg       ; [rbp-8] = ExceptionCode
+
+    ; Format ExceptionCode as 8 uppercase hex chars at [rbp-48]
     mov cl, REG_RCX
     mov dl, REG_RAX
     call emit_mov_reg_reg
-    mov rcx, RT_ITOA
-    call emit_call_rt
+    mov cl, REG_RDX
+    mov edx, 48
+    call emit_lea_rbp
+    mov rcx, r15
+    call emit_call_text_off     ; rax = &"C0000005"
+
+    ; msg = "waml crash: exception 0x" + hex
     mov cl, REG_RDX
     mov dl, REG_RAX
     call emit_mov_reg_reg
@@ -7763,12 +7939,92 @@ emit_runtime_code:
     call emit_call_rt
     mov ecx, 16
     mov dl, REG_RAX
-    call emit_mov_rbp_reg       ; formatted crash message
-    cmp dword [has_win], 0
-    je .cr_cli
+    call emit_mov_rbp_reg       ; [rbp-16] = msg
+
+    ; Lookup source line from CONTEXT* = [EXCEPTION_POINTERS + 8]
+    mov cl, REG_RAX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    ; mov rcx, [rax + 8] -> 48 8B 48 08
+    mov eax, 0x08488B48
+    call emit_d
+    ; rdx = text_base (ASLR-safe via FIX_TEXT target 0)
+    mov cl, REG_RDX
+    xor rdx, rdx
+    mov r8d, FIX_TEXT
+    call emit_lea_rip
+    ; r8d = user_text_end
+    mov cl, REG_R8
+    mov edx, [linetab_end_off]
+    call emit_mov_reg_imm32
+    ; r9 = linetab*
+    mov cl, REG_R9
+    mov rdx, [off_linetab]
+    call emit_lea_rdata
+    mov rcx, r14
+    call emit_call_text_off     ; eax = 1-based line (or 0)
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r13, rax                ; jz_no_line
+    mov ecx, 32
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-32] = line_num
+
+    ; msg = msg + " at " + srcfile + ":" + itoa(line)
+    mov cl, REG_RCX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov rdx, [off_s_crash_at]
+    call emit_lea_rdata
+    mov rcx, RT_STRCAT
+    call emit_call_rt
     mov cl, REG_RCX
     mov dl, REG_RAX
     call emit_mov_reg_reg
+    mov cl, REG_RDX
+    mov rdx, [off_s_srcfile]
+    call emit_lea_rdata
+    mov rcx, RT_STRCAT
+    call emit_call_rt
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RDX
+    mov rdx, [off_s_crash_colon]
+    call emit_lea_rdata
+    mov rcx, RT_STRCAT
+    call emit_call_rt
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+
+    mov cl, REG_RCX
+    mov edx, 32
+    call emit_mov_reg_rbp
+    mov rcx, RT_ITOA
+    call emit_call_rt
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov rcx, RT_STRCAT
+    call emit_call_rt
+    mov ecx, 16
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+
+    mov rcx, r13
+    call patch_rel32_here
+
+    cmp dword [has_win], 0
+    je .cr_cli
+    mov cl, REG_RCX
+    mov edx, 16
+    call emit_mov_reg_rbp
     mov cl, REG_RDX
     mov rdx, [off_s_crash_title]
     call emit_lea_rdata
@@ -7780,8 +8036,8 @@ emit_runtime_code:
     jmp .cr_exit
 .cr_cli:
     mov cl, REG_RCX
-    mov dl, REG_RAX
-    call emit_mov_reg_reg
+    mov edx, 16
+    call emit_mov_reg_rbp
     mov rcx, RT_PRINT_STR
     call emit_call_rt
 .cr_exit:
@@ -8020,6 +8276,12 @@ emit_runtime_code:
     call emit_gfx_runtime
 .skip_rt_gfx:
 
+    ; Modal <dialog> Sub-Window Runtime (emitted ONLY when <dialog> is declared!)
+    cmp qword [dlg_count], 0
+    je .skip_rt_dlg
+    call emit_dlg_runtime
+.skip_rt_dlg:
+
     ; 64-Bit SSE2 Float & Math Runtime (Debray tree-shaken!)
     xor eax, eax
     mov rcx, RT_FTOA
@@ -8052,6 +8314,714 @@ emit_runtime_code:
     pop r12
     pop rbx
     ret
+
+; ----------------------------------------------------------------------------
+; emit_dlg_runtime() â€” Modal <dialog> sub-window runtime (tree-shaken!)
+; Emits RT_DLG_WNDPROC, RT_DLG_OPEN(idx, title, w, h), RT_DLG_CLOSE()
+; ----------------------------------------------------------------------------
+emit_dlg_runtime:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    lea rsi, [rt_s_dlg_cls]
+    call rdata_add_zstr
+    mov [off_s_dlg_cls], rax
+
+    ; === RT_DLG_WNDPROC(rcx=hwnd, edx=msg, r8=wp, r9=lp) ===
+    mov rcx, RT_DLG_WNDPROC
+    call set_rt_entry
+    mov ecx, 0x50
+    call emit_prologue
+    mov ecx, 8
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg       ; hwnd
+    mov ecx, 16
+    mov dl, REG_RDX
+    call emit_mov_rbp_reg       ; msg
+    mov ecx, 24
+    mov dl, REG_R8
+    call emit_mov_rbp_reg       ; wp
+    mov ecx, 32
+    mov dl, REG_R9
+    call emit_mov_rbp_reg       ; lp
+
+    ; WM_COMMAND (0x0111)
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov al, 0x3D
+    call emit_b
+    mov eax, 0x0111
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov rcx, RT_DISPATCH_CMD
+    call emit_call_rt
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    call emit_epilogue
+    mov rcx, r12
+    call patch_rel32_here
+
+    ; WM_NOTIFY (0x004E)
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov al, 0x3D
+    call emit_b
+    mov eax, 0x004E
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RCX
+    mov edx, 32
+    call emit_mov_reg_rbp
+    mov rcx, RT_DISPATCH_NOTIFY
+    call emit_call_rt
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    call emit_epilogue
+    mov rcx, r12
+    call patch_rel32_here
+
+    ; WM_CLOSE (0x0010)
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov al, 0x3D
+    call emit_b
+    mov eax, 0x0010
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, G_DLG_OPEN
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov rcx, IMP_DestroyWindow
+    call emit_call_iat
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    call emit_epilogue
+    mov rcx, r12
+    call patch_rel32_here
+
+    ; WM_DESTROY (0x0002)
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov al, 0x3D
+    call emit_b
+    mov eax, 0x0002
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, G_DLG_OPEN
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+    mov rcx, G_DLG_HWND
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    call emit_epilogue
+    mov rcx, r12
+    call patch_rel32_here
+
+    ; Default: DefWindowProcW
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov cl, REG_R8
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov cl, REG_R9
+    mov edx, 32
+    call emit_mov_reg_rbp
+    mov rcx, IMP_DefWindowProcW
+    call emit_call_iat
+    call emit_epilogue
+
+    ; === RT_DLG_OPEN(rcx=dlg_idx, rdx=title_utf8, r8=log_w, r9=log_h) ===
+    mov rcx, RT_DLG_OPEN
+    call set_rt_entry
+    mov ecx, 0x130
+    call emit_prologue
+    mov ecx, 8
+    mov dl, REG_RCX
+    call emit_mov_rbp_reg       ; [rbp-8]  = dlg_idx
+    mov ecx, 16
+    mov dl, REG_RDX
+    call emit_mov_rbp_reg       ; [rbp-16] = title_utf8
+    mov ecx, 24
+    mov dl, REG_R8
+    call emit_mov_rbp_reg       ; [rbp-24] = log_w
+    mov ecx, 32
+    mov dl, REG_R9
+    call emit_mov_rbp_reg       ; [rbp-32] = log_h
+
+    ; Register WamlDlgClass once (guarded by G_DLG_CLS_DONE)
+    mov cl, REG_RAX
+    mov rdx, G_DLG_CLS_DONE
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+
+    mov cl, REG_RAX
+    mov edx, 1
+    call emit_mov_reg_imm32
+    mov rcx, G_DLG_CLS_DONE
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+
+    ; Zero WNDCLASSEXW at [rbp-160..-81] (10 qwords)
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_RDI
+    mov edx, 160
+    call emit_lea_rbp
+    mov cl, REG_RCX
+    mov edx, 10
+    call emit_mov_reg_imm32
+    mov al, 0xF3
+    call emit_b
+    mov ax, 0xAB48              ; rep stosq
+    call emit_w
+
+    mov ecx, 160
+    mov edx, 80                 ; cbSize = 80
+    call emit_mov_rbp_d_imm
+    mov ecx, 156
+    mov edx, 3                  ; CS_HREDRAW | CS_VREDRAW
+    call emit_mov_rbp_d_imm
+    mov cl, REG_RAX
+    mov rdx, RT_DLG_WNDPROC
+    call emit_lea_rt
+    mov ecx, 152                ; lpfnWndProc
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov cl, REG_RAX
+    mov rdx, G_HINST
+    call emit_mov_reg_data
+    mov ecx, 136                ; hInstance
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov cl, REG_RCX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_RDX
+    mov edx, 32512
+    call emit_mov_reg_imm32
+    mov rcx, IMP_LoadCursorA
+    call emit_call_iat
+    mov ecx, 120                ; hCursor
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov cl, REG_RAX
+    mov rdx, 16                 ; COLOR_BTNFACE + 1
+    call emit_mov_reg_imm64
+    mov ecx, 112                ; hbrBackground
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov cl, REG_RCX
+    mov rdx, [off_s_dlg_cls]
+    call emit_lea_rdata
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov ecx, 96                 ; lpszClassName
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov cl, REG_RCX
+    mov edx, 160
+    call emit_lea_rbp
+    mov rcx, IMP_RegisterClassExW
+    call emit_call_iat
+    mov rcx, r12
+    call patch_rel32_here
+
+    ; Scale w, h via RT_SCALE_DPI -> RECT at [rbp-160]
+    mov ecx, 160
+    xor edx, edx
+    call emit_mov_rbp_d_imm
+    mov ecx, 156
+    xor edx, edx
+    call emit_mov_rbp_d_imm
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov rcx, RT_SCALE_DPI
+    call emit_call_rt
+    mov ecx, 152                ; rc.right
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov cl, REG_RCX
+    mov edx, 32
+    call emit_mov_reg_rbp
+    mov rcx, RT_SCALE_DPI
+    call emit_call_rt
+    mov ecx, 148                ; rc.bottom (note: overwrites dword at rbp-148)
+    ; Store 32-bit rc.right & rc.bottom cleanly:
+    mov cl, REG_RAX
+    mov edx, 152
+    call emit_mov_reg_rbp
+    ; rc.bottom = eax from second scale -> let's just scale cleanly into [rbp-40] and [rbp-48]!
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov rcx, RT_SCALE_DPI
+    call emit_call_rt
+    mov ecx, 40
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-40] = sw
+    mov cl, REG_RCX
+    mov edx, 32
+    call emit_mov_reg_rbp
+    mov rcx, RT_SCALE_DPI
+    call emit_call_rt
+    mov ecx, 48
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-48] = sh
+
+    ; Build RECT {0, 0, sw, sh} at [rbp-160]
+    mov ecx, 160
+    xor edx, edx
+    call emit_mov_rbp_q_imm
+    mov cl, REG_RAX
+    mov edx, 40
+    call emit_mov_reg_rbp
+    mov ax, 0x8589              ; mov [rbp-152], eax
+    call emit_w
+    mov eax, -152
+    call emit_d
+    mov cl, REG_RAX
+    mov edx, 48
+    call emit_mov_reg_rbp
+    mov ax, 0x8589              ; mov [rbp-148], eax
+    call emit_w
+    mov eax, -148
+    call emit_d
+
+    ; AdjustWindowRectEx(&rc, WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU = 0x00C80000, 0, 0)
+    mov cl, REG_RCX
+    mov edx, 160
+    call emit_lea_rbp
+    mov cl, REG_RDX
+    mov edx, 0x00C80000
+    call emit_mov_reg_imm32
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_AdjustWindowRectEx
+    call emit_call_iat
+
+    ; winW = rc.right - rc.left -> [rbp-40]; winH = rc.bottom - rc.top -> [rbp-48]
+    mov ax, 0x858B              ; mov eax, [rbp-152]
+    call emit_w
+    mov eax, -152
+    call emit_d
+    mov ax, 0x852B              ; sub eax, [rbp-160]
+    call emit_w
+    mov eax, -160
+    call emit_d
+    mov ecx, 40
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+
+    mov ax, 0x858B              ; mov eax, [rbp-148]
+    call emit_w
+    mov eax, -148
+    call emit_d
+    mov ax, 0x852B              ; sub eax, [rbp-156]
+    call emit_w
+    mov eax, -156
+    call emit_d
+    mov ecx, 48
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+
+    ; Center on screen: x = (SM_CXSCREEN - winW)/2, y = (SM_CYSCREEN - winH)/2
+    mov cl, REG_RCX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_GetSystemMetrics
+    call emit_call_iat
+    mov cl, REG_RCX
+    mov edx, 40
+    call emit_mov_reg_rbp
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xC829              ; sub rax, rcx
+    call emit_w
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xF8D1              ; sar rax, 1
+    call emit_w
+    mov ecx, 56
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-56] = x
+
+    mov cl, REG_RCX
+    mov edx, 1
+    call emit_mov_reg_imm32
+    mov rcx, IMP_GetSystemMetrics
+    call emit_call_iat
+    mov cl, REG_RCX
+    mov edx, 48
+    call emit_mov_reg_rbp
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xC829
+    call emit_w
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xF8D1
+    call emit_w
+    mov ecx, 64
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-64] = y
+
+    ; Disable owner window G_HWND (true modal)
+    mov cl, REG_RAX
+    mov rdx, G_HWND
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RDX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_EnableWindow
+    call emit_call_iat
+    mov rcx, r12
+    call patch_rel32_here
+
+    ; Convert class & title to UTF-16LE and call CreateWindowExW
+    mov cl, REG_RCX
+    mov rdx, [off_s_dlg_cls]
+    call emit_lea_rdata
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov ecx, 72
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-72] = wcls
+    mov cl, REG_RCX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg       ; r8 = wtitle
+    mov cl, REG_RCX
+    xor rdx, rdx                ; dwExStyle = 0
+    call emit_mov_reg_imm64
+    mov cl, REG_RDX
+    mov edx, 72
+    call emit_mov_reg_rbp       ; rdx = wcls
+    mov cl, REG_R9
+    mov edx, 0x10C80000         ; WS_VISIBLE | WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU
+    call emit_mov_reg_imm32
+    mov cl, REG_RAX
+    mov edx, 56
+    call emit_mov_reg_rbp
+    mov ecx, 0x20
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg
+    mov cl, REG_RAX
+    mov edx, 64
+    call emit_mov_reg_rbp
+    mov ecx, 0x28
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg
+    mov cl, REG_RAX
+    mov edx, 40
+    call emit_mov_reg_rbp
+    mov ecx, 0x30
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg
+    mov cl, REG_RAX
+    mov edx, 48
+    call emit_mov_reg_rbp
+    mov ecx, 0x38
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg
+    mov cl, REG_RAX
+    mov rdx, G_HWND
+    call emit_mov_reg_data
+    mov ecx, 0x40               ; hWndParent = G_HWND
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg
+    mov ecx, 0x48
+    xor edx, edx
+    call emit_mov_rsp_imm32
+    mov cl, REG_RAX
+    mov rdx, G_HINST
+    call emit_mov_reg_data
+    mov ecx, 0x50
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg
+    mov ecx, 0x58
+    xor edx, edx
+    call emit_mov_rsp_imm32
+    mov rcx, IMP_CreateWindowExW
+    call emit_call_iat
+
+    mov rcx, G_DLG_HWND
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+    mov rcx, G_CUR_PARENT
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+    mov cl, REG_RAX
+    mov edx, 1
+    call emit_mov_reg_imm32
+    mov rcx, G_DLG_OPEN
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+
+    ; Populate dialog's child controls & init ops
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov rcx, RT_DLG_CREATE_CTRLS
+    call emit_call_rt
+
+    ; Restore G_CUR_PARENT = G_HWND
+    mov cl, REG_RAX
+    mov rdx, G_HWND
+    call emit_mov_reg_data
+    mov rcx, G_CUR_PARENT
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+
+    ; ShowWindow & UpdateWindow
+    mov cl, REG_RCX
+    mov rdx, G_DLG_HWND
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    mov edx, 5
+    call emit_mov_reg_imm32
+    mov rcx, IMP_ShowWindow
+    call emit_call_iat
+    mov cl, REG_RCX
+    mov rdx, G_DLG_HWND
+    call emit_mov_reg_data
+    mov rcx, IMP_UpdateWindow
+    call emit_call_iat
+
+    ; Nested Win32 modal message loop (with IsDialogMessageW for Tab/Enter/Esc!)
+    mov r12, [text_len]         ; loop_top
+    mov cl, REG_RAX
+    mov rdx, G_DLG_OPEN
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r13, rax                ; exit_loop
+
+    mov cl, REG_RCX
+    mov edx, 160                ; &msg (48 bytes at rbp-160)
+    call emit_lea_rbp
+    mov cl, REG_RDX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_GetMessageW
+    call emit_call_iat
+    mov ax, 0xC085
+    call emit_w
+    mov cl, CC_G
+    call emit_jcc_placeholder
+    push rax
+    ; Re-post WM_QUIT to outer loop and exit modal loop
+    mov cl, REG_RCX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_PostQuitMessage
+    call emit_call_iat
+    call emit_jmp_placeholder
+    mov r14, rax                ; quit_exit
+    pop rcx
+    call patch_rel32_here
+
+    ; Check G_DLG_OPEN again (in case WM_NULL woke us after dlg.close())
+    mov cl, REG_RAX
+    mov rdx, G_DLG_OPEN
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r15, rax                ; close_exit
+
+    ; IsDialogMessageW(G_DLG_HWND, &msg)
+    mov cl, REG_RCX
+    mov rdx, G_DLG_HWND
+    call emit_mov_reg_data
+    mov cl, REG_RDX
+    mov edx, 160
+    call emit_lea_rbp
+    mov rcx, IMP_IsDialogMessageW
+    call emit_call_iat
+    mov ax, 0xC085
+    call emit_w
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    push rax
+    mov rcx, r12
+    call emit_jmp_to
+    pop rcx
+    call patch_rel32_here
+
+    mov cl, REG_RCX
+    mov edx, 160
+    call emit_lea_rbp
+    mov rcx, IMP_TranslateMessage
+    call emit_call_iat
+    mov cl, REG_RCX
+    mov edx, 160
+    call emit_lea_rbp
+    mov rcx, IMP_DispatchMessageW
+    call emit_call_iat
+    mov rcx, r12
+    call emit_jmp_to
+
+    mov rcx, r15
+    call patch_rel32_here
+    mov rcx, r14
+    call patch_rel32_here
+    mov rcx, r13
+    call patch_rel32_here
+
+    ; Re-enable & focus owner window G_HWND
+    mov cl, REG_RAX
+    mov rdx, G_HWND
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RDX
+    mov edx, 1
+    call emit_mov_reg_imm32
+    mov rcx, IMP_EnableWindow
+    call emit_call_iat
+    mov cl, REG_RCX
+    mov rdx, G_HWND
+    call emit_mov_reg_data
+    mov rcx, IMP_SetForegroundWindow
+    call emit_call_iat
+    mov rcx, r12
+    call patch_rel32_here
+    call emit_epilogue
+
+    ; === RT_DLG_CLOSE() ===
+    mov rcx, RT_DLG_CLOSE
+    call set_rt_entry
+    mov ecx, 0x30
+    call emit_prologue
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, G_DLG_OPEN
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+    mov cl, REG_RAX
+    mov rdx, G_DLG_HWND
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov rcx, IMP_DestroyWindow
+    call emit_call_iat
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, G_DLG_HWND
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+    mov rcx, r12
+    call patch_rel32_here
+    ; Wake nested modal loop immediately via PostMessageW(G_HWND, 0, 0, 0)
+    mov cl, REG_RAX
+    mov rdx, G_HWND
+    call emit_mov_reg_data
+    call emit_test_rax_rax
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RCX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RDX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_PostMessageW
+    call emit_call_iat
+    mov rcx, r12
+    call patch_rel32_here
+    call emit_epilogue
+
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+rt_s_dlg_cls     db 'WamlDlgClass', 0
 
 ; ----------------------------------------------------------------------------
 ; emit_anchor_layout_runtime(): RT_ON_RESIZE_LAYOUT(rcx = physW, rdx = physH)
@@ -8323,6 +9293,7 @@ emit_anchor_layout_runtime:
     pop rbx
     ret
 
+
 include 'map_runtime.inc'
 include 'db_runtime.inc'
 include 'str_runtime.inc'
@@ -8376,5 +9347,7 @@ rt_s_folder_title db 'Select Folder', 0
 rt_s_runas       db 'runas', 0
 rt_s_daemon_cls  db 'WamlDaemonClass', 0
 rt_s_svc_default db 'WamlService', 0
-rt_s_crash_pre   db 'waml runtime fault intercepted - Windows exception code: ', 0
+rt_s_crash_pre   db 'waml crash: exception 0x', 0
+rt_s_crash_at    db ' at ', 0
+rt_s_crash_colon db ':', 0
 rt_s_crash_title db 'waml Runtime Crash Report', 0
