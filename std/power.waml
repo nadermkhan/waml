@@ -1,0 +1,25 @@
+// Waml Standard Library: std/power.waml
+// Windows sleep-prevention & display keep-awake helpers (SetThreadExecutionState)
+// Usage: import "std/power.waml" as power;
+
+extern "kernel32.dll" function _pwr_exec_state(flags: int): int as "SetThreadExecutionState";
+
+// Prevent system sleep (and optionally display sleep) until allowSleep() is called.
+// ES_CONTINUOUS = 0x80000000 (-2147483648), ES_SYSTEM_REQUIRED = 1, ES_DISPLAY_REQUIRED = 2
+function keepAwake(keepDisplayOn: bool): bool {
+    let flags: int = -2147483647; // ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+    if (keepDisplayOn) {
+        flags = -2147483645; // ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+    }
+    return _pwr_exec_state(flags) != 0;
+}
+
+// Restore normal Windows idle/sleep timers
+function allowSleep(): bool {
+    return _pwr_exec_state(-2147483648) != 0; // ES_CONTINUOUS
+}
+
+// Pulse display activity timer once (useful inside long-running loops)
+function pokeDisplay(): bool {
+    return _pwr_exec_state(3) != 0; // ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+}

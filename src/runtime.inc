@@ -8557,6 +8557,9 @@ emit_runtime_code:
     ; Extended Tier 1 & Tier 2 UI Runtime (per-routine Debray tree-shaken!)
     call emit_ui_ext_runtime
 
+    ; Layer 1 Standard Library Extensions: crypto.*, reg.*, sys.*, time.*, path.* (Debray tree-shaken!)
+    call emit_stdlib_ext_runtime
+
     pop r15
     pop r14
     pop r13
@@ -9554,6 +9557,7 @@ include 'os_runtime.inc'
 include 'gfx_runtime.inc'
 include 'float_runtime.inc'
 include 'ui_ext_runtime.inc'
+include 'stdlib_ext_runtime.inc'
 
 ; Runtime constant strings
 rt_s_wndclass    db 'WamlWndClass', 0

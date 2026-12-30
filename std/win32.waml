@@ -1,0 +1,64 @@
+// Waml Standard Library: std/win32.waml
+// Safe, pre-wrapped Win32 desktop & process helpers (Parnas 1972 / Furr & Foster 2005)
+// Usage: import "std/win32.waml" as win;
+
+extern "kernel32.dll" function _w32_pid(): int as "GetCurrentProcessId";
+extern "user32.dll" function _w32_fg(): int as "GetForegroundWindow";
+extern "user32.dll" function _w32_set_fg(hwnd: int): int as "SetForegroundWindow";
+extern "user32.dll" function _w32_flash(hwnd: int, invert: int): int as "FlashWindow";
+extern "user32.dll" function _w32_lock(): int as "LockWorkStation";
+extern "user32.dll" function _w32_key_state(vk: int): int as "GetAsyncKeyState";
+extern "user32.dll" function _w32_show_cursor(show: int): int as "ShowCursor";
+extern "user32.dll" function _w32_find_win(cls: int, title: string): int as "FindWindowA";
+extern "user32.dll" function _w32_set_pos(hwnd: int, after: int, x: int, y: int, w: int, h: int, flags: int): int as "SetWindowPos";
+extern "user32.dll" function _w32_metrics(idx: int): int as "GetSystemMetrics";
+
+function pid(): int {
+    return _w32_pid();
+}
+
+function foregroundWindow(): int {
+    return _w32_fg();
+}
+
+function focusWindow(hwnd: int): bool {
+    return _w32_set_fg(hwnd) != 0;
+}
+
+function flashWindow(hwnd: int): bool {
+    return _w32_flash(hwnd, 1) != 0;
+}
+
+function lockWorkstation(): bool {
+    return _w32_lock() != 0;
+}
+
+function isKeyDown(vk: int): bool {
+    return (_w32_key_state(vk) & 32768) != 0;
+}
+
+function showCursor(visible: bool): int {
+    if (visible) {
+        return _w32_show_cursor(1);
+    }
+    return _w32_show_cursor(0);
+}
+
+function findWindowByTitle(title: string): int {
+    return _w32_find_win(0, title);
+}
+
+// Pin or unpin any HWND as always-on-top (HWND_TOPMOST = -1, HWND_NOTOPMOST = -2)
+function setAlwaysOnTop(hwnd: int, enabled: bool): bool {
+    let insertAfter: int = -2;
+    if (enabled) {
+        insertAfter = -1;
+    }
+    // SWP_NOMOVE (2) | SWP_NOSIZE (1) = 3
+    return _w32_set_pos(hwnd, insertAfter, 0, 0, 0, 0, 3) != 0;
+}
+
+function monitorCount(): int {
+    // SM_CMONITORS = 80
+    return _w32_metrics(80);
+}

@@ -1297,6 +1297,72 @@ off_s_cls_split     dq 0
 off_s_msftedit      dq 0
 off_s_comctl32      dq 0
 off_s_taskdialog    dq 0
+off_s_stx_bcrypt    dq 0
+off_s_stx_bopen     dq 0
+off_s_stx_bcreate   dq 0
+off_s_stx_bhash     dq 0
+off_s_stx_bfinish   dq 0
+off_s_stx_bdest     dq 0
+off_s_stx_bclose    dq 0
+off_s_stx_brand     dq 0
+off_s_stx_sha256    dq 0
+off_s_stx_crypt32   dq 0
+off_s_stx_cprot     dq 0
+off_s_stx_cunprot   dq 0
+off_s_stx_advapi32  dq 0
+off_s_stx_ropen     dq 0
+off_s_stx_rcreate   dq 0
+off_s_stx_rquery    dq 0
+off_s_stx_rset      dq 0
+off_s_stx_rdelv     dq 0
+off_s_stx_rdelk     dq 0
+off_s_stx_rclose    dq 0
+off_s_stx_kernel32  dq 0
+off_s_stx_gsysinfo  dq 0
+off_s_stx_gmemstat  dq 0
+off_s_stx_gcomp     dq 0
+off_s_stx_guser     dq 0
+off_s_stx_gtemp     dq 0
+off_s_stx_shell32   dq 0
+off_s_stx_shfold    dq 0
+off_s_stx_gltime    dq 0
+off_s_stx_gft       dq 0
+off_s_stx_dl_sfx    dq 0
+exe_dir_buf         rb 512
+imp_alias_count     dq 0
+ns_alias_count      dq 0
+imp_alias_table     rb IALIAS_CAP * IALIAS_SIZE
+ns_alias_table      rb NSALIAS_CAP * NSALIAS_SIZE
+es6_tmp_names_ptr   rq 32
+es6_tmp_names_len   rq 32
+es6_tmp_orig_ptr    rq 32
+es6_tmp_orig_len    rq 32
+es6_tmp_offs        rd 32
+es6_tmp_cnt         dd 0
+es6_mod_seq         dd 0
+                    dd 0
+es6_mod_ns_pool     rb 512
+
+; Embedded pure-Waml standard library modules (Parnas 1972 modularity + single-binary waml.exe!)
+emb_std_win32:
+    file '..\std\win32.waml'
+    db 0
+emb_std_win32_len = $ - emb_std_win32 - 1
+
+emb_std_audio:
+    file '..\std\audio.waml'
+    db 0
+emb_std_audio_len = $ - emb_std_audio - 1
+
+emb_std_power:
+    file '..\std\power.waml'
+    db 0
+emb_std_power_len = $ - emb_std_power - 1
+
+emb_std_net:
+    file '..\std\net.waml'
+    db 0
+emb_std_net_len = $ - emb_std_net - 1
 hp_val_src_off      dd 0
 hp_open_off         dd 0
 hp_win_open_off     dd 0
@@ -1615,4 +1681,5 @@ import kernel32,\
        WriteFile,       'WriteFile',\
        CloseHandle,     'CloseHandle',\
        VirtualAlloc,    'VirtualAlloc',\
-       GetSystemTimeAsFileTime, 'GetSystemTimeAsFileTime'
+       GetSystemTimeAsFileTime, 'GetSystemTimeAsFileTime',\
+       GetModuleFileNameA, 'GetModuleFileNameA'

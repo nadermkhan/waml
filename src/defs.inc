@@ -31,7 +31,23 @@ DLG_CAP         = 16            ; max 16 modal <dialog> sub-windows
 DLG_SIZE        = 64            ; 64 bytes per <dialog> descriptor
 BIND_CAP        = 64            ; max 64 reactive {{...}} UI bindings
 BIND_SIZE       = 48            ; 48 bytes per reactive binding descriptor
+IALIAS_CAP      = 128           ; max 128 ES6 named import aliases (`import { a [as b] } from ...`)
+IALIAS_SIZE     = 48            ; 48 bytes per named import alias
+NSALIAS_CAP     = 32            ; max 32 ES6 namespace aliases (`import * as c from std.crypto`)
+NSALIAS_SIZE    = 32            ; 32 bytes per namespace alias
 RT_MAX          = 256           ; 256 runtime entry points
+
+IALIAS.local_ptr = 0            ; dq
+IALIAS.local_len = 8            ; dq
+IALIAS.orig_ptr  = 16           ; dq
+IALIAS.orig_len  = 24           ; dq
+IALIAS.ns_ptr    = 32           ; dq
+IALIAS.ns_len    = 40           ; dq
+
+NSALIAS.alias_ptr  = 0          ; dq
+NSALIAS.alias_len  = 8          ; dq
+NSALIAS.target_ptr = 16         ; dq
+NSALIAS.target_len = 24         ; dq
 
 ; Token structure (40 bytes -> exact source span tracking!)
 TOK_SIZE        = 40
@@ -805,6 +821,23 @@ RT_SPLIT_WNDPROC         = 213
 RT_TASK_DIALOG           = 214
 RT_NUM_BUDDY_INIT        = 215
 RT_UI_EXT_INIT           = 216
+RT_CRYPTO_HASH           = 217
+RT_CRYPTO_RANDHEX        = 218
+RT_CRYPTO_PROTECT        = 219
+RT_CRYPTO_UNPROTECT      = 220
+RT_REG_GET_STR           = 221
+RT_REG_SET_STR           = 222
+RT_REG_GET_INT           = 223
+RT_REG_SET_INT           = 224
+RT_REG_DEL               = 225
+RT_SYS_INFO              = 226
+RT_SYS_NAME              = 227
+RT_SYS_KNOWN_FOLDER      = 228
+RT_TIME_UNIX             = 229
+RT_TIME_ISO              = 230
+RT_TIME_PART             = 231
+RT_PATH_JOIN             = 232
+RT_PATH_PART             = 233
 
 ; Target .data fixed layout
 G_HINST                  = 0

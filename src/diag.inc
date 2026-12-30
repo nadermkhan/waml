@@ -2553,7 +2553,7 @@ sugg_list_types:
     db 'text',0,'password',0,'checkbox',0,'radio',0,'range',0,'date',0,'button',0,'number',0,0
 
 sugg_list_objs:
-    db 'console',0,'window',0,'document',0,'Math',0,'Date',0,'mem',0,'ffi',0,'uac',0,'daemon',0,'db',0,'event',0,'json',0,'http',0,'task',0,'arena',0,'env',0,'fs',0,'clipboard',0,'process',0,0
+    db 'console',0,'window',0,'document',0,'Math',0,'Date',0,'mem',0,'ffi',0,'uac',0,'daemon',0,'db',0,'event',0,'json',0,'http',0,'task',0,'arena',0,'env',0,'fs',0,'clipboard',0,'process',0,'crypto',0,'reg',0,'sys',0,'time',0,'path',0,0
 
 sugg_list_builtins:
     db 'alert',0,'info',0,'warn',0,'error',0,'confirm',0,'confirmCancel',0,'askYesNoCancel',0
@@ -2579,6 +2579,9 @@ sugg_list_members:
     db 'args',0,'exists',0,'isDir',0,'mkdir',0,'listDir',0,'read',0,'write',0,'exitCode',0
     db 'fillRect',0,'drawRect',0,'drawLine',0,'fillCircle',0,'drawText',0,'drawImage',0,'src',0
     db 'addColumn',0,'addRow',0,'setCell',0,'getCell',0,'rowCount',0,'addChild',0,'expand',0,'indeterminate',0,'append',0
+    db 'sha256',0,'hmacSha256',0,'randomHex',0,'protect',0,'unprotect',0
+    db 'setStr',0,'setInt',0,'cpuCount',0,'ramTotalMB',0,'ramFreeMB',0,'screenWidth',0,'screenHeight',0,'uptimeMs',0,'userName',0,'computerName',0,'knownFolder',0
+    db 'unix',0,'nowMs',0,'iso',0,'year',0,'month',0,'day',0,'hour',0,'minute',0,'second',0,'dir',0,'base',0,'ext',0
     db 'getFloat',0,'sqrt',0,'abs',0,'floor',0,'ceil',0,'round',0,'sin',0,'cos',0
     db 'title',0,'log',0,'random',0,'now',0,0
 

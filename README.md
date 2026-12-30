@@ -71,7 +71,7 @@ To check a file without building it:
 
 - **Native UI:** 32 HTML-aligned Win32 controls (including `<h1>`–`<h3>`, multi-column `<table>`, declarative `<tab>` panels, `<toolbar>`, `<richedit>`, `<scrollview>`, `<splitter>`, `<commandlink>`, `<splitbutton>`, `<radiogroup>`, `<input type="number">`, `taskDialog`), menus, dialogs, dark mode, a canvas and images.
 - **A typed language:** structs, arrays, maps, null safety, `defer` and modules.
-- **Batteries included:** JSON, HTTP, SQLite, files, clipboard, processes, threads and calls into other DLLs.
+- **Batteries included (single binary, zero external headers):** JSON, HTTP, SQLite, files, clipboard, processes, threads, `crypto.*` (SHA-256/HMAC/CSPRNG/DPAPI), `reg.*`, `sys.*`, `time.*`, `path.*`, embedded `std.*` modules (`import { sha256 } from std.crypto;`, `import * as win from std.win32;`), and calls into any DLL.
 - **More than windows:** console tools, background daemons and Windows services.
 - **Helpful errors:** clear compiler messages, crash reports with line numbers, and a VS Code extension.
 

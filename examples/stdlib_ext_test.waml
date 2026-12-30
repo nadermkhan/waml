@@ -1,0 +1,81 @@
+<console />
+<script>
+// Layer 1 (crypto, reg, sys, time, path) + Layer 2 (std/*.waml) E2E Suite
+import "std/win32.waml" as win;
+import "std/power.waml" as power;
+import "std/audio.waml" as audio;
+import "std/net.waml" as net;
+
+let passed: int = 0;
+let failed: int = 0;
+
+function check(ok: bool, name: string) {
+    if (ok) {
+        passed = passed + 1;
+        console.log("[PASS] " + name);
+    } else {
+        failed = failed + 1;
+        console.log("[FAIL] " + name);
+    }
+}
+
+// 1. crypto.* (CNG bcrypt.dll + DPAPI crypt32.dll)
+let h1: string = crypto.sha256("hello");
+check(h1 == "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824", "crypto.sha256('hello') matches FIPS 180-4 vector");
+let h0: string = crypto.sha256("");
+check(h0 == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "crypto.sha256('') matches empty vector");
+let hm: string = crypto.hmacSha256("key", "The quick brown fox jumps over the lazy dog");
+check(hm == "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8", "crypto.hmacSha256 matches RFC 4231 test vector");
+let r1: string = crypto.randomHex(16);
+let r2: string = crypto.randomHex(16);
+check(len(r1) == 32 && len(r2) == 32 && r1 != r2, "crypto.randomHex(16) yields 32 distinct CSPRNG hex chars");
+let secret: string = "waml-dpapi-token-2026";
+let enc: string = crypto.protect(secret);
+let dec: string = crypto.unprotect(enc);
+check(len(enc) > 32 && enc != secret && dec == secret, "crypto.protect + crypto.unprotect DPAPI roundtrip");
+
+// 2. reg.* (Windows Registry Unicode *W under HKCU)
+let rkey: string = "HKCU\\Software\\WamlE2ETest";
+check(reg.setStr(rkey, "greeting", "hello-waml"), "reg.setStr writes HKCU REG_SZ");
+check(reg.getStr(rkey, "greeting") == "hello-waml", "reg.getStr reads back exact string");
+check(reg.setInt(rkey, "port", 8080), "reg.setInt writes HKCU REG_DWORD");
+check(reg.getInt(rkey, "port") == 8080, "reg.getInt reads back 8080");
+check(reg.del(rkey, "greeting") && reg.del(rkey, "port"), "reg.del deletes registry values");
+check(reg.del(rkey, ""), "reg.del(key, '') removes test subkey");
+check(reg.getStr(rkey, "greeting") == "", "reg.getStr returns empty after delete");
+
+// 3. sys.* (System info & Windows Known Folders)
+check(sys.cpuCount() >= 1 && sys.ramTotalMB() >= 512 && sys.ramFreeMB() >= 1, "sys.cpuCount/ramTotalMB/ramFreeMB valid");
+check(sys.screenWidth() >= 640 && sys.screenHeight() >= 480 && sys.uptimeMs() > 0, "sys.screenWidth/screenHeight/uptimeMs valid");
+check(len(sys.userName()) > 0 && len(sys.computerName()) > 0, "sys.userName & sys.computerName non-empty");
+check(fs.isDir(sys.knownFolder("temp")) && fs.isDir(sys.knownFolder("appdata")), "sys.knownFolder('temp'/'appdata') exist");
+check(sys.knownFolder("downloads").endsWith("\\Downloads"), "sys.knownFolder('downloads') resolves cleanly");
+
+// 4. time.* (Unix epoch, ISO-8601, local calendar parts)
+check(time.unix() > 1700000000 && time.nowMs() > 1700000000000, "time.unix & time.nowMs valid epoch values");
+let iso: string = time.iso();
+check(len(iso) == 19 && iso.contains("T"), "time.iso() format YYYY-MM-DDTHH:MM:SS (" + iso + ")");
+check(time.year() >= 2024 && time.month() >= 1 && time.month() <= 12 && time.day() >= 1 && time.day() <= 31, "time.year/month/day valid");
+check(time.hour() >= 0 && time.hour() <= 23 && time.minute() >= 0 && time.second() >= 0, "time.hour/minute/second valid");
+time.sleep(5);
+
+// 5. path.* (Windows path manipulation)
+check(path.join("C:\\Users\\Dev\\", "\\app\\main.waml") == "C:\\Users\\Dev\\app\\main.waml", "path.join normalizes separator");
+check(path.dir("C:\\Users\\Dev\\main.waml") == "C:\\Users\\Dev", "path.dir extracts parent folder");
+check(path.base("C:\\Users\\Dev\\main.waml") == "main.waml", "path.base extracts file name");
+check(path.ext("C:\\Users\\Dev\\main.waml") == ".waml", "path.ext extracts .waml");
+check(path.ext("C:\\folder.v2\\README") == "", "path.ext ignores dots in parent directory");
+
+// 6. Layer 2: Auto-resolved std/*.waml modules
+check(win.pid() > 0 && win.monitorCount() >= 1, "std/win32.waml: win.pid & win.monitorCount");
+check(power.keepAwake(false) && power.allowSleep(), "std/power.waml: power.keepAwake & power.allowSleep");
+audio.stop();
+check(net.urlEncode("a b&c=1") == "a%20b%26c%3D1", "std/net.waml: net.urlEncode");
+check(net.urlDecode("a%20b%26c%3D1") == "a b&c=1", "std/net.waml: net.urlDecode");
+check(net.extractHost("https://api.example.com:8443/v1/users") == "api.example.com", "std/net.waml: net.extractHost");
+
+console.log("=== Waml Stdlib Layer 1 & 2 Test Summary: " + passed + " passed, " + failed + " failed ===");
+if (failed > 0) {
+    exit(1);
+}
+</script>

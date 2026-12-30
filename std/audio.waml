@@ -1,0 +1,42 @@
+// Waml Standard Library: std/audio.waml
+// Pre-wrapped Windows audio, WAV playback, and system alert sound helpers
+// Usage: import "std/audio.waml" as audio;
+
+extern "winmm.dll" function _aud_play(path: string, hmod: int, flags: int): int as "PlaySoundA";
+extern "winmm.dll" function _aud_stop(path: int, hmod: int, flags: int): int as "PlaySoundA";
+extern "kernel32.dll" function _aud_beep(freq: int, durMs: int): int as "Beep";
+extern "user32.dll" function _aud_msg_beep(uType: int): int as "MessageBeep";
+
+// Play a local .wav file synchronously (waits until playback completes)
+function playWav(path: string): bool {
+    // SND_FILENAME (0x20000) | SND_SYNC (0x0) = 131072
+    return _aud_play(path, 0, 131072) != 0;
+}
+
+// Play a local .wav file asynchronously in the background
+function playWavAsync(path: string): bool {
+    // SND_FILENAME (0x20000) | SND_ASYNC (0x1) = 131073
+    return _aud_play(path, 0, 131073) != 0;
+}
+
+// Stop any currently playing async sound
+function stop(): bool {
+    return _aud_stop(0, 0, 0) != 0;
+}
+
+// Play a clean sine-wave tone at freqHz (37..32767) for durationMs
+function tone(freqHz: int, durationMs: int): bool {
+    return _aud_beep(freqHz, durationMs) != 0;
+}
+
+function okSound(): bool {
+    return _aud_msg_beep(64) != 0; // MB_ICONASTERISK
+}
+
+function warnSound(): bool {
+    return _aud_msg_beep(48) != 0; // MB_ICONEXCLAMATION
+}
+
+function errorSound(): bool {
+    return _aud_msg_beep(16) != 0; // MB_ICONHAND
+}

@@ -1,0 +1,49 @@
+// Waml Standard Library: std/net.waml
+// Pure-Waml URL encoding, decoding, and query string utilities
+// Usage: import "std/net.waml" as net;
+
+function urlEncode(s: string): string {
+    let out: string = s.replace("%", "%25");
+    out = out.replace(" ", "%20");
+    out = out.replace("&", "%26");
+    out = out.replace("=", "%3D");
+    out = out.replace("?", "%3F");
+    out = out.replace("#", "%23");
+    out = out.replace("+", "%2B");
+    out = out.replace("/", "%2F");
+    return out;
+}
+
+function urlDecode(s: string): string {
+    let out: string = s.replace("+", " ");
+    out = out.replace("%20", " ");
+    out = out.replace("%26", "&");
+    out = out.replace("%3D", "=");
+    out = out.replace("%3F", "?");
+    out = out.replace("%23", "#");
+    out = out.replace("%2B", "+");
+    out = out.replace("%2F", "/");
+    out = out.replace("%25", "%");
+    return out;
+}
+
+function queryParam(key: string, val: string): string {
+    return urlEncode(key) + "=" + urlEncode(val);
+}
+
+function extractHost(url: string): string {
+    let work: string = url;
+    let p: int = work.indexOf("://");
+    if (p >= 0) {
+        work = work.slice(p + 3);
+    }
+    let sl: int = work.indexOf("/");
+    if (sl >= 0) {
+        work = work.slice(0, sl);
+    }
+    let col: int = work.indexOf(":");
+    if (col >= 0) {
+        work = work.slice(0, col);
+    }
+    return work;
+}

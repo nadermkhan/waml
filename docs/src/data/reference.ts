@@ -181,6 +181,20 @@ export const API_NAMESPACES: ApiNamespace[] = [
     ],
   },
   {
+    id: 'crypto-reg-sys',
+    name: 'crypto.*, reg.*, sys.*, time.*, path.* & std/',
+    header: 'Pre-wrapped Windows crypto, registry, system info, time, paths, and std/ modules',
+    summary: 'Safe, tree-shaken wrappers over Windows CNG, DPAPI, Registry, Known Folders, and system clocks — plus auto-resolved std/*.waml modules.',
+    symbols: [
+      { name: 'crypto.sha256() / hmacSha256()', signature: 'crypto.sha256(s: string): string / crypto.hmacSha256(key: string, data: string): string', returns: 'string', summary: '64-character hex SHA-256 and HMAC-SHA256 via Windows CNG (bcrypt.dll).' },
+      { name: 'crypto.randomHex() / protect() / unprotect()', signature: 'crypto.randomHex(bytes: int): string / crypto.protect(s: string): string / crypto.unprotect(hex: string): string', returns: 'string', summary: 'CSPRNG hex tokens and per-user Windows DPAPI secret encryption (crypt32.dll).' },
+      { name: 'reg.getStr/setStr/getInt/setInt/del()', signature: 'reg.getStr(key: string, name: string): string / reg.setStr(key, name, val): bool', returns: 'string / int / bool', summary: 'Unicode Windows Registry access (HKCU\\, HKLM\\, HKCR\\, HKU\\) with automatic handle cleanup.' },
+      { name: 'sys.* info & knownFolder()', signature: 'sys.cpuCount/ramTotalMB/ramFreeMB/screenWidth/screenHeight/uptimeMs/userName/computerName/knownFolder(name)', returns: 'int / string', summary: 'Hardware/session metrics and Windows folders ("desktop", "documents", "downloads", "appdata", "localappdata", "temp", "profile", "programdata").' },
+      { name: 'time.* & path.*', signature: 'time.unix/nowMs/iso/year/month/day/hour/minute/second/sleep(ms) · path.join/dir/base/ext', returns: 'int / string', summary: 'UTC Unix timestamps, local ISO-8601 strings, and clean Windows path helpers.' },
+      { name: 'std.* ES6 imports (embedded in waml.exe)', signature: 'import { sha256, hmacSha256 as hmac } from std.crypto; · import * as net from std.net;', returns: 'module', summary: 'Zero external header files — all std.* modules (std.crypto, std.reg, std.sys, std.time, std.path, std.fs, std.http, std.json, std.db, std.win32, std.audio, std.power, std.net) are bundled inside waml.exe with ES6 named/aliased/namespace imports.' },
+    ],
+  },
+  {
     id: 'task-arena',
     name: 'task.*, arena.*, mem.*',
     header: 'Background tasks and manual memory helpers',

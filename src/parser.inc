@@ -5017,6 +5017,7 @@ include 'json_http_parser.inc'
 include 'task_arena_parser.inc'
 include 'db_parser.inc'
 include 'os_gfx_parser.inc'
+include 'stdlib_ext_parser.inc'
 
 ; Namespaced Module Function Call: ns.fnName(args...)
 .chk_ns_call:
@@ -6617,9 +6618,17 @@ parse_stmt:
     call parse_extern_fn
     jmp .done
 
-; import "module.waml" [as ns]; (already loaded in Phase 1 before this script!)
+; import "module.waml" [as ns];
+; import { a, b as c } from std.crypto;  (or from "std/crypto" / "./mod.waml")
+; import * as ns from std.win32;
 .stmt_import:
     call advance_tok
+    call peek_type
+    cmp eax, TOK_LBRACE
+    je .si_es6_named
+    cmp eax, TOK_STAR
+    je .si_es6_star
+    ; Classic form: import "module.waml" [as ns];
     mov ecx, TOK_STR
     call expect_tok
     call peek_type
@@ -6628,6 +6637,59 @@ parse_stmt:
     call advance_tok
     mov ecx, TOK_IDENT
     call expect_tok
+    jmp .si_done
+.si_es6_named:
+    call advance_tok            ; consume '{'
+.si_n_lp:
+    call peek_type
+    cmp eax, TOK_RBRACE
+    je .si_n_rb
+    cmp eax, TOK_EOF
+    je .si_done
+    mov ecx, TOK_IDENT
+    call expect_tok
+    call peek_type
+    cmp eax, KW_AS
+    jne .si_n_cm
+    call advance_tok
+    mov ecx, TOK_IDENT
+    call expect_tok
+.si_n_cm:
+    call peek_type
+    cmp eax, TOK_COMMA
+    jne .si_n_lp
+    call advance_tok
+    jmp .si_n_lp
+.si_n_rb:
+    call advance_tok            ; consume '}'
+    jmp .si_es6_from
+.si_es6_star:
+    call advance_tok            ; consume '*'
+    mov ecx, KW_AS
+    call expect_tok
+    mov ecx, TOK_IDENT
+    call expect_tok
+.si_es6_from:
+    ; Consume `from` identifier
+    mov ecx, TOK_IDENT
+    call expect_tok
+    ; Module specifier: either TOK_STR ("std/crypto") or dotted IDENT (std.crypto)
+    call peek_type
+    cmp eax, TOK_STR
+    jne .si_from_bare
+    call advance_tok
+    jmp .si_done
+.si_from_bare:
+    mov ecx, TOK_IDENT
+    call expect_tok
+.si_fb_dot:
+    call peek_type
+    cmp eax, TOK_DOT
+    jne .si_done
+    call advance_tok
+    mov ecx, TOK_IDENT
+    call expect_tok
+    jmp .si_fb_dot
 .si_done:
     call skip_semi
     jmp .done
@@ -6876,6 +6938,16 @@ parse_stmt:
     ident_is r12, r13, js_clipboard
     jnz .fb_do_expr
     ident_is r12, r13, js_process
+    jnz .fb_do_expr
+    ident_is r12, r13, js_crypto
+    jnz .fb_do_expr
+    ident_is r12, r13, js_reg
+    jnz .fb_do_expr
+    ident_is r12, r13, js_sys
+    jnz .fb_do_expr
+    ident_is r12, r13, js_time
+    jnz .fb_do_expr
+    ident_is r12, r13, js_path
     jnz .fb_do_expr
     ; Namespaced module statement call (e.g. math.logIt(...))
     mov rsi, r12
@@ -11703,6 +11775,39 @@ js_addChild      db 'addChild', 0
 js_expand        db 'expand', 0
 js_indeterminate db 'indeterminate', 0
 js_append        db 'append', 0
+js_crypto        db 'crypto', 0
+js_sha256        db 'sha256', 0
+js_hmacSha256    db 'hmacSha256', 0
+js_randomHex     db 'randomHex', 0
+js_protect       db 'protect', 0
+js_unprotect     db 'unprotect', 0
+js_reg           db 'reg', 0
+js_setStr        db 'setStr', 0
+js_setInt        db 'setInt', 0
+js_sys           db 'sys', 0
+js_cpuCount      db 'cpuCount', 0
+js_ramTotalMB    db 'ramTotalMB', 0
+js_ramFreeMB     db 'ramFreeMB', 0
+js_screenWidth   db 'screenWidth', 0
+js_screenHeight  db 'screenHeight', 0
+js_uptimeMs      db 'uptimeMs', 0
+js_userName      db 'userName', 0
+js_computerName  db 'computerName', 0
+js_knownFolder   db 'knownFolder', 0
+js_time          db 'time', 0
+js_unix          db 'unix', 0
+js_nowMs         db 'nowMs', 0
+js_iso           db 'iso', 0
+js_year          db 'year', 0
+js_month         db 'month', 0
+js_day           db 'day', 0
+js_hour          db 'hour', 0
+js_minute        db 'minute', 0
+js_second        db 'second', 0
+js_path          db 'path', 0
+js_dir           db 'dir', 0
+js_base          db 'base', 0
+js_ext           db 'ext', 0
 
 ty_int           db 'int', 0
 ty_number        db 'number', 0

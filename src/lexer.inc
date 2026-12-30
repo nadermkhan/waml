@@ -833,6 +833,7 @@ lex_js_range:
     xor r10, r10
     mov r11d, 1
     call lex_push_tok
+    call expand_import_aliases
 
     pop r15
     pop r14

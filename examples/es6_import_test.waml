@@ -1,0 +1,39 @@
+<console />
+<script>
+// ES6+ Named & Namespace Imports from Embedded std.* Modules (Zero external header files!)
+import { sha256, hmacSha256 as hmac, randomHex } from std.crypto;
+import { pid, monitorCount } from std.win32;
+import { stop as stopAudio } from std.audio;
+import { keepAwake, allowSleep } from "std/power";
+import * as net from std.net;
+import * as p from std.path;
+import { iso, unix } from std.time;
+
+let passed: int = 0;
+let failed: int = 0;
+
+function check(ok: bool, name: string) {
+    if (ok) {
+        passed = passed + 1;
+        console.log("[PASS] " + name);
+    } else {
+        failed = failed + 1;
+        console.log("[FAIL] " + name);
+    }
+}
+
+check(sha256("hello") == "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824", "ES6 named import: sha256 from std.crypto");
+check(hmac("key", "The quick brown fox jumps over the lazy dog") == "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8", "ES6 aliased import: hmacSha256 as hmac from std.crypto");
+check(len(randomHex(8)) == 16, "ES6 named import: randomHex from std.crypto");
+check(pid() > 0 && monitorCount() >= 1, "ES6 named import from embedded std.win32");
+stopAudio();
+check(keepAwake(false) && allowSleep(), "ES6 named import from quoted \"std/power\"");
+check(net.extractHost("https://waml.dev:443/docs") == "waml.dev", "ES6 namespace import: import * as net from std.net");
+check(p.join("C:\\app\\", "bin\\run.exe") == "C:\\app\\bin\\run.exe", "ES6 namespace alias on builtin: import * as p from std.path");
+check(unix() > 1700000000 && len(iso()) == 19, "ES6 named import from std.time");
+
+console.log("=== Waml ES6 Embedded std.* Import Summary: " + passed + " passed, " + failed + " failed ===");
+if (failed > 0) {
+    exit(1);
+}
+</script>

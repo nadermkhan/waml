@@ -247,6 +247,49 @@ export const WAML_MODULES: Record<string, DocEntry[]> = {
   ],
   document: [
     { name: 'title', detail: 'document.title = string', doc: 'Alias for `window.title`.' }
+  ],
+  crypto: [
+    { name: 'sha256', detail: 'crypto.sha256(data: string): string', doc: 'Returns 64-char lowercase hex SHA-256 digest via Windows CNG (`bcrypt.dll`).' },
+    { name: 'hmacSha256', detail: 'crypto.hmacSha256(key: string, data: string): string', doc: 'Returns 64-char lowercase hex HMAC-SHA256 digest via Windows CNG.' },
+    { name: 'randomHex', detail: 'crypto.randomHex(bytes: int): string', doc: 'Cryptographically secure random hex string (`BCryptGenRandom`, 1..256 bytes).' },
+    { name: 'protect', detail: 'crypto.protect(plaintext: string): string', doc: 'Encrypts UTF-8 text for the current Windows user via DPAPI (`CryptProtectData`).' },
+    { name: 'unprotect', detail: 'crypto.unprotect(hexCipher: string): string', doc: 'Decrypts a hex DPAPI ciphertext produced by `crypto.protect()`.' }
+  ],
+  reg: [
+    { name: 'getStr', detail: 'reg.getStr(keyPath: string, name: string): string', doc: 'Reads a Unicode `REG_SZ` value from Windows Registry (`HKCU\\`, `HKLM\\`, `HKCR\\`, `HKU\\`).' },
+    { name: 'setStr', detail: 'reg.setStr(keyPath: string, name: string, val: string): bool', doc: 'Creates/writes a Unicode `REG_SZ` value in Windows Registry.' },
+    { name: 'getInt', detail: 'reg.getInt(keyPath: string, name: string): int', doc: 'Reads a `REG_DWORD`/`REG_QWORD` integer from Windows Registry.' },
+    { name: 'setInt', detail: 'reg.setInt(keyPath: string, name: string, val: int): bool', doc: 'Creates/writes a `REG_DWORD` integer in Windows Registry.' },
+    { name: 'del', detail: 'reg.del(keyPath: string, name?: string): bool', doc: 'Deletes a Registry value, or deletes the empty subkey when `name` is empty.' }
+  ],
+  sys: [
+    { name: 'cpuCount', detail: 'sys.cpuCount(): int', doc: 'Logical CPU processor count (`GetSystemInfo`).' },
+    { name: 'ramTotalMB', detail: 'sys.ramTotalMB(): int', doc: 'Total physical RAM in MB (`GlobalMemoryStatusEx`).' },
+    { name: 'ramFreeMB', detail: 'sys.ramFreeMB(): int', doc: 'Available physical RAM in MB (`GlobalMemoryStatusEx`).' },
+    { name: 'screenWidth', detail: 'sys.screenWidth(): int', doc: 'Primary monitor width in pixels.' },
+    { name: 'screenHeight', detail: 'sys.screenHeight(): int', doc: 'Primary monitor height in pixels.' },
+    { name: 'uptimeMs', detail: 'sys.uptimeMs(): int', doc: 'System uptime in milliseconds (`GetTickCount64`).' },
+    { name: 'userName', detail: 'sys.userName(): string', doc: 'Current Windows user account name (`GetUserNameW`).' },
+    { name: 'computerName', detail: 'sys.computerName(): string', doc: 'Windows machine hostname (`GetComputerNameW`).' },
+    { name: 'knownFolder', detail: 'sys.knownFolder(name: string): string', doc: 'Resolves `"desktop"`, `"documents"`, `"downloads"`, `"appdata"`, `"localappdata"`, `"temp"`, `"profile"`, or `"programdata"`.' }
+  ],
+  time: [
+    { name: 'unix', detail: 'time.unix(): int', doc: 'UTC Unix epoch timestamp in seconds.' },
+    { name: 'nowMs', detail: 'time.nowMs(): int', doc: 'UTC Unix epoch timestamp in milliseconds.' },
+    { name: 'iso', detail: 'time.iso(): string', doc: 'Local ISO-8601 timestamp (`YYYY-MM-DDTHH:MM:SS`).' },
+    { name: 'year', detail: 'time.year(): int', doc: 'Current local year.' },
+    { name: 'month', detail: 'time.month(): int', doc: 'Current local month (1..12).' },
+    { name: 'day', detail: 'time.day(): int', doc: 'Current local day of month (1..31).' },
+    { name: 'hour', detail: 'time.hour(): int', doc: 'Current local hour (0..23).' },
+    { name: 'minute', detail: 'time.minute(): int', doc: 'Current local minute (0..59).' },
+    { name: 'second', detail: 'time.second(): int', doc: 'Current local second (0..59).' },
+    { name: 'sleep', detail: 'time.sleep(ms: int): void', doc: 'Suspends current thread for `ms` milliseconds.' }
+  ],
+  path: [
+    { name: 'join', detail: 'path.join(a: string, b: string): string', doc: 'Joins two Windows path segments cleanly without duplicate separators.' },
+    { name: 'dir', detail: 'path.dir(p: string): string', doc: 'Returns the parent directory of `p`.' },
+    { name: 'base', detail: 'path.base(p: string): string', doc: 'Returns the filename component of `p`.' },
+    { name: 'ext', detail: 'path.ext(p: string): string', doc: 'Returns the file extension including `.` (or `""`).' }
   ]
 };
 

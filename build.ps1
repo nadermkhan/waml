@@ -355,6 +355,51 @@ if ($LASTEXITCODE -eq 0 -or $t4Diag -notmatch 'indeterminate is only valid' -or 
 }
 Write-Host "[PASS] Tier 4 attribute schema (E0207) rejects indeterminate/note/columns/split on <label>"
 
+# 13. Layer 1 (crypto, reg, sys, time, path) + Layer 2 (embedded std/* & ES6 imports) live E2E tests
+& .\build\stdlib_ext_test.exe
+if ($LASTEXITCODE -ne 0) {
+    throw "stdlib_ext_test.exe failed with exit code $LASTEXITCODE"
+}
+& .\build\es6_import_test.exe
+if ($LASTEXITCODE -ne 0) {
+    throw "es6_import_test.exe failed with exit code $LASTEXITCODE"
+}
+# True single-binary isolation proof: copy ONLY waml.exe (NO std/ folder!) into an empty %TEMP% dir and compile ES6 std.* imports!
+$isoDir = Join-Path $env:TEMP ("_waml_iso_" + [guid]::NewGuid().ToString("N").Substring(0,8))
+New-Item -ItemType Directory -Force -Path $isoDir | Out-Null
+try {
+    Copy-Item .\waml.exe (Join-Path $isoDir "waml.exe")
+    $isoSrc = Join-Path $isoDir "solo.waml"
+    $isoOut = Join-Path $isoDir "solo.exe"
+    Set-Content -Encoding UTF8 $isoSrc "<console />`n<script>`nimport { sha256 } from std.crypto;`nimport * as net from std.net;`nconsole.log(net.extractHost(`"https://waml.dev/docs`") + `":`" + sha256(`"hello`").slice(0, 8));`n</script>"
+    Push-Location $isoDir
+    & .\waml.exe --no-color --Werror solo.waml -o solo.exe
+    $isoRc = $LASTEXITCODE
+    $isoRunOut = if ($isoRc -eq 0) { (& .\solo.exe | Out-String).Trim() } else { '' }
+    Pop-Location
+    if ($isoRc -ne 0 -or $isoRunOut -ne 'waml.dev:2cf24dba') {
+        throw "Single-binary waml.exe (no std/ folder) failed: rc=$isoRc out='$isoRunOut'"
+    }
+    Write-Host "[PASS] Single-binary waml.exe isolation (zero external std/ files) verified ($isoRunOut)"
+} finally {
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $isoDir
+}
+
+# Negative ES6 import checks: duplicate binding collision (E0311) & typo suggestion (E0305)
+Set-Content -Encoding UTF8 _neg_es6_dup.waml "<console />`n<script>`nimport { sha256 } from std.crypto;`nimport { sha256 } from std.crypto;`nconsole.log(sha256(`"a`"));`n</script>"
+$dupDiag = & .\waml.exe --no-color --check _neg_es6_dup.waml 2>&1 | Out-String
+Remove-Item -ErrorAction SilentlyContinue _neg_es6_dup.waml
+if ($LASTEXITCODE -eq 0 -or $dupDiag -notmatch 'E0311') {
+    throw "Expected E0311 duplicate ES6 import binding error, got:`n$dupDiag"
+}
+Set-Content -Encoding UTF8 _neg_es6_typo.waml "<console />`n<script>`nimport { sha255 } from std.crypto;`nconsole.log(sha255(`"a`"));`n</script>"
+$typoDiag = & .\waml.exe --no-color --check _neg_es6_typo.waml 2>&1 | Out-String
+Remove-Item -ErrorAction SilentlyContinue _neg_es6_typo.waml
+if ($LASTEXITCODE -eq 0 -or $typoDiag -notmatch 'E0305' -or $typoDiag -notmatch "did you mean 'sha256'\?") {
+    throw "Expected E0305 + did you mean 'sha256'? for typo import, got:`n$typoDiag"
+}
+Write-Host "[PASS] ES6 import collision safety (E0311) & typo suggestion (E0305 -> sha256) verified"
+
 Remove-Item -ErrorAction SilentlyContinue _waml_tmp_test.txt, _waml_big_test.txt, _waml_*_test.txt, _waml_gui_12kb_ok.txt, _waml_lifecycle_e2e.txt, _waml_daemon_lifecycle_e2e.txt, _waml_events_accel_e2e.txt, _waml_task_layout_e2e.txt, _waml_dark_gfx_e2e.txt, _waml_tier3_dlg_state_e2e.txt, _waml_http_url.txt
 
 Write-Host "==> Build & full verification succeeded!" -ForegroundColor Green

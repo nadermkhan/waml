@@ -158,6 +158,47 @@ See [examples/os_tls_test.waml](../examples/os_tls_test.waml).
 
 ---
 
+## 5b. Pre-Wrapped Builtin Modules (`src/stdlib_ext_runtime.inc`) and `std/*.waml`
+
+Grounded in Furr & Foster (PLDI 2005 / TOPLAS 2008), Stylos & Myers (FSE 2008 / CACM 2016), Green & Smith (IEEE S&P 2016), and Parnas (CACM 1972), Waml ships a two-layer library so developers rarely need raw `extern`:
+
+### Layer 1 — Tree-Shaken Builtin Namespaces (0 bytes when unused)
+
+| Namespace | Functions | Native Backing |
+|---|---|---|
+| `crypto` | `crypto.sha256(s)`, `crypto.hmacSha256(key, data)`, `crypto.randomHex(bytes)`, `crypto.protect(s)`, `crypto.unprotect(hex)` | Windows CNG `bcrypt.dll` + DPAPI `crypt32.dll` |
+| `reg` | `reg.getStr(k, v)`, `reg.setStr(k, v, s)`, `reg.getInt(k, v)`, `reg.setInt(k, v, n)`, `reg.del(k, v)` | `advapi32.dll` Unicode `*W` (`HKCU\`, `HKLM\`, `HKCR\`, `HKU\`) |
+| `sys` | `sys.cpuCount()`, `sys.ramTotalMB()`, `sys.ramFreeMB()`, `sys.screenWidth()`, `sys.screenHeight()`, `sys.uptimeMs()`, `sys.userName()`, `sys.computerName()`, `sys.knownFolder(name)` | `kernel32.dll` + `advapi32.dll` + `shell32.dll` (`desktop`, `documents`, `downloads`, `appdata`, `localappdata`, `temp`, `profile`, `programdata`) |
+| `time` | `time.unix()`, `time.nowMs()`, `time.iso()`, `time.year()`, `time.month()`, `time.day()`, `time.hour()`, `time.minute()`, `time.second()`, `time.sleep(ms)` | `GetSystemTimeAsFileTime`, `GetLocalTime`, `Sleep` |
+| `path` | `path.join(a, b)`, `path.dir(p)`, `path.base(p)`, `path.ext(p)` | Pure x86-64 UTF-8 path normalization |
+
+### Layer 2 — Embedded `std.*` Modules & ES6+ Named/Namespace Imports (Zero External Header Files!)
+
+All `std/*.waml` library modules are embedded directly inside `waml.exe` at build time (Parnas 1972 modularity in source, single-binary distribution for users — zero external `std/` folder required!). You can import any Layer 1 or Layer 2 module using standard ES6 syntax (bare `std.<name>` or quoted `"std/<name>"`), with optional `as` aliasing and compile-time duplicate-name (`E0311`) & typo (`E0305`) checking:
+
+```js
+import { sha256, hmacSha256 as hmac, randomHex } from std.crypto;
+import { pid, monitorCount } from std.win32;
+import { stop as stopAudio } from std.audio;
+import * as net from std.net;
+
+let h: string = sha256("hello");
+let host: string = net.extractHost("https://waml.dev/docs");
+```
+
+| Module | Exports |
+|---|---|
+| `std.win32` | `pid()`, `foregroundWindow()`, `focusWindow(hwnd)`, `flashWindow(hwnd)`, `lockWorkstation()`, `isKeyDown(vk)`, `showCursor(visible)`, `findWindowByTitle(title)`, `setAlwaysOnTop(hwnd, enabled)`, `monitorCount()` |
+| `std.audio` | `playWav(path)`, `playWavAsync(path)`, `stop()`, `tone(freqHz, durationMs)`, `okSound()`, `warnSound()`, `errorSound()` |
+| `std.power` | `keepAwake(keepDisplayOn)`, `allowSleep()`, `pokeDisplay()` |
+| `std.net` | `urlEncode(s)`, `urlDecode(s)`, `queryParam(key, val)`, `extractHost(url)` |
+
+Built-in namespaces (`std.crypto`, `std.reg`, `std.sys`, `std.time`, `std.path`, `std.fs`, `std.env`, `std.clipboard`, `std.process`, `std.http`, `std.json`, `std.db`, `std.task`, `std.arena`, `std.uac`, `std.daemon`, `std.math`) work both directly (`crypto.sha256(...)`) and via ES6 imports (`import { sha256 } from std.crypto;` / `import * as c from std.crypto;`).
+
+See [examples/stdlib_ext_test.waml](../examples/stdlib_ext_test.waml) and [examples/es6_import_test.waml](../examples/es6_import_test.waml).
+
+---
+
 ## 6. Native Windows Dialogs (`src/runtime.inc`)
 
 | Function | Return | Win32 API |

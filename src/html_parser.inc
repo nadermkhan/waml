@@ -689,6 +689,18 @@ load_module_file:
     cmp r13, 240
     jae .done
 
+    ; Priority 0: Check built-in embedded std/* modules bundled inside waml.exe!
+    push rsi
+    mov rsi, r12
+    mov rcx, r13
+    call lookup_embedded_std
+    pop rsi
+    cmp eax, -1
+    je .disk_mod_resolve
+    call load_embedded_std_idx
+    jmp .done
+.disk_mod_resolve:
+
     ; Build path relative to input file's directory in mod_path_tmp
     lea rdi, [mod_path_tmp]
     mov rsi, [in_path_ptr]
@@ -741,7 +753,7 @@ load_module_file:
     cmp rax, INVALID_HANDLE_VALUE
     jne .opened
 
-    ; Fallback: try raw rel_path relative to current working directory
+    ; Fallback 2: try raw rel_path relative to current working directory
     lea rdi, [mod_path_tmp]
     mov rsi, r12
     mov rcx, r13
@@ -751,6 +763,42 @@ load_module_file:
     cmp rax, INVALID_HANDLE_VALUE
     jne .opened
 
+    ; Fallback 3: resolve relative to waml.exe installation directory (enables `import "std/win32.waml" as win;` anywhere!)
+    invoke GetModuleFileNameA, 0, exe_dir_buf, 250
+    test eax, eax
+    jz .mod_err_not_found
+    lea rsi, [exe_dir_buf]
+    lea rdi, [mod_path_tmp]
+    xor rbx, rbx
+.cp_exedir:
+    mov al, [rsi]
+    test al, al
+    jz .got_exedir
+    mov [rdi], al
+    cmp al, '\'
+    je .mk_exesl
+    cmp al, '/'
+    je .mk_exesl
+    jmp .nx_exedir
+.mk_exesl:
+    lea rbx, [rdi + 1]
+.nx_exedir:
+    inc rsi
+    inc rdi
+    jmp .cp_exedir
+.got_exedir:
+    test rbx, rbx
+    jz .mod_err_not_found
+    mov rdi, rbx
+    mov rsi, r12
+    mov rcx, r13
+    rep movsb
+    mov byte [rdi], 0
+    invoke CreateFileA, mod_path_tmp, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0
+    cmp rax, INVALID_HANDLE_VALUE
+    jne .opened
+
+.mod_err_not_found:
     ; E0401: Cannot find imported module file!
     call diag_reset_req
     mov dword [diag_req_sev], 1
@@ -1031,7 +1079,7 @@ scan_script_imports:
     pop rsi
     test eax, eax
     jz .skip_line
-    ; must be followed by space/tab/quote
+    ; must be followed by space/tab/quote/{/*
     mov al, [rsi + 6]
     cmp al, ' '
     je .imp_ws
@@ -1040,6 +1088,10 @@ scan_script_imports:
     cmp al, '"'
     je .imp_ws
     cmp al, "'"
+    je .imp_ws
+    cmp al, '{'
+    je .imp_ws
+    cmp al, '*'
     je .imp_ws
     jmp .skip_line
 .imp_ws:
@@ -1057,6 +1109,16 @@ scan_script_imports:
     inc rsi
     jmp .iw_lp
 .iw_q:
+    cmp al, '{'
+    jne .iw_chk_star
+    call scan_es6_named_import
+    jmp .skip_line
+.iw_chk_star:
+    cmp al, '*'
+    jne .iw_chk_q
+    call scan_es6_star_import
+    jmp .skip_line
+.iw_chk_q:
     cmp al, '"'
     je .got_q
     cmp al, "'"
@@ -1255,6 +1317,9 @@ parse_html_document:
     mov qword [script_count], 0
     mov qword [mod_count], 0
     mov qword [mod_buf_len], 0
+    mov qword [imp_alias_count], 0
+    mov qword [ns_alias_count], 0
+    mov dword [es6_mod_seq], 0
     mov dword [accel_count], 0
     mov dword [has_anchors], 0
     mov dword [win_dark_mode], 0
@@ -6316,3 +6381,5 @@ ah_note     db 'note is only valid on <commandlink>', 0
 ah_minmax   db 'min/max are only valid on <input type="number">, <slider>, <progress>, and <spinner>', 0
 ah_split    db 'split is only valid on <splitter>', 0
 ah_scrollable db 'scrollable is only valid on <scrollview> or <div scrollable>', 0
+
+include 'es6_import.inc'

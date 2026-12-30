@@ -255,7 +255,7 @@
 ; --- process.run(cmd), process.exitCode() ---
 .chk_proc_mod:
     ident_is r12, r13, js_process
-    jz .chk_ns_call
+    jz .chk_crypto_mod
     call advance_tok
     call peek_tok
     cmp edx, TOK_IDENT
