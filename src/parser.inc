@@ -1510,6 +1510,8 @@ emit_ctrl_get_prop:
     je .g_hotkey
     cmp eax, CTRL_IP
     je .g_ip
+    cmp eax, CTRL_SPLITTER
+    je .g_splitter
     ; Text controls
     mov cl, REG_RCX
     movsxd rdx, dword [rbx + CTRL.index]
@@ -1559,6 +1561,20 @@ emit_ctrl_get_prop:
     call emit_mov_reg_imm64
     mov rcx, IMP_SendMessageW
     call emit_call_iat
+    mov dword [last_expr_type], VAL_INT
+    ret
+.g_splitter:
+    mov cl, REG_RDX
+    mov eax, [rbx + CTRL.index]
+    shl eax, 4
+    add eax, G_SPLIT_INFO
+    mov edx, eax
+    call emit_lea_data
+    ; movsxd rax, dword [rdx] -> 48 63 02
+    mov al, 0x48
+    call emit_b
+    mov ax, 0x0263
+    call emit_w
     mov dword [last_expr_type], VAL_INT
     ret
 .g_slider:
@@ -1743,7 +1759,9 @@ emit_ctrl_set_val:
     je .s_hotkey
     cmp r13d, CTRL_IP
     je .s_ip
-    ; Text control (lbl, btn, in, pass, memo, box, status, link)
+    cmp r13d, CTRL_SPLITTER
+    je .s_splitter
+    ; Text control (lbl, btn, in, pass, memo, box, status, link, richedit, cmdlink, splitbtn)
     call ensure_str
     mov cl, REG_RDX
     mov dl, REG_RAX
@@ -1872,6 +1890,24 @@ emit_ctrl_set_val:
     call emit_mov_reg_imm64
     mov rcx, IMP_SendMessageW
     call emit_call_iat
+    cmp dword [has_tab_panels], 0
+    je .s_done
+    mov cl, REG_RCX
+    mov edx, r12d
+    call emit_mov_reg_imm32
+    mov rcx, RT_TAB_SYNC_PANELS
+    call emit_call_rt
+    jmp .s_done
+.s_splitter:
+    call ensure_int
+    mov cl, REG_RDX
+    mov eax, r12d
+    shl eax, 4
+    add eax, G_SPLIT_INFO
+    mov edx, eax
+    call emit_lea_data
+    mov ax, 0x0289              ; mov dword [rdx], eax
+    call emit_w
     jmp .s_done
 .s_spin:
     call ensure_int
@@ -5056,11 +5092,134 @@ include 'os_gfx_parser.inc'
     jnz .cr_val
     ident_is r12, r13, ha_value
     jnz .cr_val
+    ident_is r12, r13, js_rowCount
+    jnz .cr_rowcount
+    ident_is r12, r13, js_length
+    jnz .cr_rowcount
+    ident_is r12, r13, js_getCell
+    jnz .cr_getcell
+    ident_is r12, r13, js_add
+    jnz .cr_add_expr
+    ident_is r12, r13, js_addChild
+    jnz .cr_addchild_expr
+    ident_is r12, r13, js_addRow
+    jnz .cr_addrow_expr
     ; E0305: Unknown property on control!
     call emit_err_bad_member
     mov cl, REG_RAX
     xor rdx, rdx
     call emit_mov_reg_imm64
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+.cr_rowcount:
+    ; tbl.rowCount / tbl.length -> LVM_GETITEMCOUNT (0x1004)
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov edx, 0x1004
+    call emit_mov_reg_imm32
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageW
+    call emit_call_iat
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+.cr_getcell:
+    ; tbl.getCell(row, col) -> RT_LVIEW_GET_CELL(hwnd, row, col) -> VAL_STR
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    push rbx
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    push rax                    ; t_row
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    pop rdx
+    mov cl, REG_RDX
+    call emit_mov_reg_rbp
+    call pop_temp
+    pop rbx
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov rcx, RT_LVIEW_GET_CELL
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_STR
+    jmp .done
+.cr_add_expr:
+    ; tree.add(text) / tbl.add(text) in expression position -> returns HTREEITEM / index (VAL_INT)
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    push rbx
+    call parse_expr
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    pop rbx
+    mov ecx, [rbx + CTRL.index]
+    mov edx, [rbx + CTRL.kind]
+    call emit_ctrl_add_str
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+.cr_addchild_expr:
+    ; tree.addChild(parent, text) -> RT_TREE_ADD_CHILD(hwnd, parent, text) -> VAL_INT (HTREEITEM)
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    push rbx
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    push rax                    ; t_parent
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_str
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    pop rdx
+    mov cl, REG_RDX
+    call emit_mov_reg_rbp
+    call pop_temp
+    pop rbx
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov rcx, RT_TREE_ADD_CHILD
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+.cr_addrow_expr:
+    ; tbl.addRow(arr) -> RT_LVIEW_ADD_ROW(hwnd, arr) -> VAL_INT (row idx)
+    mov ecx, TOK_LPAREN
+    call expect_tok
+    push rbx
+    call parse_expr
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    pop rbx
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov rcx, RT_LVIEW_ADD_ROW
+    call emit_call_rt
     mov dword [last_expr_type], VAL_INT
     jmp .done
 .cr_val:
@@ -5178,6 +5337,8 @@ include 'os_gfx_parser.inc'
     jnz .bi_printdlg
     ident_is r12, r13, js_aboutDialog
     jnz .bi_aboutdlg
+    ident_is r12, r13, js_taskDialog
+    jnz .bi_taskdlg
     ident_is r12, r13, js_readFile
     jnz .bi_readfile
     ident_is r12, r13, js_writeFile
@@ -5807,6 +5968,76 @@ include 'os_gfx_parser.inc'
     call emit_lea_rdata
 .ab_call:
     mov rcx, RT_ABOUT_DLG
+    call emit_call_rt
+    mov dword [last_expr_type], VAL_INT
+    jmp .done
+
+; taskDialog(title, header, body [, buttonsMask [, iconId]]) -> int button ID
+.bi_taskdlg:
+    call advance_tok            ; '('
+    call parse_expr
+    call ensure_str
+    call emit_save_rax_temp
+    push rax                    ; t_title
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_str
+    call emit_save_rax_temp
+    push rax                    ; t_header
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_str
+    call emit_save_rax_temp
+    push rax                    ; t_body
+    ; Optional buttonsMask (default 1 = TDCBF_OK_BUTTON)
+    call peek_type
+    cmp eax, TOK_COMMA
+    jne .td_def_btns
+    call advance_tok
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    push rax                    ; t_btns
+    ; Optional iconId (default 0)
+    call peek_type
+    cmp eax, TOK_COMMA
+    jne .td_def_icon
+    call advance_tok
+    call parse_expr
+    call ensure_int
+    jmp .td_have_icon
+.td_def_btns:
+    mov cl, REG_RAX
+    mov edx, 1
+    call emit_mov_reg_imm32
+    call emit_save_rax_temp
+    push rax                    ; t_btns = 1
+.td_def_icon:
+    mov cl, REG_RAX
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+.td_have_icon:
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov ecx, 0x20
+    mov dl, REG_RAX
+    call emit_mov_rsp_reg       ; arg5: iconId
+    pop rdx
+    mov cl, REG_R9
+    call emit_mov_reg_rbp       ; arg4: buttonsMask
+    pop rdx
+    mov cl, REG_R8
+    call emit_mov_reg_rbp       ; arg3: body
+    pop rdx
+    mov cl, REG_RDX
+    call emit_mov_reg_rbp       ; arg2: header
+    pop rdx
+    mov cl, REG_RCX
+    call emit_mov_reg_rbp       ; arg1: title
+    rept 4 { call pop_temp }
+    mov rcx, RT_TASK_DIALOG
     call emit_call_rt
     mov dword [last_expr_type], VAL_INT
     jmp .done
@@ -6929,6 +7160,10 @@ parse_stmt:
     mov ecx, TOK_RPAREN
     call expect_tok
     mov ecx, [rbx + CTRL.kind]
+    cmp ecx, CTRL_RICHEDIT
+    je .clr_txt_ctrl
+    cmp ecx, CTRL_MEMO
+    je .clr_txt_ctrl
     cmp ecx, CTRL_LIST
     je .clr_ok
     cmp ecx, CTRL_COMBO
@@ -6941,6 +7176,17 @@ parse_stmt:
     je .clr_ok
     lea rdx, [eh_ctrl_clear]
     call emit_err_ctrl_op
+    call skip_semi
+    jmp .done
+.clr_txt_ctrl:
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_mov_reg_imm32
+    mov cl, REG_RDX
+    mov rdx, [off_s_empty]
+    call emit_lea_rdata
+    mov rcx, RT_SET_TEXT
+    call emit_call_rt
     call skip_semi
     jmp .done
 .clr_ok:
@@ -7347,7 +7593,7 @@ parse_stmt:
 
 .cm_canvas_image:
     ident_is r12, r13, js_drawImage
-    jz .bad_mem_stmt
+    jz .cm_ui_ext_methods
     ; drawImage(x, y, w, h, path) — ONLY valid on <canvas>
     cmp dword [rbx + CTRL.kind], CTRL_CANVAS
     je .cm_cv_img_ok
@@ -7411,6 +7657,198 @@ parse_stmt:
     call skip_semi
     jmp .done
 
+.cm_ui_ext_methods:
+    ; Check Tier 1 & Tier 2 control methods: addColumn, addRow, setCell, addChild, expand, append
+    ident_is r12, r13, js_addColumn
+    jnz .cm_lv_addcol
+    ident_is r12, r13, js_addRow
+    jnz .cm_lv_addrow
+    ident_is r12, r13, js_setCell
+    jnz .cm_lv_setcell
+    ident_is r12, r13, js_addChild
+    jnz .cm_tr_addchild
+    ident_is r12, r13, js_expand
+    jnz .cm_tr_expand
+    ident_is r12, r13, js_append
+    jnz .cm_re_append
+    jmp .bad_mem_stmt
+
+.cm_lv_addcol:
+    ; tbl.addColumn(title [, width])
+    call advance_tok            ; '('
+    call parse_expr
+    call ensure_str
+    call emit_save_rax_temp
+    push rax                    ; t_title
+    call peek_type
+    cmp eax, TOK_COMMA
+    jne .cm_lvc_defw
+    call advance_tok
+    call parse_expr
+    call ensure_int
+    mov cl, REG_R9
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    jmp .cm_lvc_go
+.cm_lvc_defw:
+    mov cl, REG_R9
+    mov edx, 120
+    call emit_mov_reg_imm32
+.cm_lvc_go:
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    pop rdx
+    mov cl, REG_R8
+    call emit_mov_reg_rbp
+    call pop_temp
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, -1                 ; auto-append column index
+    call emit_mov_reg_imm64
+    mov rcx, RT_LVIEW_ADD_COL
+    call emit_call_rt
+    call skip_semi
+    jmp .done
+
+.cm_lv_addrow:
+    ; tbl.addRow(arr)
+    call advance_tok
+    call parse_expr
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov rcx, RT_LVIEW_ADD_ROW
+    call emit_call_rt
+    call skip_semi
+    jmp .done
+
+.cm_lv_setcell:
+    ; tbl.setCell(row, col, text)
+    call advance_tok
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    push rax                    ; t_row
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    push rax                    ; t_col
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_str
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_R9
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    pop rdx
+    mov cl, REG_R8
+    call emit_mov_reg_rbp
+    pop rdx
+    mov cl, REG_RDX
+    call emit_mov_reg_rbp
+    call pop_temp
+    call pop_temp
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov rcx, RT_LVIEW_SET_CELL
+    call emit_call_rt
+    call skip_semi
+    jmp .done
+
+.cm_tr_addchild:
+    ; tree.addChild(parent, text)
+    call advance_tok
+    call parse_expr
+    call ensure_int
+    call emit_save_rax_temp
+    push rax
+    mov ecx, TOK_COMMA
+    call expect_tok
+    call parse_expr
+    call ensure_str
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    pop rdx
+    mov cl, REG_RDX
+    call emit_mov_reg_rbp
+    call pop_temp
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov rcx, RT_TREE_ADD_CHILD
+    call emit_call_rt
+    call skip_semi
+    jmp .done
+
+.cm_tr_expand:
+    ; tree.expand(hItem)
+    call advance_tok
+    call parse_expr
+    call ensure_int
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov rcx, RT_TREE_EXPAND
+    call emit_call_rt
+    call skip_semi
+    jmp .done
+
+.cm_re_append:
+    ; ed.append(text [, rgb])
+    call advance_tok
+    call parse_expr
+    call ensure_str
+    call emit_save_rax_temp
+    push rax                    ; t_text
+    call peek_type
+    cmp eax, TOK_COMMA
+    jne .cm_re_defc
+    call advance_tok
+    call parse_expr
+    call ensure_int
+    mov cl, REG_R8
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    jmp .cm_re_go
+.cm_re_defc:
+    mov cl, REG_R8
+    mov rdx, -1                 ; default color
+    call emit_mov_reg_imm64
+.cm_re_go:
+    mov ecx, TOK_RPAREN
+    call expect_tok
+    pop rdx
+    mov cl, REG_RDX
+    call emit_mov_reg_rbp
+    call pop_temp
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov rcx, RT_RICHEDIT_APPEND
+    call emit_call_rt
+    call skip_semi
+    jmp .done
+
 .bad_mem_stmt:
     call emit_err_bad_member
     ; Skip optional (...) or = expr to recover cleanly
@@ -7462,6 +7900,29 @@ parse_stmt:
     call skip_semi
     jmp .done
 .cpw_not_src:
+    ; prog.indeterminate = bool (ONLY valid on <progress>!)
+    ident_is r12, r13, js_indeterminate
+    jz .cpw_not_indet
+    cmp dword [rbx + CTRL.kind], CTRL_BAR
+    je .cpw_ind_ok
+    mov ecx, [rbx + CTRL.kind]
+    lea rdx, [ah_indet]
+    call emit_err_ctrl_op
+.cpw_ind_ok:
+    call advance_tok            ; '='
+    call parse_expr
+    call ensure_int
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_mov_reg_imm32
+    mov rcx, RT_PROG_MARQUEE
+    call emit_call_rt
+    call skip_semi
+    jmp .done
+.cpw_not_indet:
     ; Validate property compatibility per control kind!
     ident_is r12, r13, ha_text
     jnz .cpw_chk_val
@@ -9319,6 +9780,16 @@ compile_js_and_glue:
     add rbx, [ctrl_table]
     cmp dword [rbx + CTRL.owner_dlg], 0
     jne .cc_next
+    ; If inside a container (<scrollview> / <splitter>), switch G_CUR_PARENT to parent HWND!
+    cmp dword [rbx + CTRL.parent_ctrl], 0
+    jl .cc_def_parent
+    mov cl, REG_RAX
+    mov edx, [rbx + CTRL.parent_ctrl]
+    call emit_load_ctrl_hwnd
+    mov rcx, G_CUR_PARENT
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+.cc_def_parent:
     mov cl, REG_RCX
     movsxd rdx, dword [rbx + CTRL.index]
     call emit_mov_reg_imm64
@@ -9342,6 +9813,43 @@ compile_js_and_glue:
     call emit_mov_rsp_imm32
     mov rcx, RT_CREATE_CTRL
     call emit_call_rt
+    ; Restore G_CUR_PARENT = G_HWND if we switched parent
+    cmp dword [rbx + CTRL.parent_ctrl], 0
+    jl .cc_no_restore_p
+    mov cl, REG_RAX
+    mov rdx, G_HWND
+    call emit_mov_reg_data
+    mov rcx, G_CUR_PARENT
+    mov dl, REG_RAX
+    call emit_mov_data_reg
+.cc_no_restore_p:
+    ; Record declarative <tab> panel membership into G_CTRL_TAB_INFO[idx]
+    cmp dword [rbx + CTRL.tab_owner], 0
+    jl .cc_no_tab_info
+    cmp dword [rbx + CTRL.tab_page], 0
+    jl .cc_no_tab_info
+    mov cl, REG_RDX
+    mov eax, [rbx + CTRL.index]
+    shl eax, 3
+    add eax, G_CTRL_TAB_INFO
+    mov edx, eax
+    call emit_lea_data
+    mov eax, [rbx + CTRL.tab_owner]
+    inc eax                     ; owner + 1 (0 = unowned)
+    mov cl, REG_RAX
+    mov edx, eax
+    call emit_mov_reg_imm32
+    mov ax, 0x0289              ; mov [rdx], eax
+    call emit_w
+    mov cl, REG_RAX
+    mov edx, [rbx + CTRL.tab_page]
+    call emit_mov_reg_imm32
+    ; mov [rdx+4], eax -> 89 42 04
+    mov al, 0x89
+    call emit_b
+    mov ax, 0x0442
+    call emit_w
+.cc_no_tab_info:
     ; Persist responsive anchor bitmask into G_CTRL_TABLE[idx].anchor (+28) if set
     mov eax, [rbx + CTRL.anchor]
     test eax, eax
@@ -9369,7 +9877,7 @@ compile_js_and_glue:
     jmp .cc_next
 .cc_chk_img:
     cmp dword [rbx + CTRL.kind], CTRL_IMG
-    jne .cc_next
+    jne .cc_chk_sv
     mov rax, [rbx + CTRL.text_off]
     cmp rax, [off_s_empty]
     je .cc_next
@@ -9381,6 +9889,181 @@ compile_js_and_glue:
     call emit_lea_rdata
     mov rcx, RT_IMG_SET_SRC
     call emit_call_rt
+    jmp .cc_next
+.cc_chk_sv:
+    cmp dword [rbx + CTRL.kind], CTRL_SCROLLVIEW
+    jne .cc_chk_sp
+    ; max_scroll = max(0, content_h - h) -> store in G_SPLIT_INFO[idx]+4 & SetScrollRange
+    mov eax, [rbx + CTRL.extra_val]
+    sub eax, [rbx + CTRL.h]
+    cmp eax, 0
+    jge .cc_sv_msok
+    xor eax, eax
+.cc_sv_msok:
+    mov r14d, eax               ; max_scroll
+    mov cl, REG_RDX
+    mov eax, [rbx + CTRL.index]
+    shl eax, 4
+    add eax, G_SPLIT_INFO
+    mov edx, eax
+    call emit_lea_data
+    mov cl, REG_RAX
+    mov edx, r14d
+    call emit_mov_reg_imm32
+    mov al, 0x89
+    call emit_b
+    mov ax, 0x0442              ; mov [rdx+4], eax (max_scroll)
+    call emit_w
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov edx, 1                  ; SB_VERT
+    call emit_mov_reg_imm32
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    mov edx, r14d
+    call emit_mov_reg_imm32
+    mov ecx, 0x20
+    mov edx, 1
+    call emit_mov_rsp_imm32
+    mov rcx, IMP_SetScrollRange
+    call emit_call_iat
+    jmp .cc_next
+.cc_chk_sp:
+    cmp dword [rbx + CTRL.kind], CTRL_SPLITTER
+    jne .cc_chk_tb
+    ; Store {split_pos, pane0_idx, pane1_idx, 0} into G_SPLIT_INFO[idx]
+    mov cl, REG_RDX
+    mov eax, [rbx + CTRL.index]
+    shl eax, 4
+    add eax, G_SPLIT_INFO
+    mov edx, eax
+    call emit_lea_data
+    mov cl, REG_RAX
+    mov edx, [rbx + CTRL.extra_val]
+    call emit_mov_reg_imm32
+    mov ax, 0x0289
+    call emit_w
+    mov cl, REG_RAX
+    mov edx, [rbx + CTRL.extra_val2]
+    call emit_mov_reg_imm32
+    mov al, 0x89
+    call emit_b
+    mov ax, 0x0442
+    call emit_w
+    mov cl, REG_RAX
+    mov edx, [rbx + CTRL.first_item]
+    call emit_mov_reg_imm32
+    mov al, 0x89
+    call emit_b
+    mov ax, 0x0842
+    call emit_w
+    jmp .cc_next
+.cc_chk_tb:
+    cmp dword [rbx + CTRL.kind], CTRL_TOOLBAR
+    jne .cc_chk_sbtn
+    cmp dword [rbx + CTRL.extra_val2], 0
+    jle .cc_next
+    mov r14d, [rbx + CTRL.first_item]
+    mov r15d, [rbx + CTRL.extra_val2]
+.cc_tb_lp:
+    test r15d, r15d
+    jz .cc_next
+    movsxd r13, r14d
+    imul r13, r13, MITEM_SIZE
+    add r13, [mitem_table]
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov edx, [r13 + MITEM.id]
+    call emit_mov_reg_imm32
+    mov cl, REG_R8
+    mov rdx, [r13 + MITEM.title_off]
+    call emit_lea_rdata
+    mov cl, REG_R9
+    mov edx, [r13 + MITEM.is_sep]
+    call emit_mov_reg_imm32
+    mov rcx, RT_TOOLBAR_ADD_BTN
+    call emit_call_rt
+    inc r14d
+    dec r15d
+    jmp .cc_tb_lp
+.cc_chk_sbtn:
+    cmp dword [rbx + CTRL.kind], CTRL_SPLITBTN
+    jne .cc_next
+    cmp dword [rbx + CTRL.extra_val2], 0
+    jle .cc_next
+    mov rcx, IMP_CreatePopupMenu
+    call emit_call_iat
+    mov ecx, 8
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg       ; [rbp-8] = hMenu
+    mov cl, REG_RDX
+    mov eax, [rbx + CTRL.index]
+    shl eax, 3
+    add eax, G_SPLITBTN_MENUS
+    mov edx, eax
+    call emit_lea_data
+    mov cl, REG_RAX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov al, 0x48
+    call emit_b
+    mov ax, 0x0289              ; mov [rdx], rax
+    call emit_w
+    mov r14d, [rbx + CTRL.first_item]
+    mov r15d, [rbx + CTRL.extra_val2]
+.cc_sb_lp:
+    test r15d, r15d
+    jz .cc_next
+    movsxd r13, r14d
+    imul r13, r13, MITEM_SIZE
+    add r13, [mitem_table]
+    cmp dword [r13 + MITEM.is_sep], 0
+    jne .cc_sb_sep
+    mov cl, REG_RCX
+    mov rdx, [r13 + MITEM.title_off]
+    call emit_lea_rdata
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov cl, REG_R9
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    xor rdx, rdx                ; MF_STRING
+    call emit_mov_reg_imm64
+    mov cl, REG_R8
+    mov edx, [r13 + MITEM.id]
+    call emit_mov_reg_imm32
+    mov rcx, IMP_AppendMenuW
+    call emit_call_iat
+    jmp .cc_sb_nx
+.cc_sb_sep:
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov edx, 0x0800             ; MF_SEPARATOR
+    call emit_mov_reg_imm32
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_AppendMenuW
+    call emit_call_iat
+.cc_sb_nx:
+    inc r14d
+    dec r15d
+    jmp .cc_sb_lp
 .cc_next:
     inc r12
     jmp .cc_loop
@@ -9412,6 +10095,10 @@ compile_js_and_glue:
     mov eax, [rbx + CTRL.kind]
     cmp eax, CTRL_BTN
     je .dc_ok
+    cmp eax, CTRL_CMDLINK
+    je .dc_ok
+    cmp eax, CTRL_SPLITBTN
+    je .dc_ok
     cmp eax, CTRL_CHK
     je .dc_ok
     cmp eax, CTRL_RADIO
@@ -9425,6 +10112,8 @@ compile_js_and_glue:
     cmp eax, CTRL_PASS
     je .dc_ok
     cmp eax, CTRL_MEMO
+    je .dc_ok
+    cmp eax, CTRL_RICHEDIT
     jne .dc_chk_ev2
 .dc_ok:
     mov cl, REG_RAX
@@ -9452,6 +10141,8 @@ compile_js_and_glue:
     cmp dword [rbx + CTRL.kind], CTRL_PASS
     je .dc_en_chg
     cmp dword [rbx + CTRL.kind], CTRL_MEMO
+    je .dc_en_chg
+    cmp dword [rbx + CTRL.kind], CTRL_RICHEDIT
     jne .dc_ni
 .dc_en_chg:
     mov eax, 0x0300             ; EN_CHANGE
@@ -9775,6 +10466,78 @@ compile_js_and_glue:
     jae .dn_done
     imul rbx, r12, CTRL_SIZE
     add rbx, [ctrl_table]
+    ; Auto-sync declarative <tab> panels on TCN_SELCHANGE (-551) even without onchange!
+    cmp dword [rbx + CTRL.kind], CTRL_TAB
+    jne .dn_chk_sbtn_dd
+    cmp dword [has_tab_panels], 0
+    je .dn_chk_sbtn_dd
+    cmp dword [rbx + CTRL.extra_val2], 0
+    jle .dn_chk_sbtn_dd
+    mov cl, REG_RAX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov al, 0x3D
+    call emit_b
+    mov eax, [rbx + CTRL.id]
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r13, rax
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov al, 0x3D
+    call emit_b
+    mov eax, -551               ; TCN_SELCHANGE
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    push rax
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_mov_reg_imm32
+    mov rcx, RT_TAB_SYNC_PANELS
+    call emit_call_rt
+    pop rcx
+    call patch_rel32_here
+    mov rcx, r13
+    call patch_rel32_here
+.dn_chk_sbtn_dd:
+    ; <splitbutton> dropdown arrow notification (BCN_DROPDOWN = -1248)
+    cmp dword [rbx + CTRL.kind], CTRL_SPLITBTN
+    jne .dn_chk_user_h
+    cmp dword [rbx + CTRL.extra_val2], 0
+    jle .dn_chk_user_h
+    mov cl, REG_RAX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov al, 0x3D
+    call emit_b
+    mov eax, [rbx + CTRL.id]
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r13, rax
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov al, 0x3D
+    call emit_b
+    mov eax, -1248              ; BCN_DROPDOWN
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    push rax
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_mov_reg_imm32
+    mov rcx, RT_SPLITBTN_DROPDOWN
+    call emit_call_rt
+    pop rcx
+    call patch_rel32_here
+    mov rcx, r13
+    call patch_rel32_here
+.dn_chk_user_h:
     cmp dword [rbx + CTRL.has_handler], 0
     je .dn_chk_ev2
     mov eax, [rbx + CTRL.kind]
@@ -10011,6 +10774,139 @@ compile_js_and_glue:
     je .wi_disabled
     cmp eax, INIT_READONLY
     je .wi_readonly
+    cmp eax, INIT_FONT
+    je .wi_font
+    cmp eax, INIT_COLOR
+    je .wi_color
+    cmp eax, INIT_STYLE_OR
+    je .wi_style_or
+    cmp eax, INIT_MARQUEE
+    je .wi_marquee
+    cmp eax, INIT_LVIEW_COL
+    je .wi_lv_col
+    cmp eax, INIT_LVIEW_ROW
+    je .wi_lv_row
+    cmp eax, INIT_NOTE
+    je .wi_note
+    cmp eax, INIT_NUM_BUDDY
+    je .wi_num_buddy
+    jmp .wi_p1_next
+.wi_font:
+    mov cl, REG_RCX
+    mov edx, [rbx + INITOP.ctrl_idx]
+    call emit_mov_reg_imm32
+    mov cl, REG_RDX
+    mov rdx, [rbx + INITOP.ival]
+    call emit_mov_reg_imm64
+    mov rcx, RT_CTRL_SET_FONT
+    call emit_call_rt
+    jmp .wi_p1_next
+.wi_color:
+    mov cl, REG_RDX
+    mov eax, [rbx + INITOP.ctrl_idx]
+    shl eax, 2
+    add eax, G_CTRL_COLORS
+    mov edx, eax
+    call emit_lea_data
+    mov cl, REG_RAX
+    mov edx, dword [rbx + INITOP.ival]
+    call emit_mov_reg_imm32
+    mov ax, 0x0289
+    call emit_w
+    jmp .wi_p1_next
+.wi_style_or:
+    mov cl, REG_RCX
+    mov edx, [rbx + INITOP.ctrl_idx]
+    call emit_mov_reg_imm32
+    mov cl, REG_RDX
+    mov rdx, [rbx + INITOP.ival]
+    call emit_mov_reg_imm64
+    mov rcx, RT_CTRL_SET_STYLE_OR
+    call emit_call_rt
+    jmp .wi_p1_next
+.wi_marquee:
+    mov cl, REG_RCX
+    mov edx, [rbx + INITOP.ctrl_idx]
+    call emit_mov_reg_imm32
+    mov cl, REG_RDX
+    mov edx, 1
+    call emit_mov_reg_imm32
+    mov rcx, RT_PROG_MARQUEE
+    call emit_call_rt
+    jmp .wi_p1_next
+.wi_lv_col:
+    mov cl, REG_RCX
+    mov edx, [rbx + INITOP.ctrl_idx]
+    call emit_load_ctrl_hwnd
+    mov rax, [rbx + INITOP.ival]
+    mov edx, eax                ; low32 = col_idx
+    mov cl, REG_RDX
+    call emit_mov_reg_imm32
+    mov cl, REG_R8
+    mov rdx, [rbx + INITOP.rdata_off]
+    call emit_lea_rdata
+    mov rax, [rbx + INITOP.ival]
+    shr rax, 32                 ; high32 = width_px
+    mov edx, eax
+    mov cl, REG_R9
+    call emit_mov_reg_imm32
+    mov rcx, RT_LVIEW_ADD_COL
+    call emit_call_rt
+    jmp .wi_p1_next
+.wi_lv_row:
+    mov cl, REG_RCX
+    mov edx, [rbx + INITOP.ctrl_idx]
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov rdx, [rbx + INITOP.rdata_off]
+    call emit_lea_rdata
+    mov rcx, RT_LVIEW_ADD_ROW_TSV
+    call emit_call_rt
+    jmp .wi_p1_next
+.wi_note:
+    mov cl, REG_RCX
+    mov rdx, [rbx + INITOP.rdata_off]
+    call emit_lea_rdata
+    mov rcx, RT_UTF8_TO_WIDE
+    call emit_call_rt
+    mov ecx, 8
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov cl, REG_RCX
+    mov edx, [rbx + INITOP.ctrl_idx]
+    call emit_load_ctrl_hwnd
+    mov cl, REG_RDX
+    mov edx, 0x1609             ; BCM_SETNOTE
+    call emit_mov_reg_imm32
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov rcx, IMP_SendMessageW
+    call emit_call_iat
+    mov cl, REG_RCX
+    mov edx, 8
+    call emit_mov_reg_rbp
+    mov rcx, RT_WIDE_FREE_IF_HEAP
+    call emit_call_rt
+    jmp .wi_p1_next
+.wi_num_buddy:
+    mov cl, REG_RCX
+    mov edx, [rbx + INITOP.ctrl_idx]
+    call emit_mov_reg_imm32
+    mov rax, [rbx + INITOP.ival]
+    movsxd rdx, eax             ; low32 = min
+    mov cl, REG_RDX
+    call emit_mov_reg_imm64
+    mov rax, [rbx + INITOP.ival]
+    sar rax, 32                 ; high32 = max
+    mov rdx, rax
+    mov cl, REG_R8
+    call emit_mov_reg_imm64
+    mov rcx, RT_NUM_BUDDY_INIT
+    call emit_call_rt
     jmp .wi_p1_next
 .wi_placeholder:
     mov cl, REG_RCX
@@ -10146,6 +11042,30 @@ compile_js_and_glue:
     jmp .wi_p2
 
 .wi_onload:
+    ; Sync initial declarative <tab> panels so only Tab 0 is visible at launch!
+    cmp dword [has_tab_panels], 0
+    je .wi_sync_binds
+    xor r12, r12
+.wi_tp_lp:
+    cmp r12, [ctrl_count]
+    jae .wi_sync_binds
+    imul rbx, r12, CTRL_SIZE
+    add rbx, [ctrl_table]
+    cmp dword [rbx + CTRL.owner_dlg], 0
+    jne .wi_tp_nx
+    cmp dword [rbx + CTRL.kind], CTRL_TAB
+    jne .wi_tp_nx
+    cmp dword [rbx + CTRL.extra_val2], 0
+    jle .wi_tp_nx
+    mov cl, REG_RCX
+    mov edx, [rbx + CTRL.index]
+    call emit_mov_reg_imm32
+    mov rcx, RT_TAB_SYNC_PANELS
+    call emit_call_rt
+.wi_tp_nx:
+    inc r12
+    jmp .wi_tp_lp
+.wi_sync_binds:
     cmp qword [bind_count], 0
     je .wi_onload_call
     mov rcx, RT_SYNC_BINDINGS
@@ -10773,6 +11693,16 @@ js_ceil          db 'ceil', 0
 js_round         db 'round', 0
 js_sin           db 'sin', 0
 js_cos           db 'cos', 0
+js_taskDialog    db 'taskDialog', 0
+js_addColumn     db 'addColumn', 0
+js_addRow        db 'addRow', 0
+js_setCell       db 'setCell', 0
+js_getCell       db 'getCell', 0
+js_rowCount      db 'rowCount', 0
+js_addChild      db 'addChild', 0
+js_expand        db 'expand', 0
+js_indeterminate db 'indeterminate', 0
+js_append        db 'append', 0
 
 ty_int           db 'int', 0
 ty_number        db 'number', 0

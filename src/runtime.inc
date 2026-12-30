@@ -1480,6 +1480,13 @@ emit_runtime_code:
     mov rcx, RT_GFX_INIT
     call emit_call_rt
 .cmw_no_gfx:
+    mov eax, [has_ctrl_colors]
+    or eax, [has_ui_ext_cls]
+    test eax, eax
+    jz .cmw_no_ui_ext
+    mov rcx, RT_UI_EXT_INIT
+    call emit_call_rt
+.cmw_no_ui_ext:
     mov rcx, RT_CREATE_MENUS
     call emit_call_rt
     cmp dword [accel_count], 0
@@ -1705,6 +1712,63 @@ emit_runtime_code:
     emit_ctrl_case CTRL_IMG,    off_s_cls_gfx,    0x50000000, 0
     emit_ctrl_case CTRL_CANVAS, off_s_cls_gfx,    0x50000000, 0
 .cc_no_gfx_cases:
+    ; Extended Tier 1 & Tier 2 controls (Debray tree-shaken!)
+    cmp dword [has_richedit], 0
+    je .cc_no_richedit
+    lea rsi, [uiext_s_cls_richedit]
+    call rdata_add_zstr
+    mov [off_s_cls_richedit], rax
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov al, 0x48
+    call emit_b
+    mov al, 0x83
+    call emit_b
+    mov al, 0xF8
+    call emit_b
+    mov al, CTRL_RICHEDIT
+    call emit_b
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov rcx, RT_RICHEDIT_INIT
+    call emit_call_rt
+    mov cl, REG_RAX
+    mov rdx, [off_s_cls_richedit]
+    call emit_lea_rdata
+    mov ecx, 64
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov ecx, 72
+    mov edx, 0x50211044         ; WS_CHILD|WS_VISIBLE|WS_VSCROLL|WS_TABSTOP|ES_MULTILINE|ES_AUTOVSCROLL|ES_WANTRETURN
+    call emit_mov_rbp_q_imm
+    mov ecx, 80
+    mov edx, 0x00000200         ; WS_EX_CLIENTEDGE
+    call emit_mov_rbp_q_imm
+    mov rcx, r12
+    call patch_rel32_here
+.cc_no_richedit:
+    cmp dword [has_toolbar], 0
+    je .cc_no_toolbar
+    lea rsi, [uiext_s_cls_toolbar]
+    call rdata_add_zstr
+    mov [off_s_cls_toolbar], rax
+    emit_ctrl_case CTRL_TOOLBAR, off_s_cls_toolbar, 0x50001844, 0
+.cc_no_toolbar:
+    emit_ctrl_case CTRL_CMDLINK,  off_s_cls_button, 0x5001000E, 0
+    emit_ctrl_case CTRL_SPLITBTN, off_s_cls_button, 0x5001000C, 0
+    cmp dword [has_ui_ext_cls], 0
+    je .cc_no_ui_ext_cases
+    lea rsi, [uiext_s_cls_scroll]
+    call rdata_add_zstr
+    mov [off_s_cls_scrollview], rax
+    lea rsi, [uiext_s_cls_split]
+    call rdata_add_zstr
+    mov [off_s_cls_split], rax
+    emit_ctrl_case CTRL_SCROLLVIEW, off_s_cls_scrollview, 0x52200000, 0x00000200
+    emit_ctrl_case CTRL_SPLITTER,   off_s_cls_split,      0x52000000, 0
+.cc_no_ui_ext_cases:
 
     ; Scale x,y,w,h -> [rbp-88], [rbp-96], [rbp-104], [rbp-112]
     mov cl, REG_RCX
@@ -2141,6 +2205,55 @@ emit_runtime_code:
     call emit_call_iat
     mov rcx, r12
     call patch_rel32_here
+
+    ; 6) CTRL_TOOLBAR: TB_BUTTONSTRUCTSIZE(32, 0) + TB_SETBITMAPSIZE(0, 0)
+    cmp dword [has_toolbar], 0
+    je .cc_no_tb_init
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov al, 0x48
+    call emit_b
+    mov al, 0x83
+    call emit_b
+    mov al, 0xF8
+    call emit_b
+    mov al, CTRL_TOOLBAR
+    call emit_b
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RCX
+    mov edx, 120
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov edx, 0x041E             ; TB_BUTTONSTRUCTSIZE
+    call emit_mov_reg_imm32
+    mov cl, REG_R8
+    mov edx, 32                 ; sizeof(TBBUTTON) on x64
+    call emit_mov_reg_imm32
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageW
+    call emit_call_iat
+    mov cl, REG_RCX
+    mov edx, 120
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov edx, 0x0420             ; TB_SETBITMAPSIZE (0x0 for crisp text-only buttons)
+    call emit_mov_reg_imm32
+    mov cl, REG_R8
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov cl, REG_R9
+    xor rdx, rdx
+    call emit_mov_reg_imm64
+    mov rcx, IMP_SendMessageW
+    call emit_call_iat
+    mov rcx, r12
+    call patch_rel32_here
+.cc_no_tb_init:
 
     mov cl, REG_RAX
     mov edx, 120
@@ -2752,6 +2865,59 @@ emit_runtime_code:
     call emit_mov_reg_imm32
     mov rcx, IMP_SetTextColor
     call emit_call_iat
+    ; Per-control color="#RRGGBB" override in dark mode (emitted only if used)
+    cmp dword [has_ctrl_colors], 0
+    je .wp_dk_no_ccol
+    mov cl, REG_RCX
+    mov edx, 32
+    call emit_mov_reg_rbp       ; lParam = ctrl hwnd
+    mov cl, REG_RDX
+    mov rdx, -12
+    call emit_mov_reg_imm64
+    mov rcx, IMP_GetWindowLongPtrW
+    call emit_call_iat
+    mov ax, 0x2D48              ; sub rax, 1000
+    call emit_w
+    mov eax, 1000
+    call emit_d
+    mov cl, REG_RCX
+    mov edx, 256
+    call emit_mov_reg_imm32
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xC839              ; cmp rax, rcx (unsigned < 256)
+    call emit_w
+    mov cl, CC_AE
+    call emit_jcc_placeholder
+    push rax
+    mov cl, REG_RDX
+    mov rdx, G_CTRL_COLORS
+    call emit_lea_data
+    ; mov eax, [rdx + rax*4] -> 8B 04 82
+    mov al, 0x8B
+    call emit_b
+    mov ax, 0x8204
+    call emit_w
+    mov al, 0x83
+    call emit_b
+    mov ax, 0xFFF8              ; cmp eax, -1
+    call emit_w
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    push rax
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov rcx, IMP_SetTextColor
+    call emit_call_iat
+    pop rcx
+    call patch_rel32_here
+    pop rcx
+    call patch_rel32_here
+.wp_dk_no_ccol:
     mov cl, REG_RCX
     mov edx, 24
     call emit_mov_reg_rbp
@@ -2810,6 +2976,86 @@ emit_runtime_code:
     mov rcx, r12
     call patch_rel32_here
 .wp_skip_dark:
+    ; Light-mode per-control color="#RRGGBB" via WM_CTLCOLORSTATIC (0x0138)
+    cmp dword [win_dark_mode], 0
+    jne .wp_skip_light_ccol
+    cmp dword [has_ctrl_colors], 0
+    je .wp_skip_light_ccol
+    mov cl, REG_RDX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov ax, 0xFA81
+    call emit_w
+    mov eax, 0x0138
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+    mov cl, REG_RCX
+    mov edx, 32
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov rdx, -12
+    call emit_mov_reg_imm64
+    mov rcx, IMP_GetWindowLongPtrW
+    call emit_call_iat
+    mov ax, 0x2D48
+    call emit_w
+    mov eax, 1000
+    call emit_d
+    mov cl, REG_RCX
+    mov edx, 256
+    call emit_mov_reg_imm32
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xC839
+    call emit_w
+    mov cl, CC_AE
+    call emit_jcc_placeholder
+    mov r13, rax
+    mov cl, REG_RDX
+    mov rdx, G_CTRL_COLORS
+    call emit_lea_data
+    mov al, 0x8B
+    call emit_b
+    mov ax, 0x8204
+    call emit_w
+    mov al, 0x83
+    call emit_b
+    mov ax, 0xFFF8
+    call emit_w
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r14, rax
+    mov cl, REG_RDX
+    mov dl, REG_RAX
+    call emit_mov_reg_reg
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov rcx, IMP_SetTextColor
+    call emit_call_iat
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov edx, 1                  ; TRANSPARENT
+    call emit_mov_reg_imm32
+    mov rcx, IMP_SetBkMode
+    call emit_call_iat
+    mov cl, REG_RCX
+    mov edx, 5                  ; NULL_BRUSH
+    call emit_mov_reg_imm32
+    mov rcx, IMP_GetStockObject
+    call emit_call_iat
+    call emit_epilogue
+    mov rcx, r14
+    call patch_rel32_here
+    mov rcx, r13
+    call patch_rel32_here
+    mov rcx, r12
+    call patch_rel32_here
+.wp_skip_light_ccol:
 
     ; Right-Click <contextmenu> (WM_CONTEXTMENU = 0x007B, plus tray WM_APP+2 = 0x8002)
     cmp dword [ctx_item_count], 0
@@ -8308,6 +8554,9 @@ emit_runtime_code:
     call emit_arena_runtime
 .skip_rt_arena:
 
+    ; Extended Tier 1 & Tier 2 UI Runtime (per-routine Debray tree-shaken!)
+    call emit_ui_ext_runtime
+
     pop r15
     pop r14
     pop r13
@@ -9304,6 +9553,7 @@ include 'arena_runtime.inc'
 include 'os_runtime.inc'
 include 'gfx_runtime.inc'
 include 'float_runtime.inc'
+include 'ui_ext_runtime.inc'
 
 ; Runtime constant strings
 rt_s_wndclass    db 'WamlWndClass', 0

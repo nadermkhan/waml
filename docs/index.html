@@ -3,14 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Waml v3.0 — Native Win32 Language Documentation</title>
+    <title>Waml — Build Native Windows Apps in HTML &amp; JS</title>
     <meta
       name="description"
-      content="Official developer documentation for Waml v3.0: build standalone 25–47 KB native Windows x86-64 PE64 apps, daemons, and SCM services with 26 Win32 controls, static types, SQLite3, WinHTTP, and a 242 KB FASM x86-64 compiler by Nader Mahbub Khan."
+      content="Download and learn Waml v3.0: build standalone 25–47 KB native Windows desktop apps, CLI tools, system-tray daemons, and services with HTML-like tags, typed JS/TS scripts, SQLite, HTTPS, Dark Mode, and zero runtime DLLs."
     />
     <meta
       name="keywords"
-      content="Waml, Win32 programming language, native Windows GUI, FASM x86-64 compiler, PE64 executable, Common Controls v6, Per-Monitor DPI v2, UTF-16LE Unicode, SQLite3, WinHTTP, Windows daemon, SCM service, UAC elevation, Nader Mahbub Khan"
+      content="Waml, Windows desktop programming language, native Windows GUI, HTML JS Windows exe, SQLite Windows app, Dark Mode Windows app, system tray daemon, UAC shield button, Nader Mahbub Khan"
     />
     <meta name="author" content="Nader Mahbub Khan" />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
@@ -23,20 +23,20 @@
     <!-- Open Graph -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Waml Developer Documentation" />
-    <meta property="og:title" content="Waml v3.0 — Native Win32 Language Documentation" />
+    <meta property="og:title" content="Waml — Build Native Windows Apps in HTML &amp; JS" />
     <meta
       property="og:description"
-      content="Guides, tutorials, API reference, 26 Win32 controls, and 40 diagnostics for Waml v3.0 — a 242 KB FASM x86-64 compiler emitting 25–47 KB native Windows PE64 executables."
+      content="Download Waml, follow step-by-step tutorials, and copy full-file examples to build standalone 25–47 KB native Windows apps with Dark Mode, SQLite, HTTPS, JSON, and background threads."
     />
     <meta property="og:url" content="https://nadermkhan.github.io/waml/" />
     <meta property="og:image" content="https://nadermkhan.github.io/waml/images/waml-hero.png" />
 
     <!-- Twitter Card -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Waml v3.0 — Native Win32 Language Documentation" />
+    <meta name="twitter:title" content="Waml — Build Native Windows Apps in HTML &amp; JS" />
     <meta
       name="twitter:description"
-      content="HTML-style markup and typed JS/TS scripts compiled directly to 25–47 KB standalone Windows x86-64 PE64 binaries. Zero Electron or WebView2."
+      content="Write HTML-like tags and typed JS. Ship single 25–47 KB native Windows executables with zero Electron or WebView2."
     />
     <meta name="twitter:image" content="https://nadermkhan.github.io/waml/images/waml-hero.png" />
 
@@ -59,9 +59,9 @@
             "softwareVersion": "3.0",
             "applicationCategory": "DeveloperApplication",
             "operatingSystem": "Windows x86-64",
-            "description": "Waml v3.0 is a compiled Windows programming language created by Nader Mahbub Khan. Its 242,176-byte FASM x86-64 compiler emits standalone 25,088–47,616 byte Windows PE64 executables with 26 native Win32/Common Controls v6 widgets, Per-Monitor DPI v2, Windows 11 Dark Mode, modal dialogs, reactive state bindings, SSE2 floats, structs, defer, threads, SQLite3, WinHTTP, JSON, C FFI, daemons, SCM services, and least-privilege UAC.",
+            "description": "Waml v3.0 is a compiled Windows programming language created by Nader Mahbub Khan. Developers write HTML-like UI tags and statically typed JS/TS-style scripts to build standalone 25–47 KB native Windows desktop apps, CLI tools, system-tray daemons, and services with built-in SQLite, HTTPS, JSON, Dark Mode, 2D Canvas, and background threads.",
             "url": "https://nadermkhan.github.io/waml/",
-            "downloadUrl": "https://github.com/nadermkhan/waml",
+            "downloadUrl": "https://github.com/nadermkhan/waml/releases",
             "codeRepository": "https://github.com/nadermkhan/waml",
             "author": {
               "@type": "Person",
@@ -75,42 +75,13 @@
           },
           {
             "@type": "TechArticle",
-            "headline": "Waml v3.0 Developer Documentation Portal",
-            "description": "Complete guides, API signatures, 26 Win32 control schemas (E0207), 40 compile-time diagnostics, troubleshooting, and 29 peer-reviewed research references for Waml v3.0.",
+            "headline": "Waml Developer Guide, Tutorials, Cookbook & API Reference",
+            "description": "Download and install Waml, build native Windows apps with extended full-file examples, and browse all 26 UI controls, standard library APIs, CLI packaging flags, and 40 diagnostics.",
             "author": {
               "@type": "Person",
               "name": "Nader Mahbub Khan"
             },
             "mainEntityOfPage": "https://nadermkhan.github.io/waml/"
-          },
-          {
-            "@type": "FAQPage",
-            "mainEntity": [
-              {
-                "@type": "Question",
-                "name": "Can Waml compile an existing HTML, CSS, or React web app?",
-                "acceptedAnswer": {
-                  "@type": "Answer",
-                  "text": "No. Waml is a compiled native Win32 programming language that borrows readable HTML-style tags and JS/TS-style syntax. It has no browser engine, CSS engine, or Node.js runtime."
-                }
-              },
-              {
-                "@type": "Question",
-                "name": "How large are Waml compiled executables?",
-                "acceptedAnswer": {
-                  "@type": "Answer",
-                  "text": "Across 35 built-in example applications and test suites compiled under --Werror, emitted standalone PE64 binaries range from 25,088 bytes to 47,616 bytes."
-                }
-              },
-              {
-                "@type": "Question",
-                "name": "How does Waml handle memory, threads, and crash traces without a GC or PDBs?",
-                "acceptedAnswer": {
-                  "@type": "Answer",
-                  "text": "Waml combines Hoard/TLS 64 KB Hanson arenas, Perceus compile-time scope drops, Tofte-Talpin worker escape promotion, WM_APP+1 UI-thread actor marshaling, and an ASLR-safe Vectored Exception Handler backed by a compact .rdata PC-to-line table."
-                }
-              }
-            ]
           }
         ]
       }
@@ -119,18 +90,16 @@
   <body>
     <div id="root">
       <main>
-        <h1>Waml v3.0 — Native Win32 Language Documentation</h1>
+        <h1>Waml — Build Native Windows Apps in HTML &amp; JS</h1>
         <p>
-          Waml v3.0 compiles HTML-inspired Win32 UI markup and statically typed JS/TS-style scripts into standalone
-          25–47 KB Windows x86-64 PE64 executables via a 242,176-byte FASM x86-64 compiler created by Nader Mahbub Khan.
+          Waml v3.0 compiles HTML-like UI tags and typed JS/TS scripts into standalone 25–47 KB native Windows
+          executables with zero Electron, zero WebView2, and zero runtime DLLs to ship. Created by Nader Mahbub Khan.
         </p>
         <p>
-          Includes 26 native Win32 and Common Controls v6 widgets with a 17-bit E0207 schema, modal dialogs, reactive
-          state bindings, Windows 11 Dark Mode, double-buffered canvas, single-EXE embed: assets, SSE2 floats, structs,
-          LIFO defer, Hoard/TLS arenas, Win32 worker threads, SQLite3, WinHTTP TLS, RFC 8259 JSON, C FFI, SCM services,
-          least-privilege UAC, 31 error codes, 9 warning codes, and 29 research references.
+          Download waml.exe from https://github.com/nadermkhan/waml/releases and follow the tutorials, full-file
+          examples cookbook (Notepad, SQLite Task Manager, Dark Mode REST Client, 2D Canvas Dashboard, Tray Daemon, UAC
+          Admin Tool), and standard library API reference.
         </p>
-        <p>Source code: https://github.com/nadermkhan/waml</p>
       </main>
     </div>
     <script type="module" src="/src/main.tsx"></script>

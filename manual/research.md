@@ -1,6 +1,6 @@
 # Research Bibliography and Engineering Mapping
 
-Waml's compiler passes, runtime data structures, diagnostic format, and system APIs are grounded in 29 peer-reviewed papers and foundational systems texts. Each section below maps the published research directly to the engineering problem it solved and the file in `src/` where it is implemented.
+Waml's compiler passes, runtime data structures, diagnostic format, UI controls, and system APIs are grounded in 34 peer-reviewed papers and foundational systems texts. Each section below maps the published research directly to the engineering problem it solved and the file in `src/` where it is implemented.
 
 ---
 
@@ -35,7 +35,7 @@ Waml's compiler passes, runtime data structures, diagnostic format, and system A
 |---|---|---|---|
 | 21 | Goldberg (1991). *"What Every Computer Scientist Should Know About Floating-Point Arithmetic."* *ACM Computing Surveys*, 23(1), 5–48. | Native x86-64 SSE2 binary64 `float` arithmetic, `ucomisd` comparisons, `int`-to-`float` widening, and range-reduced `Math.*` kernels. | `src/float_runtime.inc`, `src/parser.inc` |
 | 22 | Cardelli (1997). *"Type Systems"* (*Handbook of CS & E*); Pierce (2002), *Types and Programming Languages* (MIT Press). | Compile-time nominal `struct` records lowered to O(1) `[reg + offset]` loads/stores, typed `T[]` / `Task[]` arrays, and non-null `T?` enforcement (`E0315`, `E0316`). | `src/struct_canvas_parser.inc`, `src/parser.inc` |
-| 23 | Visser (2008 / 2009). *"WebDSL: A Case Study in Domain-Specific Language Engineering"* (GTTSE 2008) & *"Separation of Concerns and Linguistic Integration in the WebDSL Web Programming Language"* (*IEEE Software*, 2009). | Cross-layer DSL validation via a 17-bit per-control attribute capability table (`E0207`) and matching script-side member validation (`E0306`) across all 26 Win32 controls. | `src/html_parser.inc`, `src/parser.inc` |
+| 23 | Visser (2008 / 2009). *"WebDSL: A Case Study in Domain-Specific Language Engineering"* (GTTSE 2008) & *"Separation of Concerns and Linguistic Integration in the WebDSL Web Programming Language"* (*IEEE Software*, 2009). | Cross-layer DSL validation via a 24-bit per-control attribute capability table (`E0207`) and matching script-side member validation (`E0306`) across all 32 Win32 controls. | `src/html_parser.inc`, `src/parser.inc` |
 | 26 | Weimer and Necula (2004). *"Finding and Preventing Run-Time Error Handling Mistakes."* OOPSLA 2004. | Lexical LIFO `defer` compensation statements emitted before every early `return` and function/handler exit while preserving the pre-defer return value. | `src/parser.inc` |
 
 ---
@@ -61,6 +61,11 @@ Waml's compiler passes, runtime data structures, diagnostic format, and system A
 | 17 | Badros, Borning, and Stuckey (2001). *"The Cassowary Linear Arithmetic Constraint Solving Algorithm."* *ACM TOCHI*, 8(4), 267–306. | Declarative `anchor` and `flex` responsive child geometry applied atomically on `WM_SIZE` via `BeginDeferWindowPos`/`DeferWindowPos`/`EndDeferWindowPos`. | `src/runtime.inc`, `src/html_parser.inc` |
 | 20 | Porter and Duff (1984). *"Compositing Digital Images."* SIGGRAPH 1984. | Flicker-free off-screen double-buffered `<canvas>` compositing (`CreateCompatibleDC` + `BitBlt` on `WM_PAINT`) and GDI+ `<img>` decoding. | `src/gfx_runtime.inc` |
 | 29 | Czaplicki and Chong (2013). *"Asynchronous Functional Reactive Programming for GUIs."* PLDI 2013 (Elm). | Reactive `state` globals and `{{var}}` markup bindings lowered directly to static Win32 control sync calls (`RT_SYNC_BINDINGS`) without a virtual DOM. | `src/html_parser.inc`, `src/parser.inc` |
+| 30 | Nielsen (1993). *Usability Engineering* (Ch. 5, Response Times: 0.1s / 1.0s / 10s). Academic Press. | Indeterminate `<progress indeterminate />` (`PBS_MARQUEE` / `PBM_SETMARQUEE`) providing immediate animated liveness feedback for operations longer than 1 second with unknown duration. | `src/ui_ext_runtime.inc`, `src/html_parser.inc` |
+| 31 | Furnas and Bederson (1995). *"Space-Scale Diagrams: Understanding Multiscale Interfaces."* CHI 1995. | Native `<scrollview>` / `<div scrollable>` (`WamlScrollClass` with `ScrollWindowEx` and `WM_MOUSEWHEEL`) and `<splitter><pane>...</pane></splitter>` (`WamlSplitClass`) for bounded viewport navigation of large forms and master-detail layouts. | `src/ui_ext_runtime.inc`, `src/html_parser.inc` |
+| 32 | Shneiderman (1992, 1998). *"Tree Visualization with Tree-Maps"* (*ACM TOG*, 1992) & *Designing the User Interface* (Direct Manipulation, 3rd ed., 1998). | Multi-column HTML `<table>` (`<thead>`/`<th>`/`<tr>`/`<td>` + `LVS_EX_FULLROWSELECT \| LVS_EX_GRIDLINES`), nested `<tree>` (`addChild`/`expand`), direct-manipulation `<toolbar>`, `<commandlink>`, and `<splitbutton>`. | `src/ui_ext_runtime.inc`, `src/parser.inc` |
+| 33 | Norman (1988). *The Design of Everyday Things* (Constraints, Affordances & Natural Mapping). Basic Books. | Forcing-function numeric constraints via `<input type="number" min=.. max=..>` (`ES_NUMBER` + auto-buddied `msctls_updown32`), explicit mutual exclusion via `<radiogroup>` (`WS_GROUP`), and clear action affordances via `taskDialog(...)` and `<commandlink note="...">`. | `src/ui_ext_runtime.inc`, `src/html_parser.inc` |
+| 34 | Tufte (1983). *The Visual Display of Quantitative Information.* Graphics Press. | Visual hierarchy and typographic contrast through semantic HTML headings (`<h1>`–`<h3>`), `bold`, `size`, `color="#RRGGBB"`, `align`, and color-coded `<richedit>` log/code output (`ed.append(text, rgb)`). | `src/ui_ext_runtime.inc`, `src/runtime.inc` |
 
 ---
 

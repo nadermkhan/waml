@@ -931,6 +931,16 @@ tr:last-child td {
   font-size: 0.74rem;
 }
 
+.meta-pill {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  padding: 0.16rem 0.5rem;
+  border-radius: 4px;
+  background: var(--accent-tint);
+  color: var(--accent);
+  border: 1px solid var(--rule);
+}
+
 .api-ns-summary {
   margin: 0.65rem 0 0.9rem;
   font-size: 0.9rem;

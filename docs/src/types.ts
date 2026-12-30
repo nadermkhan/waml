@@ -3,17 +3,17 @@ export type SectionId = 'essentials' | 'guides' | 'reference' | 'resources';
 export type PageId =
   | 'overview'
   | 'get-started'
-  | 'architecture'
+  | 'tutorials'
   | 'guide-ui'
   | 'guide-language'
-  | 'guide-runtime'
+  | 'guide-concurrency'
   | 'guide-system'
+  | 'examples'
   | 'ref-controls'
   | 'ref-api'
   | 'ref-cli'
   | 'ref-diagnostics'
   | 'troubleshooting'
-  | 'research'
   | 'faq';
 
 export interface TocHeading {
@@ -30,7 +30,7 @@ export interface DocPageMeta {
   title: string;
   shortTitle: string;
   summary: string;
-  audience: 'All developers' | 'Getting started' | 'App builders' | 'Systems & compiler';
+  audience: 'All developers' | 'Getting started' | 'App builders';
   headings: TocHeading[];
   keywords: string[];
 }
@@ -42,10 +42,9 @@ export interface SpecItem {
 }
 
 export interface ControlItem {
-  num: string;
   tag: string;
   aliases: string;
-  win32: string;
+  description: string;
   scriptApi: string;
   attrs: string;
   group: 'root' | 'standard' | 'comctl6' | 'graphics';
@@ -62,6 +61,17 @@ export interface GalleryTab {
   codeLabel: string;
   code: string;
   tips: string[];
+}
+
+export interface CookbookExample {
+  id: string;
+  category: 'Desktop UI' | 'Database' | 'Networking' | 'Graphics' | 'Background & Admin';
+  title: string;
+  summary: string;
+  filename: string;
+  compileCmd: string;
+  highlights: string[];
+  code: string;
 }
 
 export interface ApiParam {
@@ -85,7 +95,6 @@ export interface ApiNamespace {
   id: string;
   name: string;
   header: string;
-  runtimeFile: string;
   summary: string;
   symbols: ApiSymbol[];
 }
@@ -99,27 +108,10 @@ export interface CliFlag {
 export interface DiagItem {
   code: string;
   kind: 'error' | 'warning';
-  category: 'Lexer' | 'Markup & Schema' | 'Script & Types' | 'Modules & Assets' | 'Static Lint';
+  category: 'Syntax' | 'Markup' | 'Types & Script' | 'Modules & Assets' | 'Warnings';
   title: string;
   trigger: string;
   fix: string;
-}
-
-export interface ResearchRef {
-  id: number;
-  area:
-    | 'Diagnostics & IDE'
-    | 'Optimization & Compaction'
-    | 'Types & DSL Safety'
-    | 'Memory & Concurrency'
-    | 'GUI & Reactivity'
-    | 'Security, Daemons & Parsing';
-  authors: string;
-  year: string;
-  title: string;
-  venue: string;
-  usage: string;
-  sourceFile: string;
 }
 
 export interface TroubleshootItem {

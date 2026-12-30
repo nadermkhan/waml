@@ -1,33 +1,26 @@
 # Waml
 
-> Waml v3.0 is a compiled Windows programming language that pairs HTML-inspired tags for 26 native Win32 controls with statically typed JS/TS-style scripts. Its 242,176-byte FASM x86-64 compiler emits standalone 25,088–47,616 byte Windows x86-64 PE64 executables, console utilities, headless daemons, and SCM services with zero Electron, WebView2, or external runtime DLLs. Created by Nader Mahbub Khan.
+> Waml v3.0 lets developers build standalone 25–47 KB native Windows desktop apps, CLI tools, system-tray daemons, and Windows services using HTML-like UI tags and typed JS/TS scripts — with zero Electron, zero WebView2, and zero runtime DLLs to ship. Created by Nader Mahbub Khan.
 
-## Core Facts
-- What it is: Standalone native Win32 language with 26 Common Controls v6 widgets, 17-bit compile-time attribute schema (E0207), modal <dialog>, reactive state/{{...}}, Windows 11 Dark Mode, <canvas>, GDI+ <img>, single-EXE embed: assets, static types, null safety (T?, ??), SSE2 floats, structs, LIFO defer, Hoard/TLS 64 KB arenas, Perceus local drops, task.run/spawn threads, SQLite3 (winsqlite3.dll), WinHTTP TLS, RFC 8259 JSON, C FFI, daemons/SCM services, and least-privilege UAC.
-- What it is not: Not a web browser, WebView2 wrapper, Electron bundler, CSS engine, or Node.js runtime.
-- Compiler: `waml.exe` (242,176 bytes, pure FASM x86-64 assembly, 155 Win32 APIs across 8 core DLLs, no external linker).
-- Output: Standalone PE64 `.exe` binaries (`25,088–47,616 bytes` across 35 built-in examples under `--Werror`).
-- Hardening & Crash Traces: ASLR (`HIGH_ENTROPY_VA`, `DYNAMIC_BASE`), `NX_COMPAT`, `.reloc`, RFC 1071 PE32+ CheckSum, and ASLR-safe VEH PC-to-line crash handler.
-- Diagnostics & IDE: 31 error codes (`E0101`–`E0403`), 9 warning codes (`W0101`–`W0110`), Toulmin single-line format, length-scaled Levenshtein suggestions, and `--check --json` powering `vscode-waml`.
-- Research Basis: 29 peer-reviewed CS papers and systems texts mapped directly to `src/`.
+## Quick Install (Windows PowerShell)
+Download `waml.exe` from GitHub Releases (`https://github.com/nadermkhan/waml/releases`), add its folder to your User `PATH`, and run `waml hello.waml` to compile `hello.exe`.
 
-## Documentation Portal Routes
+## Documentation Routes
 - Overview: https://nadermkhan.github.io/waml/#/overview
-- Get Started: https://nadermkhan.github.io/waml/#/get-started
-- Architecture & PE64: https://nadermkhan.github.io/waml/#/architecture
-- Win32 UI & Graphics: https://nadermkhan.github.io/waml/#/guides/ui
-- Language & Types: https://nadermkhan.github.io/waml/#/guides/language
-- Runtime & Concurrency: https://nadermkhan.github.io/waml/#/guides/runtime
-- Data, HTTP & System: https://nadermkhan.github.io/waml/#/guides/system
-- 26 Controls Reference: https://nadermkhan.github.io/waml/#/reference/controls
-- Standard Library API: https://nadermkhan.github.io/waml/#/reference/api
-- CLI, IDE & Signing: https://nadermkhan.github.io/waml/#/reference/cli
-- Diagnostics (40): https://nadermkhan.github.io/waml/#/reference/diagnostics
+- Download & Install: https://nadermkhan.github.io/waml/#/get-started
+- Step-by-Step Tutorials: https://nadermkhan.github.io/waml/#/tutorials
+- UI, Layout, Dialogs & Graphics: https://nadermkhan.github.io/waml/#/guides/ui
+- Language, Types, Structs & Defer: https://nadermkhan.github.io/waml/#/guides/language
+- Background Tasks & Memory: https://nadermkhan.github.io/waml/#/guides/concurrency
+- SQLite, HTTP, JSON, Files, FFI, Daemons & UAC: https://nadermkhan.github.io/waml/#/guides/system
+- Extended Examples Cookbook: https://nadermkhan.github.io/waml/#/examples
+- UI Controls Reference (26 Widgets): https://nadermkhan.github.io/waml/#/reference/controls
+- Standard Library API Reference: https://nadermkhan.github.io/waml/#/reference/api
+- CLI, VS Code & Code Signing: https://nadermkhan.github.io/waml/#/reference/cli
+- Errors & Warnings (40 Codes): https://nadermkhan.github.io/waml/#/reference/diagnostics
 - Troubleshooting: https://nadermkhan.github.io/waml/#/troubleshooting
-- Research (29 Papers): https://nadermkhan.github.io/waml/#/research
 - FAQ & Compatibility: https://nadermkhan.github.io/waml/#/faq
 
 ## Links
 - GitHub Repository: https://github.com/nadermkhan/waml
-- Standalone Manuals: https://github.com/nadermkhan/waml/tree/main/manual
-- README: https://github.com/nadermkhan/waml/blob/main/README.md
+- Releases: https://github.com/nadermkhan/waml/releases

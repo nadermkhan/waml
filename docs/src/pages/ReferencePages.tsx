@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Callout } from '../components/Callout';
 import { CodeBlock } from '../components/CodeBlock';
-import { API_NAMESPACES, CLI_FLAGS, CONTROLS, DIAGNOSTICS, RESEARCH_REFS } from '../data/reference';
+import { API_NAMESPACES, CLI_FLAGS, CONTROLS, DIAGNOSTICS } from '../data/reference';
 import { FAQ_ITEMS } from '../data/site';
 import { SNIPPETS, TROUBLESHOOTING_ITEMS } from '../data/troubleshooting';
-import type { ControlItem, DiagItem, PageId, ResearchRef } from '../types';
+import type { ControlItem, DiagItem, PageId } from '../types';
 
 interface RefProps {
   pageId: PageId;
@@ -15,7 +15,6 @@ export function ReferencePages({ pageId }: RefProps) {
   const [apiFilter, setApiFilter] = useState<string>('all');
   const [diagFilter, setDiagFilter] = useState<'all' | 'error' | 'warning' | DiagItem['category']>('all');
   const [diagQuery, setDiagQuery] = useState('');
-  const [refArea, setRefArea] = useState<'all' | ResearchRef['area']>('all');
 
   const filteredControls = useMemo(
     () => (ctrlGroup === 'all' ? CONTROLS : CONTROLS.filter((c) => c.group === ctrlGroup)),
@@ -40,40 +39,34 @@ export function ReferencePages({ pageId }: RefProps) {
     });
   }, [diagFilter, diagQuery]);
 
-  const filteredRefs = useMemo(
-    () => (refArea === 'all' ? RESEARCH_REFS : RESEARCH_REFS.filter((r) => r.area === refArea)),
-    [refArea],
-  );
-
   if (pageId === 'ref-controls') {
     return (
       <>
         <section id="schema-overview" className="doc-block">
-          <h2>Compile-time 17-bit capability validation (E0207)</h2>
+          <h2>Compile-time attribute validation</h2>
           <p>
-            <code>src/html_parser.inc</code> validates every attribute against a 17-bit per-control bitmask (
-            <code>ctrl_attr_caps</code>) after resolving <code>&lt;input type=&quot;...&quot;&gt;</code>, so attribute
-            order never matters (<code>&lt;input checked type=&quot;checkbox&quot; /&gt;</code> passes;{' '}
-            <code>&lt;label shield&gt;</code> fails with <code>E0207</code>). Script-side member access is checked by
-            matching control-kind rules (<code>E0306</code>).
+            Waml checks every UI tag attribute and script property at compile time. If you place an unsupported
+            attribute on a widget (such as <code>shield</code> on a <code>&lt;label&gt;</code>) or call an unsupported
+            method (such as <code>.add()</code> on a <code>&lt;button&gt;</code>), the compiler stops with a clear error
+            (<code>E0207</code> / <code>E0306</code>) and tells you which controls support it.
           </p>
-          <Callout kind="important">
-            All 26 widgets also support the base layout attributes (<code>id</code>, <code>x/y/w/h</code>,{' '}
-            <code>anchor</code>, <code>flex</code>, <code>tip</code>) except auto-docked <code>&lt;statusbar&gt;</code>{' '}
-            and auto-buddied <code>&lt;spinner&gt;</code>.
+          <Callout kind="tip">
+            Most widgets accept <code>id</code>, optional layout coordinates (<code>x</code>, <code>y</code>,{' '}
+            <code>w</code>, <code>h</code>), responsive layout (<code>anchor</code>, <code>flex</code>), and hover
+            tooltips (<code>tip=&quot;...&quot;</code>).
           </Callout>
         </section>
 
         <section id="controls-table" className="doc-block">
-          <h2>Filterable controls reference</h2>
+          <h2>Filterable controls table</h2>
           <div className="chip-row" role="group" aria-label="Filter controls by category">
             {(
               [
                 ['all', `All (${CONTROLS.length})`],
-                ['root', 'Roots (3)'],
-                ['standard', 'Standard Win32 (12)'],
-                ['comctl6', 'Common Controls v6 (12)'],
-                ['graphics', '2D Graphics (2)'],
+                ['root', 'App Roots (3)'],
+                ['standard', 'Standard Controls (12)'],
+                ['comctl6', 'Rich Windows Controls (12)'],
+                ['graphics', 'Images & 2D Canvas (2)'],
               ] as const
             ).map(([val, label]) => (
               <button
@@ -90,21 +83,19 @@ export function ReferencePages({ pageId }: RefProps) {
             <table>
               <thead>
                 <tr>
-                  <th>#</th>
                   <th>Tag</th>
                   <th>Aliases</th>
-                  <th>Win32 Class</th>
+                  <th>What it renders</th>
                   <th>Script API</th>
-                  <th>Allowed Attributes</th>
+                  <th>Supported Attributes</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredControls.map((c) => (
                   <tr key={c.tag}>
-                    <td><code>{c.num}</code></td>
                     <td><code>{c.tag}</code></td>
                     <td>{c.aliases}</td>
-                    <td><code>{c.win32}</code></td>
+                    <td>{c.description}</td>
                     <td><code>{c.scriptApi}</code></td>
                     <td>{c.attrs}</td>
                   </tr>
@@ -119,8 +110,8 @@ export function ReferencePages({ pageId }: RefProps) {
           <p>
             <code>&lt;input&gt;</code> accepts seven <code>type</code> values: <code>text</code> (default),{' '}
             <code>password</code>, <code>checkbox</code>, <code>radio</code>, <code>range</code>, <code>date</code>,
-            and <code>button</code>. Any other value fails at compile time with <code>E0206</code> and a Levenshtein
-            suggestion.
+            and <code>button</code>. Attributes can be written in any order (for example{' '}
+            <code>&lt;input checked type=&quot;checkbox&quot; /&gt;</code>).
           </p>
         </section>
       </>
@@ -132,8 +123,8 @@ export function ReferencePages({ pageId }: RefProps) {
       <section id="api-browser" className="doc-block">
         <h2>Browse APIs by namespace</h2>
         <p>
-          Every runtime namespace is tree-shaken at compile time. Filter by namespace to inspect exact signatures,
-          return types, parameters, and threading or memory constraints.
+          Filter by namespace to look up signatures, parameters, return values, and usage examples. Unused libraries
+          are omitted automatically from your compiled executable.
         </p>
         <div className="chip-row" role="group" aria-label="Filter API namespaces">
           <button
@@ -163,7 +154,6 @@ export function ReferencePages({ pageId }: RefProps) {
                   <h3>{ns.name}</h3>
                   <p className="muted-sm">{ns.header}</p>
                 </div>
-                <code className="pill-code">{ns.runtimeFile}</code>
               </div>
               <p className="api-ns-summary">{ns.summary}</p>
               <div className="api-symbol-list">
@@ -183,7 +173,7 @@ export function ReferencePages({ pageId }: RefProps) {
                         ))}
                       </ul>
                     )}
-                    {sym.notes && <p className="api-note">Note: {sym.notes}</p>}
+                    {sym.notes && <p className="api-note">Tip: {sym.notes}</p>}
                     {sym.example && <CodeBlock label={sym.name} code={sym.example} />}
                   </div>
                 ))}
@@ -201,8 +191,8 @@ export function ReferencePages({ pageId }: RefProps) {
         <section id="cli-flags" className="doc-block">
           <h2>waml.exe command-line options</h2>
           <p>
-            Usage: <code>waml.exe [options] &lt;source.waml&gt; [-o &lt;output.exe&gt;]</code>. Unrecognized flags and
-            unexpected positional arguments abort with a non-zero exit code instead of silently becoming output paths.
+            Usage: <code>waml [options] &lt;source.waml&gt; [-o &lt;output.exe&gt;]</code>. Typoed flags are rejected
+            with an error instead of being treated as output filenames.
           </p>
           <div className="table-wrap">
             <table>
@@ -210,7 +200,7 @@ export function ReferencePages({ pageId }: RefProps) {
                 <tr>
                   <th>Flag</th>
                   <th>Default</th>
-                  <th>Behavior</th>
+                  <th>Description</th>
                 </tr>
               </thead>
               <tbody>
@@ -226,35 +216,33 @@ export function ReferencePages({ pageId }: RefProps) {
           </div>
         </section>
 
-        <section id="json-protocol" className="doc-block">
-          <h2>Structured JSON output (--check --json)</h2>
-          <p>
-            <code>waml.exe --check --json file.waml</code> runs the full parser, schema, type, null, and optimization
-            pipeline without touching disk and prints a single JSON object consumed directly by <code>vscode-waml</code>:
-          </p>
-          <CodeBlock label="waml.exe --check --json output" code={SNIPPETS.jsonCheck} />
-        </section>
-
         <section id="vscode-ext" className="doc-block">
           <h2>VS Code extension (vscode-waml)</h2>
           <p>
-            <code>vscode-waml/</code> has zero runtime dependencies and delegates diagnostics, 17-bit control attribute
-            completions, struct fields, inferred symbols, Quick Fixes, Compile (<code>Ctrl+Shift+B</code>), and Build
-            &amp; Run (<code>F5</code>) straight to <code>waml.exe --check --json</code>.
+            Provides syntax highlighting, live diagnostics while typing, Quick Fix lightbulbs for typos, hover docs,
+            autocomplete for control IDs and struct fields, Compile (<code>Ctrl+Shift+B</code>), and Build &amp; Run (
+            <code>F5</code>).
           </p>
-          <CodeBlock
-            label="PowerShell — Test and install vscode-waml"
-            code={`cd vscode-waml\nnpm install\nnpm test\nnpm run package\ncode --install-extension waml-lang-3.0.0.vsix`}
-          />
+          <CodeBlock label="Install vscode-waml" code={SNIPPETS.installVscode} />
+        </section>
+
+        <section id="json-protocol" className="doc-block">
+          <h2>Editor integration (--check --json)</h2>
+          <p>
+            Building editor plugins or CI checks? Run <code>waml --check --json app.waml</code> to receive structured
+            JSON containing diagnostics, declared controls, structs, functions, and symbols without writing an{' '}
+            <code>.exe</code> to disk.
+          </p>
+          <CodeBlock label="Check without compiling" code={SNIPPETS.jsonCheck} />
         </section>
 
         <section id="code-signing" className="doc-block">
-          <h2>Authenticode signing with signtool.exe</h2>
+          <h2>Signing release builds with signtool.exe</h2>
           <p>
-            Emitted PE64 binaries include a valid RFC 1071 PE32+ CheckSum, <code>VS_VERSION_INFO</code>,{' '}
-            <code>RT_MANIFEST</code>, ASLR, and DEP/NX so they sign cleanly with the Windows SDK:
+            Compiled executables include valid Windows version metadata, manifests, and PE checksums, so you can sign
+            them directly for distribution with Windows SDK <code>signtool.exe</code>:
           </p>
-          <CodeBlock label="PowerShell — Sign release binary" code={SNIPPETS.signing} />
+          <CodeBlock label="PowerShell — Sign release executable" code={SNIPPETS.signing} />
         </section>
       </>
     );
@@ -263,15 +251,13 @@ export function ReferencePages({ pageId }: RefProps) {
   if (pageId === 'ref-diagnostics') {
     return (
       <>
-        <section id="toulmin-format" className="doc-block">
-          <h2>Toulmin single-line output and Levenshtein scaling</h2>
+        <section id="diag-format" className="doc-block">
+          <h2>Reading Waml compiler messages</h2>
           <p>
-            <code>src/diag.inc</code> formats every diagnostic around a single offending line, token-aligned caret span,
-            module-accurate filename/line attribution, and length-scaled Wagner-Fischer Levenshtein suggestions (
-            <code>len &lt;= 1</code>: disabled; <code>2..3</code>: dist 1; <code>4..6</code>: dist 2; <code>&gt;= 7</code>:
-            dist 3; struct fields scoped exclusively to the target struct).
+            Every error and warning highlights the exact line and token, suggests likely typos (
+            <code>did you mean &apos;...&apos;?</code>), and prints a concrete fix hint:
           </p>
-          <CodeBlock label="Toulmin diagnostic example (E0207)" code={SNIPPETS.toulminDiag} variant="diag" />
+          <CodeBlock label="Example compiler diagnostic" code={SNIPPETS.diagSample} variant="diag" />
         </section>
 
         <section id="diag-catalog" className="doc-block">
@@ -283,9 +269,9 @@ export function ReferencePages({ pageId }: RefProps) {
                   ['all', 'All (40)'],
                   ['error', 'Errors (31)'],
                   ['warning', 'Warnings (9)'],
-                  ['Lexer', 'Lexer'],
-                  ['Markup & Schema', 'Markup & Schema'],
-                  ['Script & Types', 'Script & Types'],
+                  ['Syntax', 'Syntax'],
+                  ['Markup', 'Markup'],
+                  ['Types & Script', 'Types & Script'],
                   ['Modules & Assets', 'Modules & Assets'],
                 ] as const
               ).map(([val, label]) => (
@@ -300,7 +286,7 @@ export function ReferencePages({ pageId }: RefProps) {
               ))}
             </div>
             <label htmlFor="diag-inline-filter" className="sr-only">
-              Filter diagnostics by code or message
+              Filter diagnostics by code or keyword
             </label>
             <input
               id="diag-inline-filter"
@@ -318,7 +304,7 @@ export function ReferencePages({ pageId }: RefProps) {
                   <th>Code</th>
                   <th>Category</th>
                   <th>Title</th>
-                  <th>Trigger &amp; Fix</th>
+                  <th>Cause &amp; How to Fix</th>
                 </tr>
               </thead>
               <tbody>
@@ -352,86 +338,23 @@ export function ReferencePages({ pageId }: RefProps) {
               <h2>{item.symptom}</h2>
               {item.code && <span className="badge badge-error">{item.code}</span>}
             </div>
-            <h3>Likely causes</h3>
+            <h3>Common causes</h3>
             <ul>
               {item.causes.map((c) => (
                 <li key={c}>{c}</li>
               ))}
             </ul>
-            <h3>Diagnose</h3>
+            <h3>How to check</h3>
             <p>{item.diagnose}</p>
-            <h3>Corrective action</h3>
+            <h3>Fix</h3>
             <p>{item.fix}</p>
             {item.snippet && <CodeBlock label={item.snippet.label} code={item.snippet.code} />}
-            <Callout kind="tip" title="Verify fix">
+            <Callout kind="tip" title="Verify">
               {item.verify}
             </Callout>
           </section>
         ))}
       </>
-    );
-  }
-
-  if (pageId === 'research') {
-    const areas: ResearchRef['area'][] = [
-      'Diagnostics & IDE',
-      'Optimization & Compaction',
-      'Types & DSL Safety',
-      'Memory & Concurrency',
-      'GUI & Reactivity',
-      'Security, Daemons & Parsing',
-    ];
-    return (
-      <section id="research-filter" className="doc-block">
-        <h2>Filter papers by engineering area</h2>
-        <p>
-          Every major subsystem in Waml maps directly to published computer science research. Filter by engineering area
-          to inspect the citation, design decision, and implementing source file.
-        </p>
-        <div className="chip-row" role="group" aria-label="Filter research areas">
-          <button
-            type="button"
-            className={`filter-btn ${refArea === 'all' ? 'active' : ''}`}
-            onClick={() => setRefArea('all')}
-          >
-            All ({RESEARCH_REFS.length})
-          </button>
-          {areas.map((a) => (
-            <button
-              key={a}
-              type="button"
-              className={`filter-btn ${refArea === a ? 'active' : ''}`}
-              onClick={() => setRefArea(a)}
-            >
-              {a}
-            </button>
-          ))}
-        </div>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Citation</th>
-                <th>Engineering Application in Waml</th>
-                <th>Source</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredRefs.map((r) => (
-                <tr key={r.id}>
-                  <td><code>[{r.id}]</code></td>
-                  <td>
-                    <strong>{r.authors}</strong> ({r.year}). <em>{r.title}</em>. {r.venue}.
-                  </td>
-                  <td>{r.usage}</td>
-                  <td><code>{r.sourceFile}</code></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
     );
   }
 
@@ -451,24 +374,36 @@ export function ReferencePages({ pageId }: RefProps) {
       </section>
 
       <section id="compatibility" className="doc-block">
-        <h2>Platform and DLL compatibility</h2>
+        <h2>System requirements</h2>
         <ul>
-          <li><strong>Target OS:</strong> Windows x86-64 (Windows 10 / 11 for Per-Monitor DPI v2, <code>winsqlite3.dll</code>, and Windows 11 Dark Mode).</li>
-          <li><strong>Build toolchain:</strong> FASM for Windows (only to assemble <code>waml.exe</code>); zero runtime dependencies for compiled apps.</li>
-          <li><strong>Dynamic DLL loading:</strong> <code>winsqlite3.dll</code>, <code>winhttp.dll</code>, <code>gdiplus.dll</code>, <code>dwmapi.dll</code>, and <code>uxtheme.dll</code> load only if invoked.</li>
+          <li><strong>Operating System:</strong> 64-bit Windows (Windows 10 or Windows 11 recommended for Per-Monitor DPI v2, built-in SQLite3, and Windows 11 Dark Mode).</li>
+          <li><strong>Developer machine:</strong> Only <code>waml.exe</code> (plus optional VS Code with <code>vscode-waml</code>). No C compiler, SDK, or Node.js required to build Waml apps.</li>
+          <li><strong>End-user machine:</strong> Zero dependencies — distribute your compiled <code>.exe</code> directly.</li>
         </ul>
       </section>
 
-      <section id="verification" className="doc-block">
-        <h2>Automated verification suite (build.ps1)</h2>
-        <p>Verified locally and in GitHub Actions (<code>.github/workflows/ci-windows.yml</code>):</p>
+      <section id="internals-link" className="doc-block">
+        <h2>Compiler internals and contributing</h2>
+        <p>
+          Curious about how the compiler works under the hood, or want to contribute to the language itself? The
+          repository includes dedicated contributor documentation on GitHub:
+        </p>
         <ul>
-          <li>39/39 pure FASM x86-64 assembly unit tests (<code>tests/unit_lifecycle_test.asm</code>)</li>
-          <li>35/35 example programs compiled under <code>--Werror</code> (<code>25,088–47,616 bytes</code>)</li>
-          <li>13 CLI language, stdlib, SQLite3, TLS arena, hash-map, and optimizer suites</li>
-          <li>8 Win32 GUI, daemon, modal <code>&lt;dialog&gt;</code>, reactive <code>state</code>, embedded asset, Dark Mode, and &gt;10 KB UTF-8 <code>&lt;textarea&gt;</code> E2E suites</li>
-          <li>9/9 live loopback WinHTTP HTTPS/HTTP E2E checks + live ASLR-safe VEH crash trace check</li>
-          <li>11 negative compiler, CLI flag, JSON metadata, and optimizer regression checks + 6/6 <code>vscode-waml</code> tests</li>
+          <li>
+            <a href="https://github.com/nadermkhan/waml/blob/main/manual/architecture.md" target="_blank" rel="noreferrer">
+              Compiler Architecture &amp; PE64 Binary Format ↗
+            </a>
+          </li>
+          <li>
+            <a href="https://github.com/nadermkhan/waml/blob/main/manual/runtime-and-memory.md" target="_blank" rel="noreferrer">
+              Runtime, Memory &amp; Concurrency Internals ↗
+            </a>
+          </li>
+          <li>
+            <a href="https://github.com/nadermkhan/waml/blob/main/manual/research.md" target="_blank" rel="noreferrer">
+              Research Bibliography (29 Peer-Reviewed Papers) ↗
+            </a>
+          </li>
         </ul>
       </section>
     </>

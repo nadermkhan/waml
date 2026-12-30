@@ -6,34 +6,34 @@ export const TROUBLESHOOTING_ITEMS: TroubleshootItem[] = [
     symptom: 'error[E0207]: unsupported attribute \'...\'',
     code: 'E0207',
     causes: [
-      'An HTML attribute was placed on a Win32 control whose 17-bit capability mask forbids it (for example shield on <label>, placeholder on <button>, or readonly on <checkbox>).',
-      'An attribute was applied to <input> with a type="..." that changes its underlying control kind (for example placeholder on <input type="checkbox">).',
+      'You placed an attribute on a control that does not support it (for example shield on <label>, placeholder on <button>, or readonly on <checkbox>).',
+      'You set <input type="checkbox"> or <input type="button"> along with a text-box-only attribute such as placeholder.',
     ],
-    diagnose: 'Read the help line printed under the caret span or inspect controls[].caps via waml.exe --check --json file.waml.',
-    fix: 'Remove the unsupported attribute or switch to the control tag that natively implements that Win32 message.',
-    verify: 'Run waml.exe --check file.waml and confirm exit code 0 with zero E0207 diagnostics.',
+    diagnose: 'Read the help line printed directly beneath the caret span in the compiler output.',
+    fix: 'Remove the attribute or switch to a control that supports it (see the UI Controls reference).',
+    verify: 'Run waml --check app.waml and confirm zero E0207 errors.',
     snippet: {
-      label: 'Before / After (E0207)',
-      code: `// Fails with E0207: shield is only valid on <button>
+      label: 'Before / After',
+      code: `// Error E0207: shield is only valid on <button>
 <label id="lbl" shield>Run as admin</label>
 
-// Valid: native BCM_SETSHIELD on <button>
+// Valid: native UAC shield badge on <button>
 <button id="btn" shield onclick="elevateNow()">Run as admin</button>`,
     },
   },
   {
     id: 'ts-null',
-    symptom: 'error[E0315] or error[E0316]: null assignment or unguarded nullable use',
+    symptom: 'error[E0315] or error[E0316]: null safety error',
     code: 'E0315 / E0316',
     causes: [
-      'Assigning null to a non-nullable binding such as let name: string = null; (E0315).',
-      'Using a nullable T? value in an expression or control update without unwrapping via ?? (E0316).',
+      'Assigning null to a non-nullable variable such as let name: string = null; (E0315).',
+      'Using a nullable T? variable directly without unwrapping it via ?? (E0316).',
     ],
-    diagnose: 'Check the variable’s type annotation (T vs T?) on the declaration line reported by the compiler.',
-    fix: 'Mark genuinely optional values with T? and unwrap them with ?? before passing to non-nullable operations.',
-    verify: 'Run waml.exe --check --Werror file.waml.',
+    diagnose: 'Check whether the variable is declared with ? (nullable) or without ? (non-nullable).',
+    fix: 'Mark genuinely optional bindings as T? and unwrap them with ?? before using them.',
+    verify: 'Run waml --check --Werror app.waml.',
     snippet: {
-      label: 'Unwrapping T? with ??',
+      label: 'Unwrapping nullable values with ??',
       code: `let nick: string? = null;
 let display: string = nick ?? "Guest";
 greetingLbl.text = "Hello, " + display;`,
@@ -44,30 +44,30 @@ greetingLbl.text = "Hello, " + display;`,
     symptom: 'error[E0403]: embedded asset not found',
     code: 'E0403',
     causes: [
-      'The file path after embed: does not exist relative to the .waml source file or current working directory.',
-      'The program exceeded the embedded .rsrc RT_RCDATA budget (max 16 files or 2 MB total).',
+      'The image file path after embed: does not exist relative to your .waml file or working directory.',
+      'Your app exceeded the embedded asset limit (16 files or 2 MB total).',
     ],
-    diagnose: 'Confirm the relative path from the directory containing your .waml file (for example embed:assets/logo.png).',
-    fix: 'Place the PNG/JPG/BMP asset at the expected relative path or keep total embedded assets under 2 MB.',
-    verify: 'Recompile and confirm the output .exe renders the image even after moving the .exe to another folder.',
+    diagnose: 'Check the exact relative path after embed: (for example embed:assets/logo.png).',
+    fix: 'Move the PNG/JPG/BMP asset into the expected folder or reduce total embedded asset size below 2 MB.',
+    verify: 'Recompile, move the output .exe to another folder, and confirm the image still renders.',
   },
   {
     id: 'ts-threads',
-    symptom: 'UI becomes unresponsive during HTTP/SQLite work, or control update does nothing from a worker',
+    symptom: 'Window freezes during HTTP requests or heavy file reads',
     causes: [
-      'Running blocking http.get() or heavy loops directly inside an onclick handler freezes the main Win32 message loop.',
-      'Win32 HWND handles have strict thread affinity and must only be mutated on the main UI thread.',
+      'Calling http.get(), process.run(), or large loops directly inside onclick blocks the UI message loop.',
+      'Mutating UI controls directly from inside a worker function instead of the completion callback.',
     ],
-    diagnose: 'Check whether blocking I/O runs inside an event handler or whether a worker function touches control properties directly.',
-    fix: 'Move blocking work into a worker function passed to task.run(workFn, doneFn) and perform all control updates inside doneFn, which Waml marshals onto the UI thread via PostMessageW(WM_APP + 1).',
-    verify: 'Drag the window while the background request runs; the UI stays responsive and updates cleanly when doneFn fires.',
+    diagnose: 'Look for blocking calls inside onclick/onchange handlers.',
+    fix: 'Run blocking work inside task.run(workFn, doneFn) and update controls exclusively inside doneFn.',
+    verify: 'Drag the window while the request runs; the UI stays responsive and updates when doneFn fires.',
     snippet: {
-      label: 'Actor-safe background HTTP fetch',
+      label: 'Non-blocking HTTP call',
       code: `function fetchRemote(): string {
   return http.get("https://httpbin.org/get");
 }
 function onFetched(body: string) {
-  statusLbl.text = "Bytes: " + String(len(body));
+  statusLbl.text = "Received " + String(body.length) + " bytes";
 }
 function startFetch() {
   task.run(fetchRemote, onFetched);
@@ -79,121 +79,146 @@ function startFetch() {
     symptom: 'waml crash: exception 0xC0000005 at app.waml:LINE',
     code: '0xC0000005',
     causes: [
-      'Dereferencing a null or freed raw ptr via mem.read64() / mem.write64() or an invalid FFI pointer.',
-      'Passing a mismatched argument count or pointer type into dynamic ffi.call().',
+      'Reading or writing through a null or already-freed ptr from mem.alloc().',
+      'Passing wrong argument types or counts to a dynamic ffi.call().',
     ],
-    diagnose: 'Waml’s Vectored Exception Handler automatically maps the ASLR-relocated instruction pointer (and up to 4 caller stack frames) through the embedded .rdata linetab back to the exact .waml line number.',
-    fix: 'Inspect the reported line for raw pointer reads/writes or FFI calls. Guard raw pointers against 0 and prefer declarative extern "..." declarations over dynamic ffi.call().',
-    verify: 'Recompile with --Werror and confirm the line runs cleanly without triggering RT_CRASH_HANDLER.',
+    diagnose: 'Waml automatically prints the exact .waml filename and line number where the crash originated — no debug symbols or PDB files required.',
+    fix: 'Inspect the reported line, guard raw pointers against 0, and prefer typed extern "..." declarations over dynamic ffi.call().',
+    verify: 'Recompile with --Werror and re-run the failing action.',
   },
   {
-    id: 'ts-fasm',
-    symptom: 'FASM.EXE not found when running build.ps1',
+    id: 'ts-path',
+    symptom: 'waml is not recognized as the name of a cmdlet',
     causes: [
-      'Flat Assembler for Windows is not in PATH, FASM_EXE, FASM_DIR, or the default path.',
+      'The folder containing waml.exe has not been added to your Windows User PATH, or you need to open a new terminal after adding it.',
     ],
-    diagnose: 'Check where FASM.EXE is extracted on your machine.',
-    fix: 'Pass -FasmPath explicitly to build.ps1, or set the FASM_EXE or FASM_DIR environment variable.',
-    verify: 'Run .\\build.ps1 -FasmPath C:\\fasm\\FASM.EXE and verify waml.exe (242,176 bytes) assembles and all test suites pass.',
+    diagnose: 'Run Get-Command waml in a fresh PowerShell window.',
+    fix: 'Run the PATH setup snippet on the Download & Install page, then restart your terminal or VS Code.',
+    verify: 'Run waml --version and confirm it prints Waml v3.0.',
   },
 ];
 
 export const SNIPPETS = {
-  build: `# Assemble waml.exe, run 39 ASM unit tests, compile 35 examples (--Werror),
-# and execute CLI, GUI, daemon, WinHTTP, crash-trace, and compiler suites
-powershell -ExecutionPolicy Bypass -File build.ps1
+  installPowershell: `# 1. Create a folder for Waml and download waml.exe from GitHub Releases
+New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\\Waml" | Out-Null
+Invoke-WebRequest "https://github.com/nadermkhan/waml/releases/latest/download/waml.exe" \`
+  -OutFile "$env:LOCALAPPDATA\\Waml\\waml.exe"
 
-# Custom FASM path (also reads FASM_EXE, FASM_DIR, or PATH)
-.\\build.ps1 -FasmPath C:\\fasm\\FASM.EXE
+# 2. Add Waml to your User PATH (restart terminal once afterward)
+$dir = "$env:LOCALAPPDATA\\Waml"
+$cur = [Environment]::GetEnvironmentVariable("Path", "User")
+if ($cur -notlike "*$dir*") {
+  [Environment]::SetEnvironmentVariable("Path", "$cur;$dir", "User")
+}
 
-# Compile any .waml source file into a standalone PE64 executable
-.\\waml.exe examples\\hello.waml -o build\\hello.exe
-.\\build\\hello.exe`,
+# 3. Verify installation in a new PowerShell window
+waml --version`,
 
-  hello: `<window title="Hello Waml" width=380 height=150>
-  <label id="info" x=20 y=22 w=340 h=24>Welcome to Waml — native Win32!</label>
-  <button x=20 y=64 w=150 h=34 onclick="sayHi()">Say Hello</button>
-  <button x=190 y=64 w=150 h=34 onclick="close()">Quit</button>
+  installVscode: `# Download or clone the VS Code extension from the repo and install it
+git clone https://github.com/nadermkhan/waml.git
+cd waml\\vscode-waml
+npm install
+npm run package
+code --install-extension waml-lang-3.0.0.vsix`,
+
+  firstHello: `<window title="Hello Waml" width=380 height=160>
+  <label id="info">Click the button below to test native Windows UI.</label>
+  <row>
+    <button onclick="sayHi()">Say Hello</button>
+    <button onclick="close()">Quit</button>
+  </row>
 </window>
 
 <script>
   function sayHi() {
-    alert("Hello from native x86-64 Win32!", "Waml");
-    info.text = "Clicked! ComCtl v6 + DPI v2 active.";
+    alert("Hello from your standalone Windows app!", "Waml");
+    info.text = "Clicked! Ready to build more.";
   }
 </script>`,
 
-  autolayout: `<window title="Coordinate-Free Layout" width=400>
-  <label>Project name:</label>
-  <input id="proj" placeholder="waml-tool" />
+  compileHello: `# Compile hello.waml into a standalone hello.exe
+waml hello.waml
+
+# Run your app (no runtime or DLLs needed)
+.\\hello.exe`,
+
+  packageRelease: `# Package with custom icon, product name, version, and author metadata
+waml app.waml -o dist\\MyApp.exe \`
+  --icon app.ico \`
+  --app "MyApp" \`
+  --ver 1.0.0.0 \`
+  --author "Your Name" \`
+  --desc "Native Windows desktop utility" \`
+  --Werror`,
+
+  quickTaste: `<window title="Quick Counter" width=440 height=180 theme="dark">
+  <label>Progress: {{count}}%</label>
+  <progress value={{count}} />
   <row>
-    <button onclick="createProj()">Create</button>
-    <button onclick="close()">Cancel</button>
+    <button onclick="add()">+25%</button>
+    <button onclick="count = 0;">Reset</button>
+    <button onclick="close()">Quit</button>
   </row>
-  <progress value={{pct}} />
-  <statusbar id="sb">Ready</statusbar>
 </window>
 
 <script>
-  state pct: int = 35;
-  function createProj() {
-    pct = 100;
-    sb.text = "Created " + proj.value;
-  }
-</script>`,
+  state count: int = 25;
 
-  todo: `<window title="Waml Tasks" width=460 height=340 resizable="true">
-  <row>
-    <input id="taskIn" placeholder="Add a task..." flex="1" />
-    <button onclick="addTask()">Add</button>
-  </row>
-  <checkbox id="urgent">Mark urgent</checkbox>
-  <listbox id="list" anchor="fill" ondblclick="removeTask()">
-    <option>Inspect PE64 sections</option>
-  </listbox>
-  <row>
-    <button onclick="removeTask()">Remove Selected</button>
-    <button onclick="clearAll()">Clear All</button>
-  </row>
-  <statusbar id="sb">Tasks: {{count}}</statusbar>
-</window>
-
-<script>
-  state count: int = 1;
-
-  function addTask() {
-    let txt: string = taskIn.value.trim();
-    if (txt == "") { return; }
-    if (urgent.checked) { txt = "[!] " + txt; }
-    list.add(txt);
-    taskIn.value = "";
-    count = count + 1;
-  }
-
-  function removeTask() {
-    if (list.index >= 0) {
-      list.remove(list.index);
-      count = count - 1;
-    }
-  }
-
-  function clearAll() {
-    if (confirm("Clear all tasks?", "Confirm")) {
-      list.clear();
-      count = 0;
+  function add() {
+    if (count < 100) {
+      count = count + 25;
     }
   }
 </script>`,
 
-  lifecycle: `<window title="Editor" width=640 height=420 resizable="true"
-        onload="init()"
-        onresize="relayout()"
+  tutReactive: `<window title="Workspace Preferences" width=400 height=200 theme="dark">
+  <label>Signed in as: {{userName}}</label>
+  <label>Auto-save interval: {{intervalSec}}s</label>
+  <progress value={{intervalSec}} />
+  <row>
+    <button onclick="settingsDlg.open()">Edit Preferences...</button>
+    <button onclick="close()">Close</button>
+  </row>
+</window>
+
+<dialog id="settingsDlg" title="Edit Preferences" width=360 height=215>
+  <label>Display name:</label>
+  <input id="nameBox" placeholder="Enter your name..." />
+
+  <label>Auto-save seconds (10–100):</label>
+  <slider id="secSlider" value=30 onchange="intervalSec = secSlider.value;" />
+
+  <row>
+    <button onclick="savePrefs()">Save</button>
+    <button onclick="settingsDlg.close()">Cancel</button>
+  </row>
+</dialog>
+
+<script>
+  state userName: string = "Guest";
+  state intervalSec: int = 30;
+
+  function savePrefs() {
+    let next: string = nameBox.value.trim();
+    if (next == "") {
+      warn("Please enter a display name.", "Preferences");
+      nameBox.focus();
+      return;
+    }
+    userName = next;
+    settingsDlg.close();
+  }
+</script>`,
+
+  lifecycle: `<window title="Notes" width=600 height=400 resizable="true"
+        onload="onReady()"
+        onresize="onResize()"
         onkeydown="onKey()"
-        ondrop="openDropped()"
+        ondrop="onDropFile()"
         onclose="if (dirty) event.preventDefault();"
-        onunload="cleanup()">
+        onunload="onExit()">
   <menu title="&File">
-    <item title="Save" shortcut="Ctrl+S" onclick="saveDoc()" />
+    <item title="Save" shortcut="Ctrl+S" onclick="saveNow()" />
     <hr />
     <item title="Exit" onclick="close()" />
   </menu>
@@ -206,148 +231,173 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 
 <script>
   let dirty: bool = false;
-  function init() { sb.text = "Loaded"; }
-  function relayout() { sb.text = String(event.width) + "x" + String(event.height); }
-  function onKey() { if (event.ctrl && event.key == 83) { saveDoc(); } }
-  function openDropped() { ed.value = fs.read(event.file); dirty = false; }
-  function saveDoc() { dirty = false; sb.text = "Saved"; }
-  function cleanup() { console.log("Timers stopped before unload"); }
+  function onReady() { sb.text = "Ready — drop any text file here"; }
+  function onResize() { sb.text = String(event.width) + " x " + String(event.height); }
+  function onKey() { if (event.ctrl && event.key == 83) { saveNow(); } }
+  function onDropFile() { ed.value = fs.read(event.file); dirty = false; }
+  function saveNow() { dirty = false; sb.text = "Saved"; }
+  function onExit() { console.log("Window closing cleanly"); }
 </script>`,
 
-  dialogAndState: `<window title="Settings Host" width=360 height=160>
-  <label>Active user: {{user}}</label>
-  <button onclick="prefsDlg.open()">Edit Settings...</button>
+  langFull: `import "math_mod.waml" as math;
+
+struct Order {
+  item: string;
+  qty: int;
+  unitPrice: float;
+}
+
+function calcTotal(orders: Order[], coupon: string?): string {
+  // Always closes resources automatically on early return or normal exit
+  db.open(":memory:");
+  defer db.close();
+
+  // Null safety: unwrap T? with ?? before using it
+  let code: string = coupon ?? "NONE";
+  let total: float = 0.0;
+
+  for (let o of orders) {
+    if (o.qty <= 0) { continue; }
+    total = total + (o.unitPrice * o.qty);
+  }
+
+  if (code == "SAVE10") {
+    total = total * 0.9;
+  }
+
+  return "Total (" + code + "): $" + String(Math.round(total)) + " [bonus=" + String(math.square(2)) + "]";
+}`,
+
+  concurrencyRun: `<window title="Background Downloader" width=480 height=220 theme="dark">
+  <label>Result: {{status}}</label>
+  <button id="goBtn" onclick="startJob()">Fetch Remote JSON</button>
 </window>
 
-<dialog id="prefsDlg" title="Preferences" width=340 height=175>
-  <label>Editing: {{user}}</label>
-  <input id="nameBox" placeholder="Enter display name..." />
-  <row>
-    <button onclick="applyName()">Save</button>
-    <button onclick="prefsDlg.close()">Cancel</button>
-  </row>
-</dialog>
-
 <script>
-  state user: string = "Guest";
-  function applyName() {
-    let next: string = nameBox.value.trim();
-    if (next != "") { user = next; }
-    prefsDlg.close();
+  state status: string = "Idle";
+
+  function downloadWorker(): string {
+    // Runs off the UI thread — safe for blocking HTTP, SQLite, or file I/O
+    let body: string = http.get("https://httpbin.org/uuid");
+    let doc: map = json.parse(body);
+    if (json.ok()) {
+      return json.getStr(doc, "uuid");
+    }
+    return "Parse error";
+  }
+
+  function onFinished(uuid: string) {
+    // Automatically runs back on the UI thread — safe to update widgets and state
+    status = "UUID: " + uuid;
+    goBtn.enable();
+  }
+
+  function startJob() {
+    goBtn.disable();
+    status = "Downloading in background...";
+    task.run(downloadWorker, onFinished);
   }
 </script>`,
 
-  langTypes: `import "math_mod.waml" as math;
-
-struct Task {
-  title: string;
-  priority: int;
-  weight: float;
+  concurrencySpawn: `// Run two independent jobs in parallel and collect both results
+function jobA(): string {
+  task.sleep(150);
+  return "report-a.csv".toUpperCase();
 }
 
-function summarize(tasks: Task[]): string {
-  let buf: ptr = mem.alloc(64);
-  defer mem.free(buf);
+function jobB(): int {
+  task.sleep(150);
+  return 42;
+}
 
-  let label: string? = null;
-  let prefix: string = label ?? "Tasks";
-  let sum: float = 0.0;
+function runParallel() {
+  let hA: int = task.spawn(jobA);
+  let hB: int = task.spawn(jobB);
 
-  for (let t of tasks) {
-    if (t.priority <= 0) { continue; }
-    sum = sum + t.weight;
-  }
-  return prefix + " (" + String(math.square(2)) + "): " + String(Math.round(sum));
+  let fileA: string = task.joinStr(hA);
+  let countB: int = task.join(hB);
+  console.log(fileA + " -> " + String(countB));
 }`,
 
-  runtimeThreads: `function computeHeavy(): string {
-  // Runs on an isolated Win32 worker thread with its own 64 KB TLS Hanson arena.
-  // Escaping string return is promoted to G_HEAP before worker slab teardown.
-  let raw: string = "  worker-result  ";
-  return raw.trim().toUpperCase();
-}
-
-function onComplete(result: string) {
-  // Marshaled safely onto the main Win32 UI thread via WM_APP + 1
-  statusLbl.text = "Done: " + result;
-}
-
-function startJob() {
-  task.run(computeHeavy, onComplete);
-}`,
-
-  sqlite: `function runDbDemo() {
-  db.open("tasks.db");
+  sqliteGuide: `function manageTasks() {
+  db.open("app.db");
   defer db.close();
 
   db.table("tasks", "id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, priority INTEGER");
-  if (db.version() == 0) { db.setVersion(1); }
+  if (db.version() == 0) {
+    db.setVersion(1);
+  }
 
+  // Transaction + parameterized insert
+  db.begin();
   let row: map = {};
-  row.set("title", "Verify PE32+ CheckSum");
+  row.set("title", "Ship v1.0");
   row.set("priority", 2);
   db.insert("tasks", row);
+  db.commit();
 
-  let rows: array = db.findAll("tasks");
-  console.log(json.stringify(rows));
+  // Prepared query with parameter binding
+  let stmt: int = db.prepare("SELECT title, priority FROM tasks WHERE priority >= ?;");
+  defer db.finalize(stmt);
+  db.bindInt(stmt, 1, 2);
+
+  while (db.step(stmt) == 1) {
+    console.log(db.colText(stmt, 0) + " (p=" + String(db.colInt(stmt, 1)) + ")");
+  }
 }`,
 
-  httpJson: `http.setHeader("Accept", "application/json");
+  httpJsonGuide: `// GET + JSON parsing
+http.setHeader("Accept", "application/json");
 let body: string = http.get("https://httpbin.org/get");
 if (http.status() == 200) {
   let doc: map = json.parse(body);
   if (json.ok()) {
-    console.log(json.getStr(doc, "url"));
+    console.log("URL: " + json.getStr(doc, "url"));
   }
 }
+
+// POST JSON payload
+let payload: map = {};
+payload.set("project", "waml");
+payload.set("stars", 100);
+let reply: string = http.post("https://httpbin.org/post", json.stringify(payload));
+console.log("POST status: " + String(http.status()) + " (" + String(reply.length) + " bytes)");
 http.clearHeaders();`,
 
-  ffi: `extern "kernel32.dll" function GetTickCount64(): int;
-extern "kernel32.dll" function GetCurrentPid(): int as "GetCurrentProcessId";
-
-let upMs: int = GetTickCount64();
-let chosen: string = openFile("Text Files\\0*.txt\\0All\\0*.*\\0", "Open Document");
-if (chosen != "") {
-  let text: string = fs.read(chosen);
-  info("Loaded " + String(len(text)) + " bytes (PID " + String(GetCurrentPid()) + ")", "Waml");
-}`,
-
-  daemonUac: `<window title="Service Admin" width=360 height=150>
-  <label id="st">Running as standard user (asInvoker)</label>
-  <button shield onclick="installSvc()">Install Windows Service</button>
-</window>
-
+  osGuide: `<console />
 <script>
-  function installSvc() {
-    if (!uac.isElevated()) {
-      uac.elevate("--install");
-      return;
-    }
-    daemon.install("WamlAgent", "Waml Background Agent");
-    st.text = "Service installed.";
+  let args: string[] = env.args();
+  let user: string = env.get("USERNAME");
+  console.log("Hello " + user + " (" + String(args.length) + " args)");
+
+  // Files & directories
+  if (!fs.exists("out")) {
+    fs.mkdir("out");
   }
+  fs.write("out\\hello.txt", "Saved from Waml!");
+
+  let files: string[] = fs.listDir("out");
+  for (let f of files) {
+    console.log("  file: " + f);
+  }
+
+  // Clipboard & child process output
+  let gitVer: string = process.run("git --version");
+  clipboard.set(gitVer.trim());
+  console.log("Copied to clipboard: " + clipboard.get());
 </script>`,
 
-  jsonCheck: `{
-  "ok": true,
-  "file": "examples\\\\tier3_opt_test.waml",
-  "diagnostics": [],
-  "controls": [
-    { "id": "out", "kind": 0, "tag": "label", "caps": 2180, "line": 2 }
-  ],
-  "structs": [
-    { "name": "Task", "line": 6, "fields": [{ "name": "title", "type": "string" }] }
-  ],
-  "functions": [
-    { "name": "square", "ns": "math", "params": 1, "returnType": "int", "line": 0 }
-  ],
-  "symbols": [
-    { "name": "tasks", "type": "array", "elemType": "struct", "structName": "Task", "nullable": false, "scope": 0, "line": 12 }
-  ],
-  "stats": { "folds": 14, "strengthReductions": 6 }
+  ffiGuide: `// Call any Windows or custom C DLL function with compile-time type checking
+extern "kernel32.dll" function GetTickCount64(): int;
+extern "kernel32.dll" function GetPid(): int as "GetCurrentProcessId";
+
+let picked: string = openFile();
+if (picked.length > 0) {
+  let text: string = fs.read(picked);
+  info("Read " + String(text.length) + " bytes (PID " + String(GetPid()) + ")", "File Info");
 }`,
 
-  toulminDiag: `error[E0207]: unsupported attribute 'shield'
+  diagSample: `error[E0207]: unsupported attribute 'shield'
    --> app.waml:2:19
     |
   2 |   <label id="lbl" shield>Ready</label>
@@ -355,7 +405,9 @@ if (chosen != "") {
     |
     = help: shield is only valid on <button>`,
 
-  signing: `.\\waml.exe app.waml -o release\\MyApp.exe --icon app.ico --app "MyApp" --ver 1.0.0.0 --author "Your Name"
+  jsonCheck: `waml --check --json app.waml`,
+
+  signing: `waml app.waml -o release\\MyApp.exe --icon app.ico --app "MyApp" --ver 1.0.0.0 --author "Your Name"
 signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f cert.pfx /p YOUR_CERT_PASSWORD release\\MyApp.exe
 signtool verify /pa /v release\\MyApp.exe`,
 };

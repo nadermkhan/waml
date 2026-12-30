@@ -1,5 +1,6 @@
 import type { SearchHit } from '../types';
-import { API_NAMESPACES, CLI_FLAGS, CONTROLS, DIAGNOSTICS, RESEARCH_REFS } from './reference';
+import { COOKBOOK_EXAMPLES } from './cookbook';
+import { API_NAMESPACES, CLI_FLAGS, CONTROLS, DIAGNOSTICS } from './reference';
 import { DOC_PAGES, FAQ_ITEMS } from './site';
 import { TROUBLESHOOTING_ITEMS } from './troubleshooting';
 
@@ -44,16 +45,30 @@ const INDEX: IndexEntry[] = (() => {
     }
   }
 
+  for (const ex of COOKBOOK_EXAMPLES) {
+    entries.push({
+      id: `ex-${ex.id}`,
+      title: ex.title,
+      breadcrumb: `Guides / Cookbook / ${ex.category}`,
+      badge: 'Example',
+      excerpt: ex.summary,
+      pageId: 'examples',
+      anchor: ex.id,
+      titleLower: `${ex.title} ${ex.filename} ${ex.category}`.toLowerCase(),
+      bodyLower: `${ex.summary} ${ex.highlights.join(' ')}`.toLowerCase(),
+    });
+  }
+
   for (const c of CONTROLS) {
     entries.push({
       id: `ctrl-${c.tag}`,
-      title: `${c.tag} (${c.win32})`,
-      breadcrumb: 'Reference / Controls & Schema',
+      title: `${c.tag} — ${c.description}`,
+      breadcrumb: 'Reference / UI Controls',
       badge: 'Control',
-      excerpt: `Attrs: ${c.attrs}. Script: ${c.scriptApi}`,
+      excerpt: `Attributes: ${c.attrs}. Script: ${c.scriptApi}`,
       pageId: 'ref-controls',
       anchor: 'controls-table',
-      titleLower: `${c.tag} ${c.aliases} ${c.win32}`.toLowerCase(),
+      titleLower: `${c.tag} ${c.aliases} ${c.description}`.toLowerCase(),
       bodyLower: `${c.attrs} ${c.scriptApi}`.toLowerCase(),
     });
   }
@@ -78,7 +93,7 @@ const INDEX: IndexEntry[] = (() => {
     entries.push({
       id: `cli-${f.flag}`,
       title: f.flag,
-      breadcrumb: 'Reference / CLI, IDE & Signing',
+      breadcrumb: 'Reference / CLI & Packaging',
       badge: 'CLI',
       excerpt: `${f.desc} (default: ${f.defaultVal})`,
       pageId: 'ref-cli',
@@ -92,7 +107,7 @@ const INDEX: IndexEntry[] = (() => {
     entries.push({
       id: `diag-${d.code}`,
       title: `${d.code}: ${d.title}`,
-      breadcrumb: 'Reference / Diagnostics',
+      breadcrumb: 'Reference / Errors & Warnings',
       badge: d.code,
       excerpt: `${d.trigger} Fix: ${d.fix}`,
       pageId: 'ref-diagnostics',
@@ -113,20 +128,6 @@ const INDEX: IndexEntry[] = (() => {
       anchor: ts.id,
       titleLower: `${ts.symptom} ${ts.code ?? ''}`.toLowerCase(),
       bodyLower: `${ts.causes.join(' ')} ${ts.diagnose} ${ts.fix}`.toLowerCase(),
-    });
-  }
-
-  for (const r of RESEARCH_REFS) {
-    entries.push({
-      id: `ref-${r.id}`,
-      title: `[${r.id}] ${r.authors} (${r.year}) — ${r.title}`,
-      breadcrumb: 'Resources / Research',
-      badge: 'Paper',
-      excerpt: `${r.usage} (${r.sourceFile})`,
-      pageId: 'research',
-      anchor: 'research-filter',
-      titleLower: `${r.authors} ${r.title} ${r.venue}`.toLowerCase(),
-      bodyLower: `${r.area} ${r.usage} ${r.sourceFile}`.toLowerCase(),
     });
   }
 
@@ -177,6 +178,7 @@ export function searchDocs(rawQuery: string, limit = 16): SearchHit[] {
     }
 
     if (matchedAll && score > 0) {
+      if (item.badge === 'Example') score += 10;
       if (item.badge === 'Page') score += 8;
       if (item.badge === 'API' || item.badge === 'Control') score += 6;
       hits.push({

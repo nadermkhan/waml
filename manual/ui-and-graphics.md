@@ -42,40 +42,48 @@ Unused hooks emit zero dispatch code in `RT_WNDPROC`.
 
 ---
 
-## 2. All 26 Native Controls and 17-Bit Attribute Schema
+## 2. All 32 Native Controls and 24-Bit Attribute Schema
 
 Every HTML attribute on every control is validated at compile time against `ctrl_attr_caps` (`src/html_parser.inc`). Unsupported attributes fail with `E0207` and name the exact valid controls.
 
 | # | Tag (Aliases) | Win32 Class | Supported Extra Attributes (beyond `id`, `x/y/w/h`, `anchor/flex`, `tip`) |
 |---:|---|---|---|
-| 0 | `<label>` (`<p>`, `<span>`, `<lbl>`) | `STATIC` | `text`/`title`/`label` |
-| 1 | `<button>` (`<btn>`) | `BUTTON` | `text`, `shield`, `onclick`, `disabled` |
-| 2 | `<input>` | `EDIT` | `type`, `text`, `value`, `placeholder`, `disabled`, `readonly`, `onchange`, `oninput` |
-| 3 | `<password>` (`<pass>`) | `EDIT` (`ES_PASSWORD`) | `text`, `value`, `placeholder`, `disabled`, `readonly`, `onchange`, `oninput` |
-| 4 | `<textarea>` (`<memo>`) | `EDIT` (multiline) | `text`, `value`, `disabled`, `readonly`, `onchange`, `oninput` |
-| 5 | `<checkbox>` (`<chk>`) | `BUTTON` (`BS_AUTOCHECKBOX`) | `text`, `checked`, `onclick`, `onchange`, `disabled` |
-| 6 | `<radio>` | `BUTTON` (`BS_AUTORADIOBUTTON`) | `text`, `checked`, `onclick`, `onchange`, `disabled` |
-| 7 | `<progress>` (`<bar>`) | `msctls_progress32` | `value` (`0..100`) |
-| 8 | `<slider>` (`<range>`) | `msctls_trackbar32` | `value` (`0..100`), `onchange`, `disabled` |
+| 0 | `<label>` (`<h1>`–`<h3>`, `<p>`, `<span>`, `<lbl>`) | `STATIC` | `text`/`title`/`label`, `bold`, `size`, `color`, `align` |
+| 1 | `<button>` (`<btn>`) | `BUTTON` | `text`, `shield`, `onclick`, `disabled`, `bold`, `size`, `color`, `align` |
+| 2 | `<input>` | `EDIT` | `type` (incl. `number`), `text`, `value`, `placeholder`, `disabled`, `readonly`, `min`, `max`, `bold`, `size`, `color`, `onchange`, `oninput` |
+| 3 | `<password>` (`<pass>`) | `EDIT` (`ES_PASSWORD`) | `text`, `value`, `placeholder`, `disabled`, `readonly`, `bold`, `size`, `color`, `onchange`, `oninput` |
+| 4 | `<textarea>` (`<memo>`) | `EDIT` (multiline) | `text`, `value`, `disabled`, `readonly`, `bold`, `size`, `color`, `onchange`, `oninput` |
+| 5 | `<checkbox>` (`<chk>`) | `BUTTON` (`BS_AUTOCHECKBOX`) | `text`, `checked`, `onclick`, `onchange`, `disabled`, `bold`, `size`, `color` |
+| 6 | `<radio>` (inside `<radiogroup>`) | `BUTTON` (`BS_AUTORADIOBUTTON`) | `text`, `checked`, `onclick`, `onchange`, `disabled`, `bold`, `size`, `color` (`WS_GROUP` auto-set on first child of `<radiogroup>`) |
+| 7 | `<progress>` (`<bar>`) | `msctls_progress32` | `value` (`0..100`), `indeterminate`, `min`, `max` |
+| 8 | `<slider>` (`<range>`) | `msctls_trackbar32` | `value` (`0..100`), `min`, `max`, `onchange`, `disabled` |
 | 9 | `<listbox>` (`<list>`) | `LISTBOX` | `value`, `onchange`, `ondblclick`, `disabled`, `<option>` |
 | 10 | `<select>` (`<dropdown>`, `<combo>`) | `COMBOBOX` | `value`, `onchange`, `disabled`, `<option>` |
-| 11 | `<group>` (`<fieldset>`, `<box>`) | `BUTTON` (`BS_GROUPBOX`) | `text`/`title` |
+| 11 | `<group>` (`<fieldset>`, `<box>`) | `BUTTON` (`BS_GROUPBOX`) | `text`/`title`, `bold`, `size`, `color` |
 | 12 | `<hr>` (`<divider>`, `<sep>`) | `STATIC` (`SS_ETCHEDHORZ`) | `id`, `x/y/w/h`, `anchor/flex` only |
 | 13 | `<scrollbar>` (`<scroll>`) | `SCROLLBAR` | `value`, `onchange`, `disabled` |
 | 14 | `<statusbar>` (`<status>`) | `msctls_statusbar32` | `id`, `text` only (auto-docked bottom) |
-| 15 | `<tabs>` (`<tab>`) | `SysTabControl32` | `value`, `onchange`, `disabled`, `<option>` |
-| 16 | `<spinner>` (`<spin>`) | `msctls_updown32` | `id`, `value`, `disabled` only (auto-buddied) |
+| 15 | `<tabs>` (`<tab>`) | `SysTabControl32` | `value`, `onchange`, `disabled`, `<option>` or declarative `<tab title="...">...</tab>` panels |
+| 16 | `<spinner>` (`<spin>`) | `msctls_updown32` | `id`, `value`, `min`, `max`, `disabled` only (auto-buddied) |
 | 17 | `<datepicker>` (`<date>`) | `SysDateTimePick32` | `value`, `onchange`, `disabled` |
 | 18 | `<calendar>` (`<cal>`) | `SysMonthCal32` | `onchange`, `disabled` |
-| 19 | `<tree>` (`<treeview>`) | `SysTreeView32` | `onchange`, `ondblclick`, `disabled`, `<option>` |
-| 20 | `<table>` (`<listview>`, `<grid>`) | `SysListView32` | `onchange`, `ondblclick`, `disabled`, `<option>` |
+| 19 | `<tree>` (`<treeview>`) | `SysTreeView32` | `onchange`, `ondblclick`, `disabled`, `<option>` + `.add()` (returns `int`), `.addChild(parent, txt)`, `.expand(item)` |
+| 20 | `<table>` (`<listview>`, `<grid>`) | `SysListView32` | `columns="A,B,C"`, `<thead>`/`<th>`/`<tr>`/`<td>`, `onchange`, `ondblclick`, `disabled` + `.addColumn()`, `.addRow()`, `.setCell()`, `.getCell()`, `.rowCount` |
 | 21 | `<a>` (`<link>`) | `SysLink` | `text`, `onclick`, `disabled` |
 | 22 | `<ip>` (`<ipinput>`) | `SysIPAddress32` | `value` (`"a.b.c.d"`), `disabled` |
 | 23 | `<hotkey>` (`<shortcut>`) | `msctls_hotkey32` | `value`, `disabled` |
 | 24 | `<img>` (`<image>`) | `WamlGfxClass` | `src` (file path or `embed:asset`) |
 | 25 | `<canvas>` | `WamlGfxClass` | base attributes (`id`, `x/y/w/h`, `anchor/flex`, `tip`) |
+| 26 | `<richedit>` (`<codeedit>`) | `RICHEDIT50W` (`msftedit.dll`) | `text`, `value`, `disabled`, `readonly`, `bold`, `size`, `color`, `onchange`, `oninput` + `.append(txt[, rgb])`, `.clear()` |
+| 27 | `<toolbar>` | `ToolbarWindow32` | child `<item title="..." onclick="..." />` and `<hr />` |
+| 28 | `<commandlink>` | `BUTTON` (`BS_COMMANDLINK`) | `text`, `note`, `shield`, `onclick`, `disabled` |
+| 29 | `<splitbutton>` | `BUTTON` (`BS_SPLITBUTTON`) | `text`, `onclick`, `disabled`, child `<item>` / `<hr />` dropdown menu |
+| 30 | `<scrollview>` (`<div scrollable>`) | `WamlScrollClass` | `scrollable`, auto vertical scrollbar (`WM_VSCROLL` + `WM_MOUSEWHEEL`) |
+| 31 | `<splitter>` (`<split>`) | `WamlSplitClass` | `split`, `value`, two `<pane>` children with live draggable 6px divider |
 
-`<input type="...">` supports `text`, `password`, `checkbox`, `radio`, `range`, `date`, and `button` (`E0206` otherwise), and attribute order is independent (e.g., `<input checked type="checkbox" />` validates cleanly).
+`<input type="...">` supports `text`, `password`, `checkbox`, `radio`, `range`, `date`, `button`, and `number` (`min`/`max` + auto-buddied `msctls_updown32`, `E0206` otherwise), and attribute order is independent (e.g., `<input checked type="checkbox" />` validates cleanly).
+
+Modern Vista+ dialogs are also available via `taskDialog(title, header, body [, buttonsMask [, iconId]]): int` (dynamically resolved from `comctl32.dll`).
 
 ### Standard Form Attributes and Keyboard Navigation
 

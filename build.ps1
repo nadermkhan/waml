@@ -329,6 +329,32 @@ if ($LASTEXITCODE -ne 0 -or $optJson.ok -ne $true -or $optJson.stats.folds -lt 8
 }
 Write-Host "[PASS] Tier 3 optimizer proof: $($optJson.stats.folds) constant folds + $($optJson.stats.strengthReductions) algebraic strength reductions"
 
+# 12. Tier 4 HTML-aligned controls E2E runtime verification (all 12 new controls/upgrades) + E0207 schema checks
+Remove-Item -ErrorAction SilentlyContinue build\tier4_controls_result.txt
+$t4Proc = Start-Process -FilePath .\build\tier4_controls_test.exe -PassThru
+$t4Done = $t4Proc.WaitForExit(10000)
+if (-not $t4Done) {
+    Stop-Process -Id $t4Proc.Id -Force -ErrorAction SilentlyContinue
+    throw "tier4_controls_test.exe timed out after 10s"
+}
+if (-not (Test-Path build\tier4_controls_result.txt)) {
+    throw "tier4_controls_test.exe did not write build\tier4_controls_result.txt (exit=$($t4Proc.ExitCode))"
+}
+$t4Res = (Get-Content build\tier4_controls_result.txt -Raw).Trim()
+Remove-Item -ErrorAction SilentlyContinue build\tier4_controls_result.txt
+if ($t4Res -ne 'PASS=17 FAIL=0') {
+    throw "Tier 4 controls E2E failed: $t4Res"
+}
+Write-Host "[PASS] Tier 4 HTML-aligned controls E2E verified ($t4Res)"
+
+Set-Content -Encoding UTF8 _neg_t4_attrs.waml "<window title=`"T`">`n  <label id=`"l`" indeterminate note=`"x`" columns=`"A,B`" split=`"100`">Hi</label>`n</window>"
+$t4Diag = & .\waml.exe --no-color --check _neg_t4_attrs.waml 2>&1 | Out-String
+Remove-Item -ErrorAction SilentlyContinue _neg_t4_attrs.waml
+if ($LASTEXITCODE -eq 0 -or $t4Diag -notmatch 'indeterminate is only valid' -or $t4Diag -notmatch 'note is only valid' -or $t4Diag -notmatch 'columns is only valid' -or $t4Diag -notmatch 'split is only valid') {
+    throw "Expected E0207 for unsupported Tier 4 attrs on <label>, got:`n$t4Diag"
+}
+Write-Host "[PASS] Tier 4 attribute schema (E0207) rejects indeterminate/note/columns/split on <label>"
+
 Remove-Item -ErrorAction SilentlyContinue _waml_tmp_test.txt, _waml_big_test.txt, _waml_*_test.txt, _waml_gui_12kb_ok.txt, _waml_lifecycle_e2e.txt, _waml_daemon_lifecycle_e2e.txt, _waml_events_accel_e2e.txt, _waml_task_layout_e2e.txt, _waml_dark_gfx_e2e.txt, _waml_tier3_dlg_state_e2e.txt, _waml_http_url.txt
 
 Write-Host "==> Build & full verification succeeded!" -ForegroundColor Green

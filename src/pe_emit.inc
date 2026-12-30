@@ -72,9 +72,9 @@ pe_import_spec:
     db 'LockResource', 0
     db 'SizeofResource', 0
 
-    ; DLL 1: user32.dll (55 APIs: 55..109 — Unicode *W!)
+    ; DLL 1: user32.dll (60 APIs: 55..114 — Unicode *W!)
     db 'user32.dll', 0
-    dd 55
+    dd 60
     db 'RegisterClassExW', 0
     db 'CreateWindowExW', 0
     db 'ShowWindow', 0
@@ -130,6 +130,11 @@ pe_import_spec:
     db 'FillRect', 0
     db 'DrawTextW', 0
     db 'IsDialogMessageW', 0
+    db 'GetWindowLongPtrW', 0
+    db 'SetWindowLongPtrW', 0
+    db 'ScrollWindowEx', 0
+    db 'SetCapture', 0
+    db 'ReleaseCapture', 0
 
     ; DLL 2: gdi32.dll (18 APIs: 110..127)
     db 'gdi32.dll', 0

@@ -2392,7 +2392,7 @@ eh_unclosed     db 'add matching closing tag (e.g. </window> or </script>)', 0
 
 em_bad_type     db 'unsupported <input> type', 0
 el_bad_type     db 'invalid input type', 0
-en_bad_type     db 'valid types: text, password, checkbox, radio, range, date, button', 0
+en_bad_type     db 'valid types: text, password, checkbox, radio, range, date, button, number', 0
 
 em_undef_var    db 'undefined identifier', 0
 el_undef_var    db 'not found in this scope', 0
@@ -2421,7 +2421,7 @@ el_bad_field    db 'no such field on this struct', 0
 em_bad_ctrl_op  db 'unsupported control member', 0
 el_bad_ctrl_op  db 'not supported on this control', 0
 eh_bad_ctrl_op  db 'only valid on <listbox>, <select>, <tabs>, <tree>, or <table>', 0
-eh_ctrl_clear   db 'clear() is only valid on <canvas>, <listbox>, <select>, <tabs>, <tree>, or <table>', 0
+eh_ctrl_clear   db 'clear() is only valid on <canvas>, <richedit>, <textarea>, <listbox>, <select>, <tabs>, <tree>, or <table>', 0
 eh_ctrl_canvas  db '2D drawing methods are only valid on <canvas>', 0
 eh_ctrl_idx     db 'index/selected is only valid on <listbox>, <select>, <tabs>, or <table>', 0
 eh_ctrl_text    db '<img>, <canvas>, and <hr> do not have a .text or .value property', 0
@@ -2531,7 +2531,10 @@ sugg_list_tags:
     db 'group',0,'fieldset',0,'hr',0,'divider',0,'scrollbar',0,'statusbar',0
     db 'tabs',0,'spinner',0,'datepicker',0,'calendar',0,'tree',0,'treeview',0
     db 'table',0,'listview',0,'grid',0,'a',0,'link',0,'ip',0,'hotkey',0,'shortcut',0
-    db 'img',0,'image',0,'canvas',0,0
+    db 'img',0,'image',0,'canvas',0
+    db 'h1',0,'h2',0,'h3',0,'richedit',0,'codeedit',0,'toolbar',0
+    db 'commandlink',0,'splitbutton',0,'scrollview',0,'splitter',0,'split',0,'pane',0
+    db 'radiogroup',0,'tab',0,'thead',0,'tbody',0,'tr',0,'th',0,'td',0,0
 
 sugg_list_attrs:
     db 'id',0,'type',0,'x',0,'y',0,'w',0,'h',0,'width',0,'height',0,'left',0,'top',0
@@ -2543,10 +2546,11 @@ sugg_list_attrs:
     db 'icon',0,'app',0,'name',0,'version',0,'ver',0,'author',0,'company',0,'description',0,'desc',0
     db 'uac',0,'shield',0,'tray',0,'theme',0,'dark',0,'src',0
     db 'placeholder',0,'disabled',0,'readonly',0
+    db 'bold',0,'size',0,'color',0,'align',0,'indeterminate',0,'columns',0,'note',0,'min',0,'max',0,'split',0,'scrollable',0
     db 'ms',0,'interval',0,'ontick',0,0
 
 sugg_list_types:
-    db 'text',0,'password',0,'checkbox',0,'radio',0,'range',0,'date',0,'button',0,0
+    db 'text',0,'password',0,'checkbox',0,'radio',0,'range',0,'date',0,'button',0,'number',0,0
 
 sugg_list_objs:
     db 'console',0,'window',0,'document',0,'Math',0,'Date',0,'mem',0,'ffi',0,'uac',0,'daemon',0,'db',0,'event',0,'json',0,'http',0,'task',0,'arena',0,'env',0,'fs',0,'clipboard',0,'process',0,0
@@ -2554,7 +2558,7 @@ sugg_list_objs:
 sugg_list_builtins:
     db 'alert',0,'info',0,'warn',0,'error',0,'confirm',0,'confirmCancel',0,'askYesNoCancel',0
     db 'retryCancel',0,'msgBox',0,'prompt',0,'print',0,'openFile',0,'saveFile',0,'pickFolder',0
-    db 'pickColor',0,'pickFont',0,'printDialog',0,'aboutDialog',0
+    db 'pickColor',0,'pickFont',0,'printDialog',0,'aboutDialog',0,'taskDialog',0
     db 'readFile',0,'writeFile',0,'openUrl',0,'openPath',0,'beep',0,'close',0
     db 'exit',0,'stopTimer',0,'Number',0,'parseInt',0,'Float',0,'parseFloat',0,'String',0,'len',0,'random',0,'ticks',0,0
 
@@ -2574,6 +2578,7 @@ sugg_list_members:
     db 'run',0,'spawn',0,'join',0,'wait',0,'joinStr',0,'active',0,'reset',0,'used',0,'slabs',0,'resets',0,'freeArr',0,'freeMap',0,'liveStrings',0
     db 'args',0,'exists',0,'isDir',0,'mkdir',0,'listDir',0,'read',0,'write',0,'exitCode',0
     db 'fillRect',0,'drawRect',0,'drawLine',0,'fillCircle',0,'drawText',0,'drawImage',0,'src',0
+    db 'addColumn',0,'addRow',0,'setCell',0,'getCell',0,'rowCount',0,'addChild',0,'expand',0,'indeterminate',0,'append',0
     db 'getFloat',0,'sqrt',0,'abs',0,'floor',0,'ceil',0,'round',0,'sin',0,'cos',0
     db 'title',0,'log',0,'random',0,'now',0,0
 

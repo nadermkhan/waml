@@ -9,7 +9,6 @@ function parseHash(): { pageId: PageId; anchor?: string } {
   const raw = window.location.hash.replace(/^#/, '');
   if (!raw) return { pageId: 'overview' };
 
-  // Support legacy single-page anchors (#diagnostics, #controls, #cli, etc.)
   if (!raw.startsWith('/')) {
     const mapped = LEGACY_HASH_MAP[raw];
     if (mapped) return mapped;
@@ -55,7 +54,6 @@ export default function App() {
   const prevPage = pageIndex > 0 ? DOC_PAGES[pageIndex - 1] : null;
   const nextPage = pageIndex < DOC_PAGES.length - 1 ? DOC_PAGES[pageIndex + 1] : null;
 
-  // Apply theme attribute to document root
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     try {
@@ -65,15 +63,13 @@ export default function App() {
     }
   }, [theme]);
 
-  // Update document title per page for orientation and browser history
   useEffect(() => {
     document.title =
       currentPage.id === 'overview'
-        ? 'Waml v3.0 — Native Win32 Language Documentation'
-        : `${currentPage.title} — Waml v3.0 Docs`;
+        ? 'Waml — Native Windows Apps in HTML & JS'
+        : `${currentPage.title} — Waml Docs`;
   }, [currentPage]);
 
-  // Sync browser back/forward hash navigation
   useEffect(() => {
     const onHashChange = () => {
       const parsed = parseHash();
@@ -86,7 +82,6 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
-  // Scroll to anchor or top when page changes
   useEffect(() => {
     if (pendingAnchor) {
       window.setTimeout(() => {
@@ -103,7 +98,6 @@ export default function App() {
     }
   }, [currentPage, pendingAnchor]);
 
-  // Right TOC scrollspy
   useEffect(() => {
     const els = currentPage.headings
       .map((h) => document.getElementById(h.id))
@@ -121,7 +115,6 @@ export default function App() {
     return () => obs.disconnect();
   }, [currentPage]);
 
-  // Global keyboard shortcuts: Ctrl+K / / for search, Escape to close drawers
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (document.activeElement as HTMLElement | null)?.tagName ?? '';
@@ -162,7 +155,8 @@ export default function App() {
   const isGuidePage =
     currentPage.id === 'overview' ||
     currentPage.id === 'get-started' ||
-    currentPage.id === 'architecture' ||
+    currentPage.id === 'tutorials' ||
+    currentPage.id === 'examples' ||
     currentPage.id.startsWith('guide-');
 
   return (
@@ -338,7 +332,7 @@ export default function App() {
             <header className="article-header">
               <div className="meta-strip">
                 <span>Waml v3.0</span>
-                <span>Windows x86-64</span>
+                <span>Windows 64-bit</span>
                 <span>{currentPage.audience}</span>
               </div>
               <h1>{currentPage.title}</h1>
