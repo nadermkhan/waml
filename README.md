@@ -11,7 +11,7 @@ The compiler is written in x86-64 assembly (FASM). The apps it builds are usuall
 ## Example
 
 ```html
-<window title="Counter" width=360 height=180 theme="dark">
+<window title="Counter" width=380 height=180 theme="dark">
   <label>Progress: {{count}}%</label>
   <progress value={{count}} />
   <row>
