@@ -7,15 +7,16 @@ interface CodeBlockProps {
 }
 
 export function CodeBlock({ code, label, variant = 'default' }: CodeBlockProps) {
-  const [copied, setCopied] = useState(false);
+  const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(code);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
+      setStatus('copied');
+      window.setTimeout(() => setStatus('idle'), 1800);
     } catch {
-      setCopied(false);
+      setStatus('failed');
+      window.setTimeout(() => setStatus('idle'), 2000);
     }
   };
 
@@ -27,11 +28,14 @@ export function CodeBlock({ code, label, variant = 'default' }: CodeBlockProps) 
           type="button"
           className="copy-btn"
           onClick={handleCopy}
-          aria-label={`Copy ${label} snippet`}
+          aria-label={`Copy ${label} code`}
         >
-          {copied ? 'Copied' : 'Copy'}
+          {status === 'copied' ? 'Copied' : status === 'failed' ? 'Copy failed' : 'Copy'}
         </button>
       </div>
+      <span className="sr-only" aria-live="polite">
+        {status === 'copied' ? `${label} copied to clipboard` : ''}
+      </span>
       <pre className="code-pre">
         <code>{code}</code>
       </pre>

@@ -1,17 +1,33 @@
 # Waml
 
-> Waml v3.0 is a declarative native Win32 programming language with HTML-inspired UI markup and JavaScript/TypeScript-style scripting (not a browser engine or arbitrary HTML/CSS compiler). Its 125,952-byte FASM x86-64 compiler emits standalone 28–39 KB Windows x86-64 PE64 executables. Created by Nader Mahbub Khan.
+> Waml v3.0 is a compiled Windows programming language that pairs HTML-inspired tags for 26 native Win32 controls with statically typed JS/TS-style scripts. Its 242,176-byte FASM x86-64 compiler emits standalone 25,088–47,616 byte Windows x86-64 PE64 executables, console utilities, headless daemons, and SCM services with zero Electron, WebView2, or external runtime DLLs. Created by Nader Mahbub Khan.
 
 ## Core Facts
-- What it is: Standalone Win32 programming language with 24 native Common Controls v6 widgets, static types, null safety (T?, ??), C FFI, daemons, SCM services, and UAC APIs
-- What it is not: Not a web browser, WebView2 wrapper, Electron bundler, CSS engine, or Node.js runtime
-- Compiler: `waml.exe` (125,952 bytes, pure FASM x86-64 assembly, no external linker)
-- Output: Standalone native Windows PE64 `.exe` binaries (28,160–38,912 bytes across 15 built-in examples)
-- Unicode & DPI: UTF-16LE (`*W`) Win32 GUI APIs, UTF-8 console (`65001`), Per-Monitor DPI v2 + `WM_DPICHANGED`
-- Diagnostics: 27 compile-time error codes (`E0101`–`E0402`), 9 warning codes (`W0101`–`W0110`), Toulmin layout, Levenshtein edit-distance suggestions
+- What it is: Standalone native Win32 language with 26 Common Controls v6 widgets, 17-bit compile-time attribute schema (E0207), modal <dialog>, reactive state/{{...}}, Windows 11 Dark Mode, <canvas>, GDI+ <img>, single-EXE embed: assets, static types, null safety (T?, ??), SSE2 floats, structs, LIFO defer, Hoard/TLS 64 KB arenas, Perceus local drops, task.run/spawn threads, SQLite3 (winsqlite3.dll), WinHTTP TLS, RFC 8259 JSON, C FFI, daemons/SCM services, and least-privilege UAC.
+- What it is not: Not a web browser, WebView2 wrapper, Electron bundler, CSS engine, or Node.js runtime.
+- Compiler: `waml.exe` (242,176 bytes, pure FASM x86-64 assembly, 155 Win32 APIs across 8 core DLLs, no external linker).
+- Output: Standalone PE64 `.exe` binaries (`25,088–47,616 bytes` across 35 built-in examples under `--Werror`).
+- Hardening & Crash Traces: ASLR (`HIGH_ENTROPY_VA`, `DYNAMIC_BASE`), `NX_COMPAT`, `.reloc`, RFC 1071 PE32+ CheckSum, and ASLR-safe VEH PC-to-line crash handler.
+- Diagnostics & IDE: 31 error codes (`E0101`–`E0403`), 9 warning codes (`W0101`–`W0110`), Toulmin single-line format, length-scaled Levenshtein suggestions, and `--check --json` powering `vscode-waml`.
+- Research Basis: 29 peer-reviewed CS papers and systems texts mapped directly to `src/`.
+
+## Documentation Portal Routes
+- Overview: https://nadermkhan.github.io/waml/#/overview
+- Get Started: https://nadermkhan.github.io/waml/#/get-started
+- Architecture & PE64: https://nadermkhan.github.io/waml/#/architecture
+- Win32 UI & Graphics: https://nadermkhan.github.io/waml/#/guides/ui
+- Language & Types: https://nadermkhan.github.io/waml/#/guides/language
+- Runtime & Concurrency: https://nadermkhan.github.io/waml/#/guides/runtime
+- Data, HTTP & System: https://nadermkhan.github.io/waml/#/guides/system
+- 26 Controls Reference: https://nadermkhan.github.io/waml/#/reference/controls
+- Standard Library API: https://nadermkhan.github.io/waml/#/reference/api
+- CLI, IDE & Signing: https://nadermkhan.github.io/waml/#/reference/cli
+- Diagnostics (40): https://nadermkhan.github.io/waml/#/reference/diagnostics
+- Troubleshooting: https://nadermkhan.github.io/waml/#/troubleshooting
+- Research (29 Papers): https://nadermkhan.github.io/waml/#/research
+- FAQ & Compatibility: https://nadermkhan.github.io/waml/#/faq
 
 ## Links
-- Interactive Visual Docs: https://nadermkhan.github.io/waml/
-- Full LLM Reference: https://nadermkhan.github.io/waml/llms-full.txt
 - GitHub Repository: https://github.com/nadermkhan/waml
+- Standalone Manuals: https://github.com/nadermkhan/waml/tree/main/manual
 - README: https://github.com/nadermkhan/waml/blob/main/README.md
