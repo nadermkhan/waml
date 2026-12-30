@@ -1797,7 +1797,7 @@ emit_runtime_code:
     lea rsi, [uiext2_s_cls_panel]
     call rdata_add_zstr
     mov [off_s_cls_panel], rax
-    emit_ctrl_case CTRL_PANEL, off_s_cls_panel, 0x52000000, 0
+    emit_ctrl_case CTRL_PANEL, off_s_cls_panel, 0x50000000, 0
 .cc_no_panel_case:
     cmp dword [has_drop_ctrls], 0
     je .cc_no_drop_case

@@ -190,7 +190,14 @@ export const DOC_PAGES: DocPageMeta[] = [
     audience: 'All developers',
     headings: [
       { id: 'schema-overview', title: 'Compile-time attribute validation', level: 2 },
-      { id: 'controls-table', title: 'Filterable controls table', level: 2 },
+      { id: 'component-catalog', title: 'Component catalog (35 controls)', level: 2 },
+      { id: 'family-actions', title: 'Actions & Typography', level: 3 },
+      { id: 'family-inputs', title: 'Form Inputs & Selection', level: 3 },
+      { id: 'family-ranges', title: 'Ranges, Progress & Pickers', level: 3 },
+      { id: 'family-collections', title: 'Collections, Trees & Tables', level: 3 },
+      { id: 'family-containers', title: 'Containers, Layout & Dropzone', level: 3 },
+      { id: 'family-graphics', title: 'Graphics, Media & Rich Text', level: 3 },
+      { id: 'controls-table', title: 'Compact quick-reference matrix', level: 2 },
       { id: 'input-types', title: 'Supported <input type="..."> values', level: 2 },
     ],
     keywords: ['controls', 'widgets', 'button', 'input', 'listbox', 'table', 'tree', 'canvas', 'img', 'tabs', 'dialog', 'E0207'],
@@ -320,13 +327,13 @@ export const GALLERY_TABS: GalleryTab[] = [
   {
     id: 'inputs',
     label: 'Forms & Inputs',
-    title: 'Labels, Text Inputs, Passwords, Dropdowns, Checkboxes & Textareas',
+    title: 'Labels, Text Inputs, Passwords, Dropdowns, Toggle, Checkboxes & Textareas',
     summary:
       'Use familiar form tags with placeholder, disabled, readonly, and native Tab navigation. Give any widget an id="..." to read or update it directly in <script>.',
-    image: './images/controls-inputs.svg',
+    image: './images/controls/controls-forms.png',
     imageAlt:
-      'Preview of Waml native Windows form controls: input, password, spinner, dropdown select, checkbox, radio buttons, textarea, and link',
-    caption: 'Native Windows form controls with automatic high-DPI scaling and Tab navigation.',
+      'Real Windows 11 screenshot of Waml native form controls: h1, input, password, number spinner, editable select, checkbox, toggle switch, radio group, link, textarea, shield button, and multi-part statusbar',
+    caption: 'Real Windows 11 capture of Waml form controls with Common Controls v6, Per-Monitor DPI v2, and Tab navigation.',
     codeLabel: 'profile-form.waml',
     code: `<window title="User Profile" width=420>
   <label>Display name:</label>
@@ -380,11 +387,11 @@ export const GALLERY_TABS: GalleryTab[] = [
     label: 'Sliders & Pickers',
     title: 'Progress Bars, Sliders, Date Pickers, Calendars, IP Inputs & Hotkeys',
     summary:
-      'Bind sliders and progress bars directly to reactive state variables, or collect dates and IPv4 addresses with native Windows pickers.',
-    image: './images/controls-ranges-pickers.svg',
+      'Bind sliders and progress bars directly to reactive state variables, or collect dates, times, and IPv4 addresses with native Windows pickers.',
+    image: './images/controls/controls-ranges-pickers.png',
     imageAlt:
-      'Preview of Waml progress bar, trackbar slider, date picker, month calendar, IP address box, and hotkey control',
-    caption: 'Native Windows progress bars, sliders, date pickers, and IP inputs.',
+      'Real Windows 11 screenshot of Waml progress bar, indeterminate marquee, trackbar slider, IPv4 box, hotkey box, scrollbar, date picker, time picker, and month calendar',
+    caption: 'Real Windows 11 capture of native progress bars, sliders, ISO date/time pickers, calendar, IP input, and hotkey capture.',
     codeLabel: 'audio-settings.waml',
     code: `<window title="Audio & Schedule" width=440>
   <label>Master volume: {{volume}}%</label>
@@ -417,9 +424,10 @@ export const GALLERY_TABS: GalleryTab[] = [
     title: 'Listboxes, Tabs, Trees, and Tables with Double-Click Events',
     summary:
       'Populate items declaratively with <option> or dynamically with .add(), .remove(), and .clear(). Listen to onchange and ondblclick.',
-    image: './images/controls-collections.svg',
-    imageAlt: 'Preview of Waml listbox, tab control, treeview, and table widgets',
-    caption: 'Native Windows lists, tabs, trees, and tables.',
+    image: './images/controls/controls-collections.png',
+    imageAlt:
+      'Real Windows 11 screenshot of Waml toolbar, tabs, table with row checkboxes, expanded treeview, single and multi-select listbox, commandlink, splitbutton, splitter, and color-coded richedit',
+    caption: 'Real Windows 11 capture of toolbar, tabs, checkbox table, tree view, listboxes, commandlink, splitbutton, splitter, and richedit.',
     codeLabel: 'file-browser.waml',
     code: `<window title="Workspace Browser" width=500 height=340 resizable="true">
   <tabs id="nav" onchange="onTab()">
@@ -448,14 +456,50 @@ export const GALLERY_TABS: GalleryTab[] = [
     ],
   },
   {
+    id: 'panels',
+    label: 'Panels, Dropzone & Toggle',
+    title: 'Styled Surface Cards, Drag-and-Drop Targets, Toggle Switches & Scrollviews',
+    summary:
+      'Group KPIs and settings inside colored <panel bg="#..." border> cards with seamless transparent labels, accept Explorer files with <dropzone>, and render DPI-aware pill switches with <toggle>.',
+    image: './images/controls/controls-panels.png',
+    imageAlt:
+      'Real Windows 11 screenshot of Waml colored panel cards, dashed file dropzone, ON/OFF toggle switches, scrollable viewport, and multi-part statusbar',
+    caption: 'Real Windows 11 capture of <panel>, <dropzone>, <toggle>, <scrollview>, and multi-part <statusbar>.',
+    codeLabel: 'dashboard-cards.waml',
+    code: `<window title="Surface Cards" width=620 height=390>
+  <panel x=16 y=16 w=188 h=96 bg="#EEF4FF" border>
+    <label x=14 y=12 color="#1E40AF" bold>BINARY SIZE</label>
+    <h1 x=14 y=34 color="#1E3A8A">25.6 KB</h1>
+  </panel>
+  <dropzone x=16 y=128 w=290 h=92 ondrop="onDrop()">
+    Drop a file here
+  </dropzone>
+  <toggle id="tg" x=324 y=128 checked="true">Hardware acceleration</toggle>
+  <scrollview x=16 y=236 w=588 h=90 scrollable>
+    <label>Row 1 — Mouse wheel &amp; WM_VSCROLL supported</label>
+  </scrollview>
+  <statusbar id="sb" parts="220,160,-1" />
+</window>
+
+<script>
+  function onDrop() {
+    sb.setPart(0, event.file);
+  }
+</script>`,
+    tips: [
+      'Labels inside <panel> render transparently over your custom bg="#RRGGBB" surface in both Light and Dark Mode.',
+      'Use <dropzone ondrop="..."> to read the dropped file path directly from event.file.',
+    ],
+  },
+  {
     id: 'unicode',
     label: 'Unicode & High-DPI',
     title: 'Full Unicode Text and Crisp High-DPI Scaling',
     summary:
       'Write Bangla, Japanese, Arabic, or multi-language interfaces naturally. Text controls scale cleanly for large multi-kilobyte documents and high-DPI monitors.',
-    image: './images/unicode-gui.svg',
-    imageAlt: 'Preview of Waml Unicode GUI displaying Bangla, Japanese, Arabic, and English text crisply',
-    caption: 'Full Unicode rendering across titles, labels, inputs, and multiline editors.',
+    image: './images/controls/controls-unicode.png',
+    imageAlt: 'Real Windows 11 screenshot of Waml Unicode GUI displaying Bangla, Japanese, Arabic, and English text crisply',
+    caption: 'Real Windows 11 capture of UTF-16LE Unicode rendering across title bar, headings, labels, inputs, and textarea.',
     codeLabel: 'multilingual.waml',
     code: `<window title="Waml Unicode — বাংলা / 日本語" width=460 height=220>
   <label id="greet">স্বাগতম! こんにちは! مرحبا!</label>
@@ -471,9 +515,9 @@ export const GALLERY_TABS: GalleryTab[] = [
     title: 'Windows 11 Dark Mode, 2D <canvas>, and Single-EXE embed: Images',
     summary:
       'Turn on native Windows 11 dark title bars and controls with theme="dark", draw charts or custom visuals on <canvas>, and pack PNG/JPG files straight inside your .exe with embed:.',
-    image: './images/one-exe.png',
-    imageAlt: 'Hand-drawn diagram showing app.exe (25-47 KB) including Dark Mode, SQLite3, HTTP + TLS, JSON, Daemons + UAC, and Threads',
-    caption: 'Bundle icons and images directly into your executable with embed:logo.png — zero external files to ship.',
+    image: './images/controls/controls-dark-canvas.png',
+    imageAlt: 'Real Windows 11 Dark Mode screenshot of Waml Dark Studio Dashboard with embedded PNG emblem, 2D Canvas bar chart, toggle switch, dark input, button, dropzone, and progress bar',
+    caption: 'Real Windows 11 Dark Mode capture showing an embedded PNG logo, double-buffered <canvas> chart, <panel>, <toggle>, and <dropzone>.',
     codeLabel: 'dark-canvas.waml',
     code: `<window title="Dark Studio" width=460 height=290 theme="dark" onload="drawScene()">
   <img id="logo" src="embed:logo.png" x=16 y=16 w=48 h=48 />

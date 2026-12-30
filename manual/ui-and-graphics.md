@@ -46,6 +46,28 @@ Unused hooks emit zero dispatch code in `RT_WNDPROC`.
 
 Every HTML attribute on every control is validated at compile time against `ctrl_attr_caps` (`src/html_parser.inc`). Unsupported attributes fail with `E0207` and name the exact valid controls. Every control supports `visible` (static or reactive `visible={{flag}}`).
 
+> **Component-by-Component Reference:** For individual Windows 11 screenshots, hand-drawn anatomy diagrams, When to Use / Avoid When guidelines, runnable examples, attributes, script APIs, events, and keyboard/DPI notes for every single one of the 35 controls, see **[Native Controls Reference (`manual/controls.md`)](controls.md)**.
+
+### Real Windows 11 Screenshots
+
+Captured directly from running Waml-compiled executables on Windows 11 (Common Controls v6 + Per-Monitor DPI v2):
+
+| Forms, Inputs, Toggle & Shield Button | Ranges, Pickers & Calendar |
+| :---: | :---: |
+| ![Waml Forms and Inputs](../docs/public/images/controls/controls-forms.png) | ![Waml Ranges, Pickers and Calendar](../docs/public/images/controls/controls-ranges-pickers.png) |
+
+| Toolbar, Tabs, Table, Tree, Splitter & RichEdit | Panels, Dropzone, Toggle & Scrollview |
+| :---: | :---: |
+| ![Waml Collections, Trees, Tables and Splitters](../docs/public/images/controls/controls-collections.png) | ![Waml Panels, Dropzone, Toggle and Scrollview](../docs/public/images/controls/controls-panels.png) |
+
+| Windows 11 Dark Mode, Canvas & Embedded PNG | UTF-16LE Unicode GUI |
+| :---: | :---: |
+| ![Waml Dark Mode and 2D Canvas](../docs/public/images/controls/controls-dark-canvas.png) | ![Waml Unicode GUI](../docs/public/images/controls/controls-unicode.png) |
+
+| Minimal Hello Window (`hello.exe`, 25.6 KB) | Native Modal `<dialog>` |
+| :---: | :---: |
+| ![Waml Hello Window](../docs/public/images/controls/window-hello.png) | ![Waml Modal Dialog](../docs/public/images/controls/controls-dialog.png) |
+
 | # | Tag (Aliases) | Win32 Class | Supported Extra Attributes (beyond `id`, `x/y/w/h`, `anchor/flex`, `tip`, `visible`) |
 |---:|---|---|---|
 | 0 | `<label>` (`<h1>`–`<h3>`, `<p>`, `<span>`, `<lbl>`) | `STATIC` | `text`/`title`/`label`, `bold`, `size`, `color`, `align` |

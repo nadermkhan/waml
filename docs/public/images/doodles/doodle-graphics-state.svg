@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720" role="img" aria-label="Hand-drawn anatomy diagram of Waml img, canvas, dropzone, and reactive state binding pipeline">
+  <defs>
+    <style>
+      .paper { fill: #F7F4ED; }
+      .ink { fill: none; stroke: #22252A; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; }
+      .ink-thin { fill: none; stroke: #22252A; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+      .ink-dash { fill: none; stroke: #3E454E; stroke-width: 2.2; stroke-linecap: round; stroke-dasharray: 8 7; }
+      .hl-amber { fill: #EBB56B; fill-opacity: 0.72; }
+      .hl-blue { fill: #89A8F6; fill-opacity: 0.64; }
+      .hl-line-amber { fill: none; stroke: #EBB56B; stroke-width: 7; stroke-linecap: round; stroke-opacity: 0.85; }
+      .title { font-family: 'Segoe Print', 'Comic Sans MS', 'Bradley Hand', cursive, sans-serif; font-size: 35px; font-weight: 700; fill: #1B1E22; }
+      .tag { font-family: 'Segoe Print', 'Comic Sans MS', 'Bradley Hand', cursive, sans-serif; font-size: 25px; font-weight: 700; fill: #1B1E22; }
+      .lbl { font-family: 'Segoe Print', 'Comic Sans MS', 'Bradley Hand', cursive, sans-serif; font-size: 20px; fill: #23272D; }
+      .mono { font-family: 'Consolas', 'Cascadia Mono', monospace; font-size: 17px; fill: #1F2328; font-weight: 600; }
+      .small { font-family: 'Segoe Print', 'Comic Sans MS', 'Bradley Hand', cursive, sans-serif; font-size: 17px; fill: #3B4048; }
+    </style>
+    <marker id="arr" viewBox="0 0 12 12" refX="9" refY="6" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 2 2 L 10 6 L 2 10" fill="none" stroke="#22252A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <!-- Warm sketchbook paper -->
+  <rect class="paper" x="0" y="0" width="1280" height="720"/>
+
+  <!-- Title -->
+  <path class="hl-line-amber" d="M 70 96 Q 430 92 840 97"/>
+  <text class="title" x="68" y="84">Graphics, Dropzone &amp; Reactive State — Anatomy</text>
+
+  <!-- 1. IMG & CANVAS (Left Column) -->
+  <g transform="translate(76, 146)">
+    <text class="tag" x="0" y="0">&lt;img&gt; &amp; &lt;canvas&gt;</text>
+
+    <!-- <img> wireframe -->
+    <path class="ink" d="M 6 26 Q 112 23 216 26 Q 219 94 216 162 Q 112 165 6 162 Q 3 94 6 26 Z"/>
+    <circle class="hl-amber" cx="62" cy="68" r="18"/>
+    <circle class="ink-thin" cx="62" cy="68" r="18"/>
+    <path class="ink" d="M 22 144 L 88 86 L 132 124 L 160 98 L 200 144"/>
+    <text class="small" x="236" y="64">src="logo.png"</text>
+    <text class="small" x="236" y="90">or embed:logo</text>
+    <text class="small" x="236" y="118">WIC decode (PNG/JPG)</text>
+    <text class="small" x="236" y="144">bundled in .exe</text>
+
+    <!-- <canvas> double-buffered GDI -->
+    <text class="tag" x="0" y="220">&lt;canvas&gt;</text>
+    <path class="ink" d="M 6 240 Q 245 237 484 241 Q 487 338 484 434 Q 245 438 6 434 Q 3 338 6 240 Z"/>
+
+    <!-- Shapes inside canvas -->
+    <path class="hl-blue" d="M 30 278 L 138 278 L 138 352 L 30 352 Z"/>
+    <path class="ink-thin" d="M 30 278 L 138 278 L 138 352 L 30 352 Z"/>
+    <text class="mono" x="48" y="321">.rect()</text>
+
+    <circle class="hl-amber" cx="222" cy="316" r="46"/>
+    <circle class="ink-thin" cx="222" cy="316" r="46"/>
+    <text class="mono" x="186" y="322" style="font-size:15px;">.circle()</text>
+
+    <path class="ink" d="M 306 352 L 424 274"/>
+    <text class="mono" x="296" y="392" style="font-size:16px;">.line() / .text()</text>
+
+    <text class="small" x="12" y="464">off-screen HBITMAP -&gt; BitBlt on .redraw() (zero flicker)</text>
+  </g>
+
+  <!-- 2. DROPZONE (Top-Right) -->
+  <g transform="translate(628, 146)">
+    <text class="tag" x="0" y="0">&lt;dropzone&gt;</text>
+
+    <path class="ink-dash" d="M 10 28 Q 280 24 550 28 Q 554 96 550 162 Q 280 166 10 162 Q 6 96 10 28 Z"/>
+
+    <!-- Sketched file icon dropping in -->
+    <path class="hl-amber" d="M 88 64 L 128 64 L 144 80 L 144 136 L 88 136 Z"/>
+    <path class="ink" d="M 88 64 L 128 64 L 144 80 L 144 136 L 88 136 Z M 128 64 L 128 80 L 144 80"/>
+    <path class="ink-thin" d="M 48 64 Q 68 58 80 76" marker-end="url(#arr)"/>
+
+    <text class="lbl" x="184" y="88">Drop files from Explorer</text>
+    <text class="mono" x="184" y="122">WM_DROPFILES -&gt; ondrop</text>
+    <text class="small" x="184" y="148">UTF-8 path in event.file</text>
+  </g>
+
+  <!-- 3. REACTIVE STATE PIPELINE (Bottom-Right) -->
+  <g transform="translate(628, 378)">
+    <text class="tag" x="0" y="0">Reactive state Bindings</text>
+
+    <!-- State box -->
+    <path class="hl-amber" d="M 8 28 L 326 28 L 326 78 L 8 78 Z"/>
+    <path class="ink" d="M 6 26 Q 168 23 328 27 Q 330 53 328 80 Q 168 83 6 79 Q 4 53 6 26 Z"/>
+    <text class="mono" x="22" y="60">state count: int = 25;</text>
+
+    <!-- Sync arrow down -->
+    <path class="ink" d="M 164 88 Q 164 116 164 134" marker-end="url(#arr)"/>
+    <text class="small" x="184" y="120">auto RT_SYNC_BINDINGS (on mutation)</text>
+
+    <!-- Fan-out to 3 targets -->
+    <path class="ink-thin" d="M 68 142 L 494 142 M 68 142 L 68 164 M 266 142 L 266 164 M 494 142 L 494 164"/>
+
+    <!-- Target 1 -->
+    <path class="ink" d="M 6 168 Q 92 165 178 169 L 178 234 Q 92 237 6 233 Z"/>
+    <text class="mono" x="18" y="198">&lt;label&gt;</text>
+    <text class="small" x="18" y="222">{{count}}%</text>
+
+    <!-- Target 2 -->
+    <path class="hl-blue" d="M 200 170 L 374 170 L 374 232 L 200 232 Z"/>
+    <path class="ink" d="M 198 168 Q 286 165 376 169 L 376 234 Q 286 237 198 233 Z"/>
+    <text class="mono" x="210" y="198">&lt;progress&gt;</text>
+    <text class="small" x="210" y="222">value={{count}}</text>
+
+    <!-- Target 3 -->
+    <path class="ink" d="M 396 168 Q 484 165 574 169 L 574 234 Q 484 237 396 233 Z"/>
+    <text class="mono" x="408" y="198">any control</text>
+    <text class="small" x="408" y="222">visible={{flag}}</text>
+
+    <text class="small" x="8" y="268">Works on text, value, checked, and visible across all 35 controls</text>
+  </g>
+</svg>

@@ -50,8 +50,64 @@ export interface ControlItem {
   group: 'root' | 'standard' | 'comctl6' | 'graphics';
 }
 
+export type ControlFamilyId =
+  | 'actions'
+  | 'inputs'
+  | 'ranges'
+  | 'collections'
+  | 'containers'
+  | 'graphics';
+
+export interface ControlFamilyMeta {
+  id: ControlFamilyId;
+  title: string;
+  shortTitle: string;
+  summary: string;
+  doodle: string;
+  doodleAlt: string;
+  doodleCaption: string;
+}
+
+export interface ControlPropSpec {
+  name: string;
+  type: string;
+  defaultVal: string;
+  desc: string;
+}
+
+export interface ControlApiMember {
+  member: string;
+  returns: string;
+  desc: string;
+}
+
+export interface ControlEventSpec {
+  name: string;
+  trigger: string;
+}
+
+export interface ControlDocSpec {
+  id: string;
+  tag: string;
+  name: string;
+  aliases: string[];
+  family: ControlFamilyId;
+  win32Class: string;
+  picture: string;
+  pictureAlt: string;
+  summary: string;
+  whenToUse: string[];
+  avoidWhen: string[];
+  attributes: ControlPropSpec[];
+  scriptApi: ControlApiMember[];
+  events: ControlEventSpec[];
+  keyboard: string;
+  exampleLabel: string;
+  exampleCode: string;
+}
+
 export interface GalleryTab {
-  id: 'inputs' | 'ranges' | 'collections' | 'unicode' | 'dark-gfx';
+  id: 'inputs' | 'ranges' | 'collections' | 'panels' | 'unicode' | 'dark-gfx';
   label: string;
   title: string;
   summary: string;

@@ -1,4 +1,5 @@
 import type { SearchHit } from '../types';
+import { CONTROL_DOCS } from './controlsCatalog';
 import { COOKBOOK_EXAMPLES } from './cookbook';
 import { API_NAMESPACES, CLI_FLAGS, CONTROLS, DIAGNOSTICS } from './reference';
 import { DOC_PAGES, FAQ_ITEMS } from './site';
@@ -59,12 +60,26 @@ const INDEX: IndexEntry[] = (() => {
     });
   }
 
-  for (const c of CONTROLS) {
+  for (const c of CONTROL_DOCS) {
+    entries.push({
+      id: `cdoc-${c.id}`,
+      title: `${c.tag} — ${c.name}`,
+      breadcrumb: `Reference / UI Controls / ${c.family}`,
+      badge: 'Control',
+      excerpt: `${c.summary} Win32: ${c.win32Class}`,
+      pageId: 'ref-controls',
+      anchor: c.id,
+      titleLower: `${c.tag} ${c.name} ${c.aliases.join(' ')} ${c.win32Class}`.toLowerCase(),
+      bodyLower: `${c.summary} ${c.attributes.map((a) => a.name).join(' ')} ${c.scriptApi.map((s) => s.member).join(' ')}`.toLowerCase(),
+    });
+  }
+
+  for (const c of CONTROLS.filter((x) => x.group === 'root')) {
     entries.push({
       id: `ctrl-${c.tag}`,
       title: `${c.tag} — ${c.description}`,
       breadcrumb: 'Reference / UI Controls',
-      badge: 'Control',
+      badge: 'Root',
       excerpt: `Attributes: ${c.attrs}. Script: ${c.scriptApi}`,
       pageId: 'ref-controls',
       anchor: 'controls-table',

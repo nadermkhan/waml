@@ -78,7 +78,8 @@ To check a file without building it:
 ## Documentation
 
 - [Language reference](manual/language.md)
-- [UI and graphics](manual/ui-and-graphics.md)
+- [Native controls reference (all 35 components)](manual/controls.md)
+- [UI, layout, dialogs and graphics](manual/ui-and-graphics.md)
 - [Standard library and system APIs](manual/stdlib-and-system.md)
 - [Runtime, memory and crash traces](manual/runtime-and-memory.md)
 - [CLI, diagnostics and VS Code](manual/diagnostics-and-ide.md)

@@ -1,20 +1,56 @@
 import { useMemo, useState } from 'react';
 import { Callout } from '../components/Callout';
 import { CodeBlock } from '../components/CodeBlock';
+import { CONTROL_DOCS, CONTROL_FAMILIES } from '../data/controlsCatalog';
 import { API_NAMESPACES, CLI_FLAGS, CONTROLS, DIAGNOSTICS } from '../data/reference';
 import { FAQ_ITEMS } from '../data/site';
 import { SNIPPETS, TROUBLESHOOTING_ITEMS } from '../data/troubleshooting';
-import type { ControlItem, DiagItem, PageId } from '../types';
+import type { ControlDocSpec, ControlFamilyId, ControlItem, DiagItem, PageId } from '../types';
 
 interface RefProps {
   pageId: PageId;
 }
 
 export function ReferencePages({ pageId }: RefProps) {
+  const [ctrlFamily, setCtrlFamily] = useState<'all' | ControlFamilyId>('all');
+  const [ctrlQuery, setCtrlQuery] = useState('');
   const [ctrlGroup, setCtrlGroup] = useState<'all' | ControlItem['group']>('all');
   const [apiFilter, setApiFilter] = useState<string>('all');
   const [diagFilter, setDiagFilter] = useState<'all' | 'error' | 'warning' | DiagItem['category']>('all');
   const [diagQuery, setDiagQuery] = useState('');
+
+  const filteredDocControls = useMemo(() => {
+    const q = ctrlQuery.trim().toLowerCase();
+    return CONTROL_DOCS.filter((c) => {
+      if (ctrlFamily !== 'all' && c.family !== ctrlFamily) return false;
+      if (!q) return true;
+      const hay = [
+        c.tag,
+        c.name,
+        c.aliases.join(' '),
+        c.win32Class,
+        c.summary,
+        c.attributes.map((a) => `${a.name} ${a.desc}`).join(' '),
+        c.scriptApi.map((s) => `${s.member} ${s.desc}`).join(' '),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [ctrlFamily, ctrlQuery]);
+
+  const groupedDocFamilies = useMemo(() => {
+    const byFamily = new Map<ControlFamilyId, ControlDocSpec[]>();
+    for (const c of filteredDocControls) {
+      const list = byFamily.get(c.family) ?? [];
+      list.push(c);
+      byFamily.set(c.family, list);
+    }
+    return CONTROL_FAMILIES.map((fam) => ({
+      family: fam,
+      items: byFamily.get(fam.id) ?? [],
+    })).filter((g) => g.items.length > 0);
+  }, [filteredDocControls]);
 
   const filteredControls = useMemo(
     () => (ctrlGroup === 'all' ? CONTROLS : CONTROLS.filter((c) => c.group === ctrlGroup)),
@@ -52,21 +88,249 @@ export function ReferencePages({ pageId }: RefProps) {
           </p>
           <Callout kind="tip">
             Most widgets accept <code>id</code>, optional layout coordinates (<code>x</code>, <code>y</code>,{' '}
-            <code>w</code>, <code>h</code>), responsive layout (<code>anchor</code>, <code>flex</code>), and hover
-            tooltips (<code>tip=&quot;...&quot;</code>).
+            <code>w</code>, <code>h</code>), responsive layout (<code>anchor</code>, <code>flex</code>),{' '}
+            <code>visible</code>, and hover tooltips (<code>tip=&quot;...&quot;</code>).
           </Callout>
         </section>
 
+        <section id="component-catalog" className="doc-block">
+          <h2>Component catalog (all {CONTROL_DOCS.length} native controls)</h2>
+          <p>
+            Every Waml control is documented individually below with a <strong>real Windows 11 capture</strong>, a{' '}
+            <strong>hand-drawn anatomy doodle</strong> for its family, Do/Don&apos;t usage guidance, runnable code,
+            attributes, script API, events, and keyboard behavior.
+          </p>
+
+          <div className="ctrl-toolbar">
+            <div className="chip-row" role="group" aria-label="Filter controls by family">
+              <button
+                type="button"
+                className={`filter-btn ${ctrlFamily === 'all' ? 'active' : ''}`}
+                onClick={() => setCtrlFamily('all')}
+              >
+                All ({CONTROL_DOCS.length})
+              </button>
+              {CONTROL_FAMILIES.map((fam) => {
+                const count = CONTROL_DOCS.filter((c) => c.family === fam.id).length;
+                return (
+                  <button
+                    key={fam.id}
+                    type="button"
+                    className={`filter-btn ${ctrlFamily === fam.id ? 'active' : ''}`}
+                    onClick={() => setCtrlFamily(fam.id)}
+                  >
+                    {fam.shortTitle} ({count})
+                  </button>
+                );
+              })}
+            </div>
+            <label className="ctrl-search-wrap">
+              <span className="sr-only">Filter controls</span>
+              <input
+                type="search"
+                className="diag-search"
+                value={ctrlQuery}
+                onChange={(e) => setCtrlQuery(e.target.value)}
+                placeholder="Filter by tag, alias, Win32 class, attribute, or method (e.g. toggle, checkboxes, DTM)..."
+              />
+            </label>
+          </div>
+
+          <div className="ctrl-jump-grid" aria-label="Quick jump to individual controls">
+            {filteredDocControls.map((c) => (
+              <a
+                key={c.id}
+                href={`#/reference/controls?h=${c.id}`}
+                className="ctrl-jump-chip"
+                onClick={(e) => {
+                  e.preventDefault();
+                  document.getElementById(c.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
+              >
+                <code>{c.tag}</code>
+                <span>{c.name}</span>
+              </a>
+            ))}
+          </div>
+
+          {groupedDocFamilies.length === 0 && (
+            <Callout kind="note" title="No controls matched">
+              No control matched <code>{ctrlQuery}</code>. Try clearing the search or switching back to{' '}
+              <strong>All ({CONTROL_DOCS.length})</strong>.
+            </Callout>
+          )}
+
+          {groupedDocFamilies.map(({ family, items }) => (
+            <div key={family.id} id={`family-${family.id}`} className="ctrl-family-block">
+              <div className="ctrl-family-head">
+                <div>
+                  <h3>{family.title}</h3>
+                  <p className="muted">{family.summary}</p>
+                </div>
+                <span className="meta-pill">{items.length} controls</span>
+              </div>
+
+              <figure className="doc-figure doodle-figure">
+                <img src={family.doodle} alt={family.doodleAlt} loading="lazy" />
+                <figcaption>
+                  <strong>Anatomy &amp; Mental Model:</strong> {family.doodleCaption}
+                </figcaption>
+              </figure>
+
+              <div className="ctrl-card-stack">
+                {items.map((ctrl) => (
+                  <article key={ctrl.id} id={ctrl.id} className="ctrl-spec-card">
+                    <header className="ctrl-spec-head">
+                      <div className="ctrl-spec-title">
+                        <h4>
+                          <code>{ctrl.tag}</code> — {ctrl.name}
+                        </h4>
+                        {ctrl.aliases.length > 0 && (
+                          <div className="ctrl-alias-row">
+                            <span className="muted">Aliases:</span>{' '}
+                            {ctrl.aliases.map((a) => (
+                              <code key={a} className="pill-code">
+                                {a}
+                              </code>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <span className="meta-pill" title="Native Win32 Window Class">
+                        {ctrl.win32Class}
+                      </span>
+                    </header>
+
+                    <p className="ctrl-spec-summary">{ctrl.summary}</p>
+
+                    <div className="ctrl-visual-grid">
+                      <figure className="ctrl-specimen-stage">
+                        <div className="ctrl-specimen-canvas">
+                          <img src={ctrl.picture} alt={ctrl.pictureAlt} loading="lazy" />
+                        </div>
+                        <figcaption>Real Windows 11 capture (Common Controls v6 + Per-Monitor DPI v2)</figcaption>
+                      </figure>
+
+                      <div className="ctrl-guidelines">
+                        <div className="guideline-box guideline-do">
+                          <strong>When to use</strong>
+                          <ul className="compact-list">
+                            {ctrl.whenToUse.map((tip) => (
+                              <li key={tip}>{tip}</li>
+                            ))}
+                          </ul>
+                        </div>
+                        <div className="guideline-box guideline-dont">
+                          <strong>Avoid when</strong>
+                          <ul className="compact-list">
+                            {ctrl.avoidWhen.map((tip) => (
+                              <li key={tip}>{tip}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      </div>
+                    </div>
+
+                    <CodeBlock label={ctrl.exampleLabel} code={ctrl.exampleCode} />
+
+                    <div className="ctrl-spec-tables">
+                      <div>
+                        <h5>Attributes (compile-time checked via E0207)</h5>
+                        <div className="table-wrap">
+                          <table>
+                            <thead>
+                              <tr>
+                                <th>Attribute</th>
+                                <th>Type</th>
+                                <th>Default</th>
+                                <th>Behavior</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {ctrl.attributes.map((a) => (
+                                <tr key={a.name}>
+                                  <td><code>{a.name}</code></td>
+                                  <td><code>{a.type}</code></td>
+                                  <td>{a.defaultVal}</td>
+                                  <td>{a.desc}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+
+                      {ctrl.scriptApi.length > 0 && (
+                        <div>
+                          <h5>Script properties &amp; methods</h5>
+                          <div className="table-wrap">
+                            <table>
+                              <thead>
+                                <tr>
+                                  <th>Member</th>
+                                  <th>Returns</th>
+                                  <th>Description</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {ctrl.scriptApi.map((s) => (
+                                  <tr key={s.member}>
+                                    <td><code>{s.member}</code></td>
+                                    <td><code>{s.returns}</code></td>
+                                    <td>{s.desc}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
+
+                      {ctrl.events.length > 0 && (
+                        <div>
+                          <h5>Events</h5>
+                          <div className="table-wrap">
+                            <table>
+                              <thead>
+                                <tr>
+                                  <th>Event</th>
+                                  <th>Win32 Trigger</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {ctrl.events.map((ev) => (
+                                  <tr key={ev.name}>
+                                    <td><code>{ev.name}</code></td>
+                                    <td>{ev.trigger}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="ctrl-kb-bar">
+                      <strong>Keyboard, DPI &amp; Theme:</strong> {ctrl.keyboard}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </div>
+          ))}
+        </section>
+
         <section id="controls-table" className="doc-block">
-          <h2>Filterable controls table</h2>
+          <h2>Compact quick-reference matrix</h2>
           <div className="chip-row" role="group" aria-label="Filter controls by category">
             {(
               [
                 ['all', `All (${CONTROLS.length})`],
-                ['root', 'App Roots (3)'],
-                ['standard', 'Standard Controls (12)'],
-                ['comctl6', 'Rich Windows Controls (12)'],
-                ['graphics', 'Images & 2D Canvas (2)'],
+                ['root', `App Roots (${CONTROLS.filter((c) => c.group === 'root').length})`],
+                ['standard', `Standard Controls (${CONTROLS.filter((c) => c.group === 'standard').length})`],
+                ['comctl6', `Rich Windows Controls (${CONTROLS.filter((c) => c.group === 'comctl6').length})`],
+                ['graphics', `Images & 2D Canvas (${CONTROLS.filter((c) => c.group === 'graphics').length})`],
               ] as const
             ).map(([val, label]) => (
               <button
@@ -108,10 +372,10 @@ export function ReferencePages({ pageId }: RefProps) {
         <section id="input-types" className="doc-block">
           <h2>Supported &lt;input type=&quot;...&quot;&gt; values</h2>
           <p>
-            <code>&lt;input&gt;</code> accepts seven <code>type</code> values: <code>text</code> (default),{' '}
-            <code>password</code>, <code>checkbox</code>, <code>radio</code>, <code>range</code>, <code>date</code>,
-            and <code>button</code>. Attributes can be written in any order (for example{' '}
-            <code>&lt;input checked type=&quot;checkbox&quot; /&gt;</code>).
+            <code>&lt;input&gt;</code> accepts nine <code>type</code> values: <code>text</code> (default),{' '}
+            <code>password</code>, <code>checkbox</code>, <code>radio</code>, <code>range</code>, <code>date</code>,{' '}
+            <code>time</code>, <code>button</code>, and <code>number</code>. Attributes can be written in any order
+            (for example <code>&lt;input checked type=&quot;checkbox&quot; /&gt;</code>).
           </p>
         </section>
       </>

@@ -181,8 +181,8 @@ export function GuidePages({ pageId, onNavigate }: GuideProps) {
             </div>
             <figure className="doc-figure">
               <img
-                src="./images/window-hello.svg"
-                alt="Native Windows window rendered by hello.waml showing label, Say Hello button, Quit button, and alert dialog"
+                src="./images/controls/window-hello.png"
+                alt="Real Windows 11 screenshot of compiled Waml hello.exe showing native greeting label, Say Hello button, and Quit button"
                 width={540}
                 height={250}
               />
@@ -610,12 +610,12 @@ export function GuidePages({ pageId, onNavigate }: GuideProps) {
           <div className="split-two">
             <figure className="doc-figure">
               <img
-                src="./images/dialogs-suite.svg"
-                alt="Preview of Waml native Windows dialogs including prompt, confirmCancel, openFile, saveFile, pickFolder, pickColor, and pickFont"
-                width={560}
-                height={220}
+                src="./images/controls/controls-dialog.png"
+                alt="Real Windows 11 screenshot of a native modal Waml dialog window open over a disabled owner window"
+                width={520}
+                height={320}
               />
-              <figcaption>16 built-in dialogs plus typed <code>extern</code> calls into any Windows or custom C DLL.</figcaption>
+              <figcaption>Real modal <code>&lt;dialog&gt;</code> plus 16 built-in native dialogs and typed <code>extern</code> calls into any Windows or custom C DLL.</figcaption>
             </figure>
             <CodeBlock label="dialogs-and-dll.waml" code={SNIPPETS.ffiGuide} />
           </div>

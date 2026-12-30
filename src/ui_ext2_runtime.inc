@@ -874,7 +874,104 @@ emit_ui_ext2_runtime:
     mov dl, REG_R9
     call emit_mov_rbp_reg       ; lp
 
-    ; Forward WM_COMMAND(0x0111), WM_NOTIFY(0x004E), WM_HSCROLL(0x0114), WM_CTLCOLOR*(0x0133..0x0138) to G_HWND
+    ; WM_CTLCOLORSTATIC (0x0138): transparent background over <panel>'s custom surface + per-control color!
+    mov cl, REG_RAX
+    mov edx, 16
+    call emit_mov_reg_rbp
+    mov al, 0x3D
+    call emit_b
+    mov eax, 0x0138
+    call emit_d
+    mov cl, CC_NE
+    call emit_jcc_placeholder
+    mov r12, rax
+
+    ; SetBkMode(hdc=wp, TRANSPARENT=1)
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov edx, 1
+    call emit_mov_reg_imm32
+    mov rcx, IMP_SetBkMode
+    call emit_call_iat
+
+    ; Default text color: white in dark mode, #1A1A1A in light mode -> [rbp-40]
+    mov cl, REG_RAX
+    mov edx, 0x001A1A1A
+    cmp dword [win_dark_mode], 0
+    je .pn_def_txl
+    mov edx, 0x00FFFFFF
+.pn_def_txl:
+    call emit_mov_reg_imm32
+    mov ecx, 40
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+
+    ; If has_ctrl_colors: override with G_CTRL_COLORS[child_ctrl_idx] when != -1
+    cmp dword [has_ctrl_colors], 0
+    je .pn_apply_tx
+    mov cl, REG_RCX
+    mov edx, 32                 ; lParam = child HWND
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov rdx, -12                ; GWL_ID
+    call emit_mov_reg_imm64
+    mov rcx, IMP_GetWindowLongPtrW
+    call emit_call_iat
+    mov ax, 0x2D48              ; sub rax, 1000
+    call emit_w
+    mov eax, 1000
+    call emit_d
+    mov eax, 0x100              ; bounds check 0 <= idx < 256
+    mov cl, REG_RCX
+    mov edx, 256
+    call emit_mov_reg_imm32
+    mov al, 0x48
+    call emit_b
+    mov ax, 0xC839              ; cmp rax, rcx
+    call emit_w
+    mov cl, CC_AE
+    call emit_jcc_placeholder
+    mov r14, rax
+    mov cl, REG_RDX
+    mov rdx, G_CTRL_COLORS
+    call emit_lea_data
+    ; eax = idx; movsxd rax, dword [rdx + rax*4] -> 48 63 04 82
+    mov eax, 0x82046348
+    call emit_d
+    mov eax, 0xFFF88348         ; cmp rax, -1
+    call emit_d
+    mov cl, CC_E
+    call emit_jcc_placeholder
+    mov r13, rax
+    mov ecx, 40
+    mov dl, REG_RAX
+    call emit_mov_rbp_reg
+    mov rcx, r13
+    call patch_rel32_here
+    mov rcx, r14
+    call patch_rel32_here
+.pn_apply_tx:
+    mov cl, REG_RCX
+    mov edx, 24
+    call emit_mov_reg_rbp
+    mov cl, REG_RDX
+    mov edx, 40
+    call emit_mov_reg_rbp
+    mov rcx, IMP_SetTextColor
+    call emit_call_iat
+    ; Return GetStockObject(NULL_BRUSH = 5) -> zero-leak transparent label bg!
+    mov cl, REG_RCX
+    mov edx, 5
+    call emit_mov_reg_imm32
+    mov rcx, IMP_GetStockObject
+    call emit_call_iat
+    call emit_epilogue
+    mov rcx, r12
+    call patch_rel32_here
+
+    ; Forward WM_COMMAND(0x0111), WM_NOTIFY(0x004E), WM_HSCROLL(0x0114), WM_CTLCOLOR*(0x0133..0x0137) to G_HWND
     mov cl, REG_RAX
     mov edx, 16
     call emit_mov_reg_rbp
@@ -1192,7 +1289,7 @@ emit_ui_ext2_runtime:
     je .skip_drop_wproc
     mov rcx, RT_DROPZONE_WNDPROC
     call set_rt_entry
-    mov ecx, 0x2F0              ; locals + PAINTSTRUCT(72) + RECT(16) + wide_text(512)
+    mov ecx, 0x360              ; locals + PAINTSTRUCT(72) + RECT(16) + wide_text(512) + stack args(0x70)
     call emit_prologue
     mov ecx, 8
     mov dl, REG_RCX
@@ -1565,7 +1662,7 @@ emit_ui_ext2_runtime:
     je .skip_toggle_wproc
     mov rcx, RT_TOGGLE_WNDPROC
     call set_rt_entry
-    mov ecx, 0x310              ; locals + PAINTSTRUCT(72) + RECT(16) + wide_text(512)
+    mov ecx, 0x380              ; locals + PAINTSTRUCT(72) + RECT(16) + wide_text(512) + stack args(0x70)
     call emit_prologue
     mov ecx, 8
     mov dl, REG_RCX
